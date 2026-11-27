@@ -83,6 +83,19 @@ account.
 - **Guides** — searchable public guides and one-tap copy into a trip.
 - **Profile** — avatar, stats, language, currency, units, appearance
   (System/Light/Dark), visited countries/cities, sign out, delete account.
+- **Travel history** — open History to log dated country, city and region visits,
+  review suggested visits from photo metadata, see visited countries on an
+  interactive world map, filter by year, and share a map image. The month
+  calendar and country totals deduplicate overlapping days. Existing
+  account-synced visited places appear on the map alongside new dated visits
+  stored locally on the device. The atlas and photo matching work offline.
+- **Destination research** — browse country facts, check capital-city weather,
+  keep saved countries in custom lists, and save passport issuing countries.
+  Entry checks open the IATA Travel Centre.
+- **Travel friends** — signed-in travelers connect with one-use invite codes
+  and choose whether to share visited-country totals, current country, or planned
+  country stays. Friend profiles highlight published stays that overlap. The
+  feature needs D1 migration `0006_travel_friends.sql` and the matching API.
 - **Tip jar** — the pink "Tip the devs" button on Home and the "Tip the
   devs" row on Profile (guests too): three optional
   consumable tips through StoreKit 2. Prices are whatever the App Store
@@ -186,6 +199,17 @@ npm run dev            # http://localhost:5173
 ```
 
 `web/README.md` covers the local Worker, test auth and production env.
+
+## Travel history data
+
+`scripts/build-travel-atlas.py` builds the offline atlas from the public-domain
+[Natural Earth v5.1.2 GeoJSON exports](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson).
+Pass `ne_50m_admin_0_countries.geojson` and
+`ne_10m_populated_places.geojson` to regenerate the bundled resources.
+
+Photo suggestions are approximate. A photo is matched to a country boundary
+and, where available, a mapped town within 10 km. Users review the suggestions
+before saving. Photo locations and contents are never sent to the Worker.
 
 ## Tip jar
 

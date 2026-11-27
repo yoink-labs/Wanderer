@@ -378,30 +378,36 @@ struct TripsHomeView: View {
             }
         }
 
-        if !ordering.others.isEmpty {
+        let active = ordering.others.filter { $0.phase == .inProgress }
+        let upcoming = ordering.others.filter { $0.phase == .upcoming }
+            .sorted { ($0.startDate ?? "9999") < ($1.startDate ?? "9999") }
+        let past = ordering.others.filter { $0.phase == .past }
+            .sorted { ($0.endDate ?? "") > ($1.endDate ?? "") }
+        tripGroup("Happening now", trips: active)
+        tripGroup("Upcoming trips", trips: upcoming)
+        tripGroup("Past trips", trips: past)
+    }
+
+    @ViewBuilder
+    private func tripGroup(_ title: String, trips: [Trip]) -> some View {
+        if !trips.isEmpty {
             VStack(alignment: .leading, spacing: LiggaSpace.s) {
-                SectionHeader(
-                    title: ordering.featured == nil ? "All trips" : "More trips",
-                    subtitle: ordering.others.count.liggaCounted("trip")
-                )
+                SectionHeader(title: title, subtitle: trips.count.liggaCounted("trip"))
 
                 if horizontalSizeClass == .regular {
-                    // Wide canvas: a grid of cards instead of one stretched
-                    // list. Adaptive columns keep each card close to the size
-                    // it has on a phone.
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 280, maximum: 420), spacing: LiggaSpace.m)],
                         alignment: .leading,
                         spacing: LiggaSpace.m
                     ) {
-                        ForEach(ordering.others) { trip in
+                        ForEach(trips) { trip in
                             HomeTripTile(trip: trip)
                                 .modifier(TripTransitionSource(id: trip.id, namespace: tripTransition))
                         }
                     }
                     .padding(.top, LiggaSpace.xxs)
                 } else {
-                    HomeGroupedCard(items: ordering.others) { trip in
+                    HomeGroupedCard(items: trips) { trip in
                         NavigationLink(value: trip) {
                             HomeTripRow(trip: trip)
                                 .modifier(TripTransitionSource(id: trip.id, namespace: tripTransition))

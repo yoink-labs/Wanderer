@@ -559,6 +559,46 @@ struct WandererAPI: Sendable {
         try await sendEmpty("DELETE", "/v1/visited/\(id.uuidString)")
     }
 
+    // MARK: - Travel friends
+
+    func travelFriends() async throws -> [TravelFriend] {
+        try await send("GET", "/v1/travel-friends")
+    }
+
+    func createTravelFriendInvite() async throws -> String {
+        struct Invite: Decodable { let code: String }
+        let invite: Invite = try await send("PUT", "/v1/travel-friends/invite")
+        return invite.code
+    }
+
+    func revokeTravelFriendInvite() async throws {
+        try await sendEmpty("DELETE", "/v1/travel-friends/invite")
+    }
+
+    func acceptTravelFriendInvite(_ code: String) async throws {
+        struct Acceptance: Decodable { let connected: Bool }
+        let _: Acceptance = try await send("POST", "/v1/travel-friends/accept", body: ["code": .string(code)], idempotent: true)
+    }
+
+    func removeTravelFriend(_ id: UUID) async throws {
+        try await sendEmpty("DELETE", "/v1/travel-friends/connections/\(id.uuidString.lowercased())")
+    }
+
+    func travelFriendSharing() async throws -> FriendTravelShare? {
+        struct Result: Decodable { let shared: FriendTravelShare? }
+        let result: Result = try await send("GET", "/v1/travel-friends/sharing")
+        return result.shared
+    }
+
+    func updateTravelFriendSharing(_ share: FriendTravelShare) async throws {
+        struct Result: Decodable { let shared: FriendTravelShare }
+        let _: Result = try await send("PUT", "/v1/travel-friends/sharing", body: share.body)
+    }
+
+    func stopTravelFriendSharing() async throws {
+        try await sendEmpty("DELETE", "/v1/travel-friends/sharing")
+    }
+
     // MARK: - Transport
 
     private func send<T: Decodable>(

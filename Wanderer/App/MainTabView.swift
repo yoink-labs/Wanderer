@@ -2,13 +2,14 @@ import SwiftUI
 
 struct MainTabView: View {
     enum AppTab: Hashable {
-        case trips, explore, profile
+        case trips, explore, travelHistory, profile
     }
 
     @State private var selection: AppTab = {
         switch DebugLaunch.tab {
         case "explore": return .explore
         case "profile": return .profile
+        case "travelHistory": return .travelHistory
         default: return .trips
         }
     }()
@@ -26,6 +27,12 @@ struct MainTabView: View {
                     tabLabel("Explore", outline: "map", filled: "map.fill", tab: .explore)
                 }
                 .tag(AppTab.explore)
+
+            TravelHistoryTab()
+                .tabItem {
+                    tabLabel("History", outline: "globe", filled: "globe.americas.fill", tab: .travelHistory)
+                }
+                .tag(AppTab.travelHistory)
 
             ProfileView()
                 .tabItem {

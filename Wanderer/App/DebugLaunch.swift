@@ -3,7 +3,7 @@ import Foundation
 /// Debug-only launch routes for screenshots and UI checks, so a build can open
 /// straight onto a screen without taps:
 ///
-///     -uiTab trips|explore|profile   start on a tab
+///     -uiTab trips|explore|travelHistory|profile   start on a tab
 ///     -uiOpenTrip first              push the first trip on Home
 ///     -uiSheet expenses|bookings|checklist|share|files|journal|settings
 ///                                    open a trip sheet after the trip loads

@@ -503,6 +503,10 @@ struct CountryOption: Identifiable, Hashable {
         return Locale.current.localizedString(forRegionCode: upper) ?? upper
     }
 
+    static let all: [CountryOption] = Locale.Region.isoRegions.map { region in
+        CountryOption(code: region.identifier, name: name(for: region.identifier))
+    }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
     static let common: [CountryOption] = [
         .init(code: "JP", name: "Japan"),
         .init(code: "ID", name: "Indonesia"),
