@@ -1556,6 +1556,141 @@ on("DELETE", "/v1/visited/:id", async ({ env, user, params }) => {
   return json({ deleted: true });
 });
 
+// --- travel friends -------------------------------------------------------
+
+on("PUT", "/v1/travel-friends/invite", async ({ env, user }) => {
+  await enforceRateLimit(env, `travel-friend-invite:${user.id}`, 10, 60);
+  const code = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
+  await env.DB.prepare(
+    `INSERT INTO travel_friend_invites (code, owner_id, expires_at) VALUES (?, ?, ?)
+     ON CONFLICT(owner_id) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at`,
+  ).bind(code, user.id, expiresAt).run();
+  return json({ code });
+});
+
+on("DELETE", "/v1/travel-friends/invite", async ({ env, user }) => {
+  await env.DB.prepare("DELETE FROM travel_friend_invites WHERE owner_id = ?").bind(user.id).run();
+  return json({ deleted: true });
+});
+
+on("POST", "/v1/travel-friends/accept", async ({ env, request, user }) => {
+  await enforceRateLimit(env, `travel-friend-accept:${user.id}`, 15, 60);
+  const body = await readJson<unknown>(request, 1024);
+  const code = isRecord(body) && typeof body.code === "string" ? body.code.toLowerCase() : "";
+  if (!UUID_PATTERN.test(code)) throw new ApiError(400, "invalid_invite", "Enter a valid invite code.");
+  const now = new Date().toISOString();
+  const [, consumed] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO travel_friends (left_id, right_id)
+       SELECT MIN(owner_id, ?), MAX(owner_id, ?)
+       FROM travel_friend_invites WHERE code = ? AND owner_id <> ? AND expires_at > ?
+       ON CONFLICT(left_id, right_id) DO NOTHING`,
+    ).bind(user.id, user.id, code, user.id, now),
+    env.DB.prepare(
+      "DELETE FROM travel_friend_invites WHERE code = ? AND owner_id <> ? AND expires_at > ?",
+    ).bind(code, user.id, now),
+  ]);
+  if (!consumed?.meta.changes) {
+    throw new ApiError(404, "invite_unavailable", "This invite has expired, was used already, or is yours.");
+  }
+  return json({ connected: true });
+});
+
+on("GET", "/v1/travel-friends", async ({ env, user }) => {
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.display_name, s.payload
+     FROM (
+       SELECT right_id AS friend_id FROM travel_friends WHERE left_id = ?
+       UNION ALL
+       SELECT left_id FROM travel_friends WHERE right_id = ?
+     ) friends
+     JOIN profiles p ON p.id = friends.friend_id
+     LEFT JOIN travel_friend_shares s ON s.user_id = p.id
+     ORDER BY p.display_name, p.id`,
+  ).bind(user.id, user.id).all<{ id: string; display_name: string | null; payload: string | null }>();
+  const today = dateOnly(new Date());
+  return json(results.map(({ payload, ...friend }) => {
+    if (!payload) return { ...friend, shared: null };
+    const share = JSON.parse(payload) as {
+      history: { country: string; days: number }[] | null;
+      current: ReturnType<typeof sharedTrip> | null;
+      upcoming: ReturnType<typeof sharedTrip>[] | null;
+    };
+    return {
+      ...friend,
+      shared: {
+        history: share.history,
+        current: share.current && share.current.start <= today && share.current.end >= today ? share.current : null,
+        upcoming: share.upcoming?.filter((trip) => trip.end >= today) ?? null,
+      },
+    };
+  }));
+});
+
+on("DELETE", "/v1/travel-friends/connections/:friendId", async ({ env, user, params }) => {
+  const [left, right] = [user.id, params.friendId].sort();
+  await env.DB.prepare("DELETE FROM travel_friends WHERE left_id = ? AND right_id = ?")
+    .bind(left, right).run();
+  return json({ deleted: true });
+});
+
+on("GET", "/v1/travel-friends/sharing", async ({ env, user }) => {
+  const row = await env.DB.prepare("SELECT payload FROM travel_friend_shares WHERE user_id = ?")
+    .bind(user.id).first<{ payload: string }>();
+  return json({ shared: row ? JSON.parse(row.payload) : null });
+});
+
+function sharedCountry(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Z]{2,3}$/.test(value)) {
+    throw new ApiError(400, "invalid_country", "Choose a country or territory.");
+  }
+  return value;
+}
+
+function sharedTrip(value: unknown) {
+  if (!isRecord(value)) throw new ApiError(400, "invalid_trip", "Choose valid travel dates.");
+  const start = assertDateOnly(value.start, "start");
+  const end = assertDateOnly(value.end, "end");
+  if (dateOnly(parseDateOnly(start)) !== start || dateOnly(parseDateOnly(end)) !== end || end < start) {
+    throw new ApiError(400, "invalid_trip", "Choose valid travel dates.");
+  }
+  return { country: sharedCountry(value.country), start, end };
+}
+
+on("PUT", "/v1/travel-friends/sharing", async ({ env, request, user }) => {
+  const body = await readJson<unknown>(request, 16_384);
+  if (!isRecord(body) || (body.history !== null && (!Array.isArray(body.history) || body.history.length > 300)) ||
+      (body.upcoming !== null && (!Array.isArray(body.upcoming) || body.upcoming.length > 20))) {
+    throw new ApiError(400, "invalid_travel_profile", "Check the travel details you want to share.");
+  }
+  const history = body.history?.map((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.days !== "number" || !Number.isInteger(entry.days) ||
+        entry.days < 0 || entry.days > 250_000) {
+      throw new ApiError(400, "invalid_travel_profile", "Check the travel days you want to share.");
+    }
+    return { country: sharedCountry(entry.country), days: entry.days };
+  }) ?? null;
+  if (history && new Set(history.map((entry) => entry.country)).size !== history.length) {
+    throw new ApiError(400, "invalid_travel_profile", "Each country can appear once in your travel history.");
+  }
+  const shared = {
+    history,
+    current: body.current === null ? null : sharedTrip(body.current),
+    upcoming: body.upcoming?.map(sharedTrip) ?? null,
+  };
+  await env.DB.prepare(
+    `INSERT INTO travel_friend_shares (user_id, payload) VALUES (?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET payload = excluded.payload`,
+  ).bind(user.id, JSON.stringify(shared)).run();
+  return json({ shared });
+});
+
+on("DELETE", "/v1/travel-friends/sharing", async ({ env, user }) => {
+  await env.DB.prepare("DELETE FROM travel_friend_shares WHERE user_id = ?").bind(user.id).run();
+  return json({ deleted: true });
+});
+
 // --- media -----------------------------------------------------------------
 
 function mediaUrl(key: string, origin: string): string {

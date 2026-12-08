@@ -678,6 +678,7 @@ struct ProfileView: View {
                     defer { isDeletingAccount = false }
                     do {
                         try await CloudSession.shared.api?.deleteAccount()
+                        if let id = auth.userID { TravelHistoryStore.removeAccount(id) }
                         await auth.signOut()
                     } catch {
                         profileStore.errorMessage = "Couldn't delete the account: \(error.localizedDescription)"

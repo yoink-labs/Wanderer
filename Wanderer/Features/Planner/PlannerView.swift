@@ -181,7 +181,7 @@ struct PlannerView: View {
 
     // MARK: - Body
 
-    var body: some View {
+    private var plannerContent: some View {
         GeometryReader { proxy in
             // Two panes need room for two readable columns. At accessibility
             // text sizes the single-column map + sheet layout keeps every
@@ -258,6 +258,10 @@ struct PlannerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .tripDeleted)) { _ in
             dismiss()
         }
+    }
+
+    var body: some View {
+        plannerContent
         .sheet(item: $activeSheet) { sheet in
             sheetContent(for: sheet)
         }

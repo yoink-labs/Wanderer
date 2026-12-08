@@ -38,7 +38,9 @@ final class OfflineReadCache: URLSessioning, @unchecked Sendable {
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let isRead = (request.httpMethod ?? "GET") == "GET"
-        let key = isRead ? cacheKey(for: request) : nil
+        // An unfriend or sharing change must take effect on the next read.
+        let isFriendRead = request.url?.path.hasPrefix("/v1/travel-friends") == true
+        let key = isRead && !isFriendRead ? cacheKey(for: request) : nil
         do {
             let (data, response) = try await base.data(for: request)
             if let key, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
