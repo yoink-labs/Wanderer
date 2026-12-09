@@ -62,7 +62,7 @@ JSON it always did.
 | GET | `/v1/trips/:tripId/flights` | live status for the trip's flight reservations |
 | GET | `/v1/flights/:flightNumber/:date` | one flight, shared-cached |
 | GET/POST/DELETE | `/v1/visited` | |
-| GET | `/v1/updates?since=&trip=&limit=` | flight change events + bookings starting within 24h + check-outs today, for rows the caller can see; `{updates, cursor, has_more}`: the oldest `limit` updates after `since`, newest first; pass `cursor` back as `since` (it resumes exactly after the last update returned) and call again at once while `has_more` |
+| GET | `/v1/updates?since=&trip=&limit=` | flight change events + bookings starting within 24h + check-outs today, for rows the caller can see; `{updates, cursor, has_more}`: without `since`, the newest `limit` updates of the last 7 days (`cursor` = the newest, or now when empty); with `since`, the oldest `limit` updates after it; newest first either way; pass `cursor` back as `since` (it resumes exactly after the last update returned) and call again at once while `has_more` |
 | GET | `/v1/agenda?days=&trip=` | upcoming flights (cached status), check-ins/outs, bookings and timed stops across the caller's trips |
 | GET | `/device` | public page: where to enter a terminal code |
 | POST | `/v1/device/start`, `/v1/device/poll` | public; device-code login; at most 15 pending per IPv4 address or IPv6 /64, and at 10,000 pending the oldest unapproved make room |

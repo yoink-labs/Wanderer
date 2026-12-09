@@ -17,7 +17,7 @@
  * `attribution` and the app renders it beside the status.
  */
 
-import { ApiError } from "./http";
+import { ApiError, isRecord } from "./http";
 import { recordFlightEvents } from "./flightEvents";
 
 export const FLIGHT_ATTRIBUTION = "Flight data by AeroDataBox";
@@ -110,9 +110,7 @@ export function isFlightDate(raw: string): boolean {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+  return isRecord(value) ? value : null;
 }
 
 function pickString(source: Record<string, unknown> | null, ...keys: string[]): string | null {
@@ -378,7 +376,12 @@ async function callAeroDataBox(
     throw new ApiError(502, "flight_lookup_failed", "Flight status could not be read.");
   }
 
-  const body = await response.json<unknown>();
+  let body: unknown;
+  try {
+    body = await response.json<unknown>();
+  } catch {
+    throw new ApiError(502, "flight_lookup_failed", "Flight status could not be read.");
+  }
   const list = Array.isArray(body) ? body : [body];
   const first = list.map(asRecord).find((entry) => entry && !entry.isCargo) ?? asRecord(list[0]);
   if (!first) {
@@ -444,7 +447,8 @@ export async function fetchFlightStatus(
   const cached = row ? parseCached(row) : null;
   const fresh = row ? Date.parse(row.expires_at) > Date.now() : false;
 
-  if (row && fresh && !options.force) {
+  // `force` skips a fresh copy, never a fresh remembered failure.
+  if (row && fresh && (!options.force || !cached)) {
     // A remembered "not found" stays an error; other remembered failures read as no data.
     if (!cached && unavailableCode(row) === "flight_not_found") {
       throw new ApiError(404, "flight_not_found", "No flight matched that number and date.");
@@ -462,6 +466,14 @@ export async function fetchFlightStatus(
   if (!(await reserveBudget(env, REQUEST_UNITS))) {
     return { ...fromCache(row), stale: Boolean(row), budget_exhausted: true };
   }
+
+  // Remember the attempt before calling upstream, as a short-lived failure:
+  // whatever goes wrong from here (a body that is not JSON, a failed cache
+  // write, a crash), the cron and other callers wait instead of spending
+  // units again. A success overwrites it; a known failure refines it below.
+  await writeFailure(env, key, number, date, "flight_lookup_failed", Boolean(cached)).catch((error) => {
+    console.error("flight_attempt_stamp_failed", error instanceof Error ? error.message : "unknown");
+  });
 
   try {
     const flight = await callAeroDataBox(env, number, date);

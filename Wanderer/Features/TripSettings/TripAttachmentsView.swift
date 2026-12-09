@@ -15,6 +15,8 @@ struct TripAttachmentsView: View {
     @State private var openingID: UUID?
     @State private var openTask: Task<Void, Never>?
     @State private var kindFilter: AttachmentKind?
+    /// A freshly signed link for the share sheet.
+    @State private var shareURL: URL?
     @AppStorage("wanderer.isGuest") private var isGuest = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -134,6 +136,15 @@ struct TripAttachmentsView: View {
             } message: { attachment in
                 Text("\(attachment.name) will be removed for everyone on this trip.")
             }
+            .sheet(isPresented: Binding(
+                get: { shareURL != nil },
+                set: { if !$0 { shareURL = nil } }
+            )) {
+                if let shareURL {
+                    ActivityShareSheet(items: [shareURL])
+                        .presentationDetents([.medium, .large])
+                }
+            }
             .alert("Something went wrong", isPresented: Binding(
                 get: { errorText != nil },
                 set: { if !$0 { errorText = nil } }
@@ -173,7 +184,11 @@ struct TripAttachmentsView: View {
                             ProgressView()
                         }
                     }
-                    .task(id: attachment.id) { _ = await store.url(for: attachment) }
+                    .task(id: attachment.id) {
+                        // Only photos draw a remote preview; guest files are on
+                        // the phone, where Quick Look can draw any file.
+                        if attachment.isImage || LocalTrips.isActive { _ = await store.url(for: attachment) }
+                    }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(attachment.name)
@@ -214,10 +229,10 @@ struct TripAttachmentsView: View {
             } label: {
                 Label("Open", systemImage: "eye")
             }
-            if let url {
-                ShareLink(item: url) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                }
+            Button {
+                share(attachment)
+            } label: {
+                Label("Share", systemImage: "square.and.arrow.up")
             }
             if supportsLinks {
                 AttachmentKindMenu(current: attachment.kind) { kind in
@@ -274,17 +289,23 @@ struct TripAttachmentsView: View {
         .sensoryFeedback(.selection, trigger: kindFilter)
     }
 
-    /// What the file belongs to: a booking or an expense.
+    /// What the file belongs to: a booking, an expense and/or a place.
     private func linkedLabel(for attachment: AttachmentRecord) -> (text: String, icon: String)? {
+        var links: [(text: String, icon: String)] = []
         if let id = attachment.reservationId {
             let reservation = detailStore.reservations.first { $0.id == id }
-            return (reservation?.title ?? "A booking", reservation?.type.icon ?? "ticket")
+            links.append((reservation?.title ?? "A booking", reservation?.type.icon ?? "ticket"))
         }
         if let id = attachment.expenseId {
             let expense = detailStore.expenses.first { $0.id == id }
-            return (expense?.title ?? "An expense", "creditcard")
+            links.append((expense?.title ?? "An expense", "creditcard"))
         }
-        return nil
+        if let id = attachment.placeId {
+            let place = detailStore.places.first { $0.id == id }
+            links.append((place?.name ?? "A place", "mappin.and.ellipse"))
+        }
+        guard let first = links.first else { return nil }
+        return (links.map(\.text).joined(separator: " · "), first.icon)
     }
 
     private func accessibilityLabel(for attachment: AttachmentRecord) -> String {
@@ -303,8 +324,9 @@ struct TripAttachmentsView: View {
     private func linkMenu(for attachment: AttachmentRecord) -> some View {
         let reservation = attachment.reservationId.flatMap { id in detailStore.reservations.first { $0.id == id } }
         let expense = attachment.expenseId.flatMap { id in detailStore.expenses.first { $0.id == id } }
+        let place = attachment.placeId.flatMap { id in detailStore.places.first { $0.id == id } }
         return Menu {
-            if attachment.reservationId != nil || attachment.expenseId != nil {
+            if attachment.reservationId != nil || attachment.expenseId != nil || attachment.placeId != nil {
                 Section {
                     if attachment.reservationId != nil {
                         Button {
@@ -318,6 +340,13 @@ struct TripAttachmentsView: View {
                             relink(attachment, ["expense_id": .null])
                         } label: {
                             Label("Unlink from \(expense?.title ?? "expense")", systemImage: "link.badge.minus")
+                        }
+                    }
+                    if attachment.placeId != nil {
+                        Button {
+                            relink(attachment, ["place_id": .null])
+                        } label: {
+                            Label("Unlink from \(place?.name ?? "place")", systemImage: "link.badge.minus")
                         }
                     }
                 }
@@ -365,6 +394,18 @@ struct TripAttachmentsView: View {
                 try await work()
             } catch {
                 errorText = "\(failure): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Signs a link when Share is tapped: one fetched for a thumbnail may
+    /// have expired while the screen stayed open.
+    private func share(_ attachment: AttachmentRecord) {
+        Task {
+            if let url = await store.url(for: attachment) {
+                shareURL = url
+            } else {
+                errorText = "That file couldn't be shared right now."
             }
         }
     }

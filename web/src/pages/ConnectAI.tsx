@@ -146,6 +146,7 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
         const result = await requestFeature("devices", () => session.api.deviceTokens());
         const next = Array.isArray(result) ? result : [];
         setTokens(next);
+        setListError(null);
         return next;
       } catch (caught) {
         if (!quiet && !isUnsupported(caught)) {

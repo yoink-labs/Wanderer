@@ -221,10 +221,13 @@ cache, monthly unit budget in `flight_usage`). Add:
   reservations on their trips + their private reservations), plus
   non-flight updates that are cheap to derive: reservations starting in the
   next 24h, check-out today. Each update: `{id, type, trip_id, trip_title,
-  reservation_id, title, summary, changes, created_at}`. A call returns the
-  oldest `limit` updates after `since` (newest first); `cursor` marks the last
-  one returned (`created_at|id`), so passing it back as `since` resumes exactly
-  after it, and `has_more` says another page is already waiting.
+  reservation_id, title, summary, changes, created_at}`. Without `since` a
+  call returns the newest `limit` updates of the last 7 days (newest first,
+  `has_more: false`) and `cursor` is the newest one (`created_at|id`), or the
+  current time when there are none. With `since` it returns the oldest `limit`
+  updates after it (newest first); `cursor` marks the newest one returned, so
+  passing it back as `since` resumes exactly after it, and `has_more` says
+  another page is already waiting.
 - Events older than 30 days are deleted by the cron.
 - Tools: `flights_status`, `flights_list`, `flights_track`, `updates`,
   `agenda`. `wanderer updates --watch` polls every 5 minutes and prints new

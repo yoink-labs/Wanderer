@@ -90,10 +90,14 @@ function parseSince(raw: string | null, fallback: number): { time: string; id: s
 const byTime = (a: Update, b: Update) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
 
 /**
- * Updates after `since`, oldest first, at most `limit` of them; returned
- * newest first. `cursor` is the newest one returned, so passing it back as
- * `since` resumes exactly after it, and `has_more` says another page is
- * already waiting.
+ * Without `since`: the newest `limit` updates of the last 7 days, newest
+ * first, `has_more: false`; `cursor` is the newest one returned (or the
+ * current time when there are none), so a poller continues from now and
+ * never replays the week.
+ *
+ * With `since`: the oldest `limit` updates after it, returned newest first.
+ * `cursor` is the newest one returned, so passing it back as `since` resumes
+ * exactly after it, and `has_more` says another page is already waiting.
  */
 export async function updatesFor(
   env: FeedEnv,
@@ -101,6 +105,7 @@ export async function updatesFor(
   url: URL,
 ): Promise<{ updates: Update[]; cursor: string | null; has_more: boolean }> {
   const sinceRaw = url.searchParams.get("since");
+  const latest = !sinceRaw;
   const since = parseSince(sinceRaw, Date.now() - 7 * 86_400_000);
   const after = (update: Update) =>
     update.created_at > since.time || (since.id !== null && update.created_at === since.time && update.id > since.id);
@@ -120,12 +125,14 @@ export async function updatesFor(
     byFlight.set(key, [...(byFlight.get(key) ?? []), row]);
   }
   const keys = [...byFlight.keys()];
+  // Without `since` the newest events matter; with it, the oldest after it.
+  const order = latest ? "DESC" : "ASC";
   for (let index = 0; index < keys.length; index += 80) {
     const chunk = keys.slice(index, index + 80);
     const events = await env.DB.prepare(
       `SELECT id, cache_key, kind, summary, changes, created_at FROM flight_events
         WHERE cache_key IN (${chunk.map(() => "?").join(", ")}) AND created_at >= ?
-        ORDER BY created_at ASC, id ASC LIMIT ?`,
+        ORDER BY created_at ${order}, id ${order} LIMIT ?`,
     )
       .bind(...chunk, since.time, limit + 1)
       .all<{ id: string; cache_key: string; kind: string; summary: string; changes: string; created_at: string }>();
@@ -191,6 +198,14 @@ export async function updatesFor(
   }
 
   const pending = updates.filter(after).sort(byTime);
+  if (latest) {
+    const page = pending.slice(-limit).reverse();
+    return {
+      updates: page,
+      cursor: page[0] ? `${page[0].created_at}|${page[0].id}` : new Date(now).toISOString(),
+      has_more: false,
+    };
+  }
   const page = pending.slice(0, limit);
   const last = page.at(-1);
   return {

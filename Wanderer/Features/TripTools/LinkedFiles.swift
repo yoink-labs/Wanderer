@@ -90,7 +90,9 @@ struct AttachmentThumbnail: View {
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .task(id: file.id) {
-            if FileThumbnailCache.image(for: file.id.uuidString) == nil {
+            // Only photos draw a remote preview; other files keep the glyph.
+            // Guest files are on the phone, where Quick Look can draw any file.
+            if file.isImage || LocalTrips.isActive, FileThumbnailCache.image(for: file.id.uuidString) == nil {
                 _ = await files.url(for: file)
             }
         }

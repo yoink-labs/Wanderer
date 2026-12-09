@@ -3,6 +3,7 @@
  * name resolution for each kind of thing, and the compact views tools return.
  */
 import { ApiError, sha256Hex } from "../http";
+import { parseMetadata } from "../reservationImport";
 import { fromLocal, toLocal, validTimeZone } from "../time";
 import { pick, pickDay, pickMember, type Row } from "./resolve";
 import type { Ctx } from "./operations";
@@ -50,15 +51,7 @@ export function assertTimeZone(value: string | undefined): string | undefined {
 }
 
 export function meta(row: Row): Row {
-  if (row.metadata && typeof row.metadata === "object") return row.metadata;
-  if (typeof row.metadata === "string") {
-    try {
-      return JSON.parse(row.metadata) ?? {};
-    } catch {
-      return {};
-    }
-  }
-  return {};
+  return parseMetadata(row.metadata);
 }
 
 /** Destructive tools: preview with a revision, then apply only when yes + the same revision come back. */

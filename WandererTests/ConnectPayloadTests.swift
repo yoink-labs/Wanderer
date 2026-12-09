@@ -43,7 +43,7 @@ final class ConnectPayloadTests: XCTestCase {
            "title":"Hotel","summary":"Hotel starts tomorrow","changes":"[]","created_at":"2026-12-20T09:00:00Z"},
           {"id":"x","type":"something_new","kind":"wormhole","trip_id":null,"trip_title":null,"reservation_id":null,
            "title":"?","summary":"A newer server's item","changes":null,"created_at":"2026-12-20T08:00:00Z"}
-        ],"cursor":"2026-12-20T10:00:00.000Z"}
+        ],"cursor":"2026-12-20T10:00:00.000Z","has_more":false}
         """
         let envelope = try JSONDecoder().decode(TripUpdatesEnvelope.self, from: Data(json.utf8))
         XCTAssertEqual(envelope.updates.count, 4)
@@ -69,7 +69,7 @@ final class ConnectPayloadTests: XCTestCase {
         XCTAssertEqual(unknown.type, .unknown)
         XCTAssertEqual(unknown.kind, .unknown)
         XCTAssertFalse(unknown.isWarning)
-        XCTAssertEqual(envelope.cursor, "2026-12-20T10:00:00.000Z")
+        XCTAssertEqual(envelope.hasMore, false)
     }
 
     func testDeviceTokensDecodeEpochMillis() throws {

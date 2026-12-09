@@ -70,7 +70,12 @@ export class Ctx {
     return this.a.dry_run === true;
   }
 
+  /** Any non-GET (a write, an upload) drops the cached reads it may change. */
   async request<T = any>(method: string, path: string, init: DispatchInit = {}): Promise<T> {
+    if (method !== "GET") {
+      this.session.bundles.clear();
+      if (TRIP_LIST_WRITE.test(path)) this.session.trips = null;
+    }
     const response = await this.call(method, path, init);
     const text = await response.text();
     let body: any = undefined;
@@ -91,14 +96,12 @@ export class Ctx {
     return this.request<T>("GET", path);
   }
 
-  /** A write. Under dry_run it is recorded, not sent. Otherwise cached reads it may change are dropped. */
+  /** A write. Under dry_run it is recorded, not sent. */
   async write<T = any>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
     if (this.dry) {
       this.plan.push({ method, path, ...(body !== undefined ? { body } : {}), ...(headers ? { headers } : {}) });
       return { id: "(dry-run)", ...(body && typeof body === "object" && !Array.isArray(body) ? body : {}) } as T;
     }
-    this.session.bundles.clear();
-    if (TRIP_LIST_WRITE.test(path)) this.session.trips = null;
     return this.request<T>(method, path, { body, headers });
   }
 

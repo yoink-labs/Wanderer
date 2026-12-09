@@ -2,14 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { serverTools } from "../../cli/lib/catalog.mjs";
 import { missingHandlers } from "../src/cli/operations";
-import { call, createTrip, json, token } from "./helpers";
-
-async function login(sub: string, scope?: "read" | "write"): Promise<string> {
-  const pending = await json(await call("POST", "/v1/device/start", { token: null, body: { name: "Test laptop", ...(scope ? { scope } : {}) } }));
-  const approved = await call("POST", "/v1/device/approve", { token: token(sub), body: { code: pending.code } });
-  expect(approved.status).toBe(200);
-  return (await json(await call("POST", "/v1/device/poll", { token: null, body: { device: pending.device } }))).token;
-}
+import { call, createTrip, json, login, token } from "./helpers";
 
 function tool(bearer: string, name: string, args: object = {}, headers: Record<string, string> = {}) {
   return call("POST", "/v1/cli", { token: bearer, body: { name, arguments: args }, headers });
@@ -193,6 +186,22 @@ describe("tools", () => {
     expect(result.failed_step).toBe(4);
     expect(result.steps[3].error.code).toBe("not_found");
     expect(await run(wnd, "checklist_list", { trip: "Rome" })).toEqual([expect.objectContaining({ title: "Tickets" })]);
+  });
+
+  it("sees a file uploaded earlier in the same batch", async () => {
+    const trip = await createTrip("batch_upload_owner");
+    const wnd = await login("batch_upload_owner");
+    const result = await run(wnd, "apply", {
+      steps: [
+        { tool: "files_list", arguments: { trip: trip.id } },
+        { tool: "files_add", arguments: { trip: trip.id, file: { content_base64: btoa("%PDF-1.4 synthetic"), name: "plan.pdf" } } },
+        { tool: "files_list", arguments: { trip: trip.id } },
+        { tool: "files_update", arguments: { trip: trip.id, file: "$2.id", name: "renamed.pdf" } },
+      ],
+    });
+    expect(result.failed_step).toBeUndefined();
+    expect(result.steps[2].result).toEqual([expect.objectContaining({ name: "plan.pdf" })]);
+    expect(await run(wnd, "files_list", { trip: trip.id })).toEqual([expect.objectContaining({ name: "renamed.pdf" })]);
   });
 
   it("imports bookings with dedupe and links the confirmation file", async () => {

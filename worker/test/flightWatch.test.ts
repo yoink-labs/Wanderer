@@ -191,6 +191,42 @@ describe("the cron's budget policy", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("remembers an upstream answer that is not JSON instead of retrying every run", async () => {
+    await flightTrip("nonjson_owner", "SY90", hours(3));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response("<html>upstream hiccup</html>", { headers: { "content-type": "text/html" } });
+    });
+    for (let tick = 0; tick < 6; tick += 1) await watchFlights(env, Date.now());
+    expect(calls).toHaveLength(1);
+    expect((await env.DB.prepare("SELECT units FROM flight_usage").first<{ units: number }>())!.units).toBe(2);
+    // An on-demand read (even forced) does not spend more while the failure is remembered.
+    const lookup = await call("GET", `/v1/flights/SY90/${dateOf(hours(3))}?refresh=1`, { token: token("nonjson_owner") });
+    expect(lookup.status).toBe(200);
+    expect((await json(lookup)).flight).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("limits forced refreshes per person and keeps them inside the monthly cap", async () => {
+    const date = dateOf(hours(3));
+    const owner = token("force_owner");
+    for (let i = 0; i < 10; i += 1) {
+      expect((await call("GET", `/v1/flights/SY91/${date}?refresh=1`, { token: owner })).status).toBe(200);
+    }
+    expect(calls).toHaveLength(10);
+    const limited = await call("GET", `/v1/flights/SY91/${date}?refresh=1`, { token: owner });
+    expect(limited.status).toBe(429);
+    expect(calls).toHaveLength(10);
+    // A plain read is not limited and uses the cache.
+    expect((await json(await call("GET", `/v1/flights/SY91/${date}`, { token: owner }))).cached).toBe(true);
+
+    // Budget spent: a forced refresh by someone else makes no upstream call.
+    await env.DB.prepare("UPDATE flight_usage SET units = 1000").run();
+    const spent = await json(await call("GET", `/v1/flights/SY91/${date}?refresh=1`, { token: token("force_other") }));
+    expect(spent.budget_exhausted).toBe(true);
+    expect(calls).toHaveLength(10);
+  });
+
   it("is not stopped by a booking whose metadata is not JSON", async () => {
     const trip = await flightTrip("badmeta_owner", "SY70", hours(2));
     await env.DB.prepare("INSERT INTO reservations (id, trip_id, type, title, metadata) VALUES (?, ?, 'flight', 'broken', 'not json {')")
@@ -225,5 +261,36 @@ describe("/v1/updates paging", () => {
       since = body.cursor;
     }
     expect(seen.sort()).toEqual(stamps.map((_, i) => `change ${i}`).sort());
+  });
+
+  it("without since returns the newest limit updates, and its cursor never replays them", async () => {
+    const when = new Date(Date.now() + 3 * 86_400_000);
+    const trip = await flightTrip("latest_owner", "SY81", when);
+    const key = `SY81:${dateOf(when)}`;
+    // Seven changes over the last hour; plus one older than the 7-day window.
+    for (let i = 0; i < 7; i += 1) {
+      await env.DB.prepare("INSERT INTO flight_events (id, cache_key, flight_number, flight_date, kind, summary, changes, created_at) VALUES (?, ?, 'SY81', ?, 'gate', ?, '[]', ?)")
+        .bind(`latest-${i}`, key, dateOf(when), `change ${i}`, new Date(Date.now() - (60 - i) * 60_000).toISOString())
+        .run();
+    }
+    await env.DB.prepare("INSERT INTO flight_events (id, cache_key, flight_number, flight_date, kind, summary, changes, created_at) VALUES ('latest-old', ?, 'SY81', ?, 'gate', 'too old', '[]', ?)")
+      .bind(key, dateOf(when), new Date(Date.now() - 8 * 86_400_000).toISOString())
+      .run();
+    const owner = token("latest_owner");
+    const first = await json(await call("GET", `/v1/updates?limit=3&trip=${trip.id}`, { token: owner }));
+    expect(first.updates.map((u: { summary: string }) => u.summary)).toEqual(["change 6", "change 5", "change 4"]);
+    expect(first.has_more).toBe(false);
+    expect(first.cursor).toBe(`${first.updates[0].created_at}|${first.updates[0].id}`);
+
+    const next = await json(await call("GET", `/v1/updates?limit=3&trip=${trip.id}&since=${encodeURIComponent(first.cursor)}`, { token: owner }));
+    expect(next.updates).toHaveLength(0);
+    expect(next.has_more).toBe(false);
+    expect(next.cursor).toBe(first.cursor);
+
+    // Nothing at all: the cursor is "now", so the next poll does not replay the week.
+    const empty = await createTrip("latest_owner");
+    const none = await json(await call("GET", `/v1/updates?trip=${empty.id}`, { token: owner }));
+    expect(none.updates).toHaveLength(0);
+    expect(Math.abs(Date.parse(none.cursor) - Date.now())).toBeLessThan(60_000);
   });
 });

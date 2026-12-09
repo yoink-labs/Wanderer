@@ -272,7 +272,7 @@ interface ResourceSpec {
   createdBy?: string;
   transform?: (row: Record<string, unknown>) => Record<string, unknown>;
   /** Coerce a validated client body before binding (booleans, arrays). */
-  prepare?: (values: Record<string, unknown>) => void;
+  prepare?: (values: Record<string, unknown>, mode: "create" | "update") => void;
   /** Body fields that are not columns. They go to `sideStatements`, and a PATCH may carry only them. */
   sideFields?: string[];
   /**
@@ -282,10 +282,29 @@ interface ResourceSpec {
    */
   sideStatements?: (
     env: Env,
-    target: { id: string; tripId: string },
+    target: SideTarget,
     body: Record<string, unknown>,
     mode: "create" | "update",
   ) => Promise<D1PreparedStatement[]>;
+}
+
+/** What side statements write against. `members` loads the trip's people once per request. */
+interface SideTarget {
+  id: string;
+  tripId: string;
+  members: () => Promise<Set<string>>;
+}
+
+/** The trip's owner and members, loaded on first use and shared by every record in one request. */
+function memberLoader(env: Env, tripId: string): () => Promise<Set<string>> {
+  let loaded: Promise<Set<string>> | null = null;
+  return () => {
+    loaded ??= env.DB.prepare("SELECT user_id FROM trip_members WHERE trip_id = ? UNION SELECT owner_id FROM trips WHERE id = ?")
+      .bind(tripId, tripId)
+      .all<{ user_id: string }>()
+      .then((rows) => new Set((rows.results ?? []).map((row) => row.user_id)));
+    return loaded;
+  };
 }
 
 function pickWritable(
@@ -323,7 +342,7 @@ function pickWritable(
       }
     }
   }
-  spec.prepare?.(values);
+  spec.prepare?.(values, mode);
   return values;
 }
 
@@ -383,13 +402,14 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
       const payload: unknown[] = Array.isArray(body) ? body : [body];
       if (payload.length === 0) throw new ApiError(400, "invalid_body", "Send at least one record.");
       const groups: D1PreparedStatement[][] = [];
+      const members = memberLoader(env, params.tripId);
       for (const item of payload) {
         if (!isRecord(item)) throw new ApiError(400, "invalid_body", "Each record must be an object.");
         const row: Record<string, unknown> = { id: crypto.randomUUID(), ...pickWritable(spec, item) };
         row.trip_id = params.tripId;
         if (spec.createdBy) row[spec.createdBy] = user.id;
         const side = spec.sideStatements && hasSide(item)
-          ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId }, item, "create")
+          ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members }, item, "create")
           : [];
         groups.push([insertStatement(env, spec.table, row), ...side]);
       }
@@ -419,7 +439,7 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
       if (keys.length === 0 && !side) throw new ApiError(400, "empty_update", "Nothing to update.");
       // Side fields are validated before anything is written.
       const sideStatements = side && spec.sideStatements
-        ? await spec.sideStatements(env, { id: params.id, tripId: params.tripId }, body, "update")
+        ? await spec.sideStatements(env, { id: params.id, tripId: params.tripId, members: memberLoader(env, params.tripId) }, body, "update")
         : [];
       const main = keys.length === 0
         ? env.DB.prepare(`SELECT * FROM ${spec.table} WHERE id = ? AND trip_id = ?`).bind(params.id, params.tripId)
@@ -466,6 +486,15 @@ function on(method: string, pattern: string, handler: Handler): void {
   routes.push({ method, pattern, handler });
 }
 
+/** A percent-decoded path segment, or null when it is not valid percent-encoding. */
+function decodeSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** UUID-shaped path segments are normalized so either spelling addresses the same row. */
 function matchPattern(pattern: string, pathname: string): Record<string, string> | null {
   const patternParts = pattern.split("/").filter(Boolean);
@@ -476,7 +505,9 @@ function matchPattern(pattern: string, pathname: string): Record<string, string>
     const expected = patternParts[index];
     const actual = pathParts[index];
     if (expected.startsWith(":")) {
-      params[expected.slice(1)] = normalizeId(decodeURIComponent(actual));
+      const decoded = decodeSegment(actual);
+      if (decoded === null) return null;
+      params[expected.slice(1)] = normalizeId(decoded);
     } else if (expected !== actual) {
       return null;
     }
@@ -581,10 +612,6 @@ on("POST", "/v1/me/avatar", async ({ env, request, user }) => {
 
 // --- trips -----------------------------------------------------------------
 
-function tripTransform(row: Record<string, unknown>): Record<string, unknown> {
-  return row;
-}
-
 on("GET", "/v1/trips", async ({ env, user }) => {
   const rows = await env.DB.prepare(
     `SELECT t.*, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id) AS place_count
@@ -595,7 +622,7 @@ on("GET", "/v1/trips", async ({ env, user }) => {
   )
     .bind(user.id, user.id)
     .all<Record<string, unknown>>();
-  return json((rows.results ?? []).map(tripTransform));
+  return json(rows.results ?? []);
 });
 
 const tripWritable = [
@@ -825,6 +852,7 @@ on("POST", "/v1/trips/:tripId/days/insert", async ({ env, request, user, params 
   if (index > trip.days) {
     throw new ApiError(400, "invalid_index", `"index" must be a whole number from 0 to ${trip.days}.`);
   }
+  if (trip.days >= 366) throw new ApiError(400, "too_many_days", "A trip can have at most 366 days.");
   const date = index === 0 ? trip.start_date : trip.previous_date ? dateOnly(new Date(parseDateOnly(trip.previous_date).getTime() + 86_400_000)) : null;
   const now = new Date().toISOString();
   const statements = [
@@ -875,8 +903,10 @@ on("POST", "/v1/trips/:tripId/days/:id/remove", async ({ env, user, params }) =>
   ];
   if (day.end_date && day.date) {
     statements.push(
-      env.DB.prepare("UPDATE trips SET end_date = date(end_date, '-1 day'), updated_at = ? WHERE id = ?")
-        .bind(new Date().toISOString(), params.tripId),
+      // Never before the start date (removing a one-day trip's only day).
+      env.DB.prepare(
+        "UPDATE trips SET end_date = date(end_date, '-1 day'), updated_at = ? WHERE id = ? AND (start_date IS NULL OR end_date > start_date)",
+      ).bind(new Date().toISOString(), params.tripId),
     );
   }
   const results = await env.DB.batch(statements);
@@ -1005,6 +1035,19 @@ registerTripResource(routes, "settlements", {
   createdBy: "created_by",
 });
 
+/** An expense's stored `split_with` (JSON text) as a list; anything else reads as []. */
+function splitWithList(value: unknown): unknown[] {
+  let list = value;
+  if (typeof list === "string") {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = [];
+    }
+  }
+  return Array.isArray(list) ? list : [];
+}
+
 // Expenses carry their splits in the same request; both are written in one batch.
 registerTripResource(routes, "expenses", {
   table: "expenses",
@@ -1025,7 +1068,11 @@ registerTripResource(routes, "expenses", {
   orderBy: "spent_at",
   orderDir: "desc",
   createdBy: "created_by",
-  prepare: (values) => {
+  prepare: (values, mode) => {
+    // spent_at is NOT NULL: an expense sent without one happened now.
+    if (mode === "create" && (values.spent_at === undefined || values.spent_at === null || values.spent_at === "")) {
+      values.spent_at = new Date().toISOString();
+    }
     if (Array.isArray(values.split_with)) {
       values.split_with = JSON.stringify(values.split_with.map((item) => (typeof item === "string" ? normalizeId(item) : item)));
     }
@@ -1037,17 +1084,7 @@ registerTripResource(routes, "expenses", {
       values.amount = amount;
     }
   },
-  transform: (row) => {
-    let splitWith: unknown = row.split_with;
-    if (typeof splitWith === "string") {
-      try {
-        splitWith = JSON.parse(splitWith);
-      } catch {
-        splitWith = [];
-      }
-    }
-    return { ...row, split_with: Array.isArray(splitWith) ? splitWith : [] };
-  },
+  transform: (row) => ({ ...row, split_with: splitWithList(row.split_with) }),
   // `splits` replaces the expense's split rows ([] clears them).
   sideFields: ["splits"],
   sideStatements: splitStatements,
@@ -1059,7 +1096,7 @@ const optionalNumber = (value: unknown) =>
 /** Validates every split before any write, then returns the DELETE + INSERTs for the expense's batch. */
 async function splitStatements(
   env: Env,
-  expense: { id: string; tripId: string },
+  expense: SideTarget,
   body: Record<string, unknown>,
   mode: "create" | "update",
 ): Promise<D1PreparedStatement[]> {
@@ -1078,12 +1115,7 @@ async function splitStatements(
     };
   });
   if (splits.length) {
-    const people = await env.DB.prepare(
-      "SELECT user_id FROM trip_members WHERE trip_id = ? UNION SELECT owner_id FROM trips WHERE id = ?",
-    )
-      .bind(expense.tripId, expense.tripId)
-      .all<{ user_id: string }>();
-    const members = new Set((people.results ?? []).map((row) => row.user_id));
+    const members = await expense.members();
     const stranger = splits.find((split) => !members.has(split.user_id));
     if (stranger) throw new ApiError(400, "invalid_splits", `${stranger.user_id} is not on this trip.`);
   }
@@ -1200,21 +1232,13 @@ function personalFrom([overrides, places, reservations]: D1Result<Record<string,
     private_places: places.results ?? [],
     private_reservations: (reservations.results ?? []).map((row) => ({
       ...row,
-      metadata: typeof row.metadata === "string" ? safeJson(row.metadata) : row.metadata,
+      metadata: typeof row.metadata === "string" ? parseMetadata(row.metadata) : row.metadata,
     })),
   };
 }
 
 async function loadPersonal(env: Env, tripId: string, userId: string) {
   return personalFrom(await env.DB.batch<Record<string, unknown>>(personalStatements(env, tripId, userId)));
-}
-
-function safeJson(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return {};
-  }
 }
 
 on("GET", "/v1/trips/:tripId/personal", async ({ env, user, params }) => {
@@ -1373,7 +1397,7 @@ on("PATCH", "/v1/trips/:tripId/personal/reservations/:id", async ({ env, request
     .bind(...keys.map((key) => values[key] ?? null), params.id, params.tripId, user.id)
     .first<Record<string, unknown>>();
   if (!row) throw new ApiError(404, "not_found", "That private booking was not found.");
-  return json({ ...row, metadata: typeof row.metadata === "string" ? safeJson(row.metadata) : row.metadata });
+  return json({ ...row, metadata: typeof row.metadata === "string" ? parseMetadata(row.metadata) : row.metadata });
 });
 
 on("DELETE", "/v1/trips/:tripId/personal/reservations/:id", async ({ env, user, params }) => {
@@ -1389,10 +1413,11 @@ on("DELETE", "/v1/trips/:tripId/personal/reservations/:id", async ({ env, user, 
 
 // --- flights ---------------------------------------------------------------
 
-on("GET", "/v1/flights/:flightNumber/:date", async ({ env, url, user: _user, params }) => {
-  const result = await fetchFlightStatus(env, params.flightNumber, params.date, {
-    force: url.searchParams.get("refresh") === "1",
-  });
+on("GET", "/v1/flights/:flightNumber/:date", async ({ env, url, user, params }) => {
+  const force = url.searchParams.get("refresh") === "1";
+  // A forced refresh may spend upstream units: cap it per person.
+  if (force) await enforceRateLimit(env, `flight-refresh:${user.id}`, 10, 3600);
+  const result = await fetchFlightStatus(env, params.flightNumber, params.date, { force });
   return json(result);
 });
 
@@ -1506,11 +1531,11 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     lists: lists.results ?? [],
     reservations: (reservations.results ?? []).map((row) => ({
       ...row,
-      metadata: typeof row.metadata === "string" ? safeJson(row.metadata) : row.metadata,
+      metadata: typeof row.metadata === "string" ? parseMetadata(row.metadata) : row.metadata,
     })),
     expenses: (expenses.results ?? []).map((row) => ({
       ...row,
-      split_with: typeof row.split_with === "string" ? safeJson(row.split_with) : row.split_with,
+      split_with: splitWithList(row.split_with),
     })),
     expense_splits: splits.results ?? [],
     settlements: settlements.results ?? [],
@@ -2022,7 +2047,7 @@ async function verifyMediaSignature(env: Env, key: string, expires: number, sign
 }
 
 async function serveMedia(env: Env, url: URL): Promise<Response> {
-  const key = decodeURIComponent(url.pathname.replace(/^\/media\//, ""));
+  const key = decodeSegment(url.pathname.replace(/^\/media\//, ""));
   if (!key || key.includes("..")) throw new ApiError(404, "not_found", "Not found.");
 
   if (!key.startsWith("public/")) {
@@ -2230,9 +2255,9 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       const publicPage = url.pathname.match(/^\/(s|invite)\/([^/]+)$/);
       if (request.method === "GET" && publicPage) {
         await enforceRateLimit(env, `public:${await clientBucket(request)}`, 120, 60);
-        return publicPage[1] === "s"
-          ? await serveSharedTrip(env, decodeURIComponent(publicPage[2]))
-          : await serveInvitePage(env, decodeURIComponent(publicPage[2]));
+        const code = decodeSegment(publicPage[2]);
+        if (code === null) throw new ApiError(404, "not_found", "Not found.");
+        return publicPage[1] === "s" ? await serveSharedTrip(env, code) : await serveInvitePage(env, code);
       }
 
       // Matching and every access rule below use the same canonical path.
@@ -2326,4 +2351,4 @@ async function storeIdempotent(
     .catch(() => undefined);
 }
 
-export { ApiError, tripAccess, authenticate };
+export { ApiError, authenticate };

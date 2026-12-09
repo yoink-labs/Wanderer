@@ -1,12 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { call, createTrip, json, token } from "./helpers";
-
-async function login(sub: string, scope?: "read" | "write"): Promise<string> {
-  const pending = await json(await call("POST", "/v1/device/start", { token: null, body: { name: "Test laptop", ...(scope ? { scope } : {}) } }));
-  await call("POST", "/v1/device/approve", { token: token(sub), body: { code: pending.code } });
-  return (await json(await call("POST", "/v1/device/poll", { token: null, body: { device: pending.device } }))).token;
-}
+import { call, createTrip, json, login, token } from "./helpers";
 
 async function upload(tripId: string, sub: string, name: string, type: string, headers: Record<string, string> = {}) {
   return call("POST", `/v1/trips/${tripId}/attachments`, {
@@ -252,5 +246,50 @@ describe("bounded bodies", () => {
     const large = await json(await call("POST", "/v1/cli", { token: wnd, body: { name: "files_get", arguments: { trip: trip.id, file: "large.png" } } }));
     expect(large.data_base64).toBeUndefined();
     expect(large.url).toContain("/media/trips/");
+  });
+});
+
+describe("edge cases in plain REST calls", () => {
+  it("answers 404, not 500, to malformed percent-encoding in a path", async () => {
+    const trip = await call("GET", "/v1/trips/%ZZ", { token: token("bad_path_owner") });
+    expect(trip.status).toBe(404);
+    const media = await call("GET", "/media/trips/%ZZ", { token: null });
+    expect(media.status).toBe(404);
+  });
+
+  it("dates an expense sent without spent_at now", async () => {
+    const trip = await createTrip("no_date_owner");
+    const response = await call("POST", `/v1/trips/${trip.id}/expenses`, { token: token("no_date_owner"), body: { title: "Coffee", amount: 3 } });
+    expect(response.status).toBe(201);
+    expect(Math.abs(Date.parse((await json(response)).spent_at) - Date.now())).toBeLessThan(60_000);
+  });
+
+  it("loads the trip's members once for a whole list of expenses with splits", async () => {
+    const trip = await createTrip("splits_batch_owner");
+    const me = await json(await call("GET", "/v1/me", { token: token("splits_batch_owner") }));
+    const expense = (n: number) => ({ title: `Item ${n}`, amount: 10, spent_at: "2026-11-12", splits: [{ user_id: me.id, amount: 10 }] });
+    const one = { count: 0 };
+    const many = { count: 0 };
+    expect((await call("POST", `/v1/trips/${trip.id}/expenses`, { token: token("splits_batch_owner"), body: [expense(0)], queries: one })).status).toBe(201);
+    expect((await call("POST", `/v1/trips/${trip.id}/expenses`, { token: token("splits_batch_owner"), body: [1, 2, 3, 4, 5].map(expense), queries: many })).status).toBe(201);
+    expect(many.count).toBe(one.count);
+  });
+
+  it("keeps the end date on or after the start when the only day is removed", async () => {
+    const owner = token("one_day_owner");
+    const trip = await json(await call("POST", "/v1/trips", { token: owner, body: { title: "Day trip", start_date: "2026-11-12", end_date: "2026-11-12" } }));
+    const [day] = await json(await call("GET", `/v1/trips/${trip.id}/days`, { token: owner }));
+    expect((await call("POST", `/v1/trips/${trip.id}/days/${day.id}/remove`, { token: owner })).status).toBe(200);
+    const after = await json(await call("GET", `/v1/trips/${trip.id}`, { token: owner }));
+    expect(after.end_date >= after.start_date).toBe(true);
+  });
+
+  it("refuses to insert a day into a trip that already has 366", async () => {
+    const owner = token("long_trip_owner");
+    const trip = await json(await call("POST", "/v1/trips", { token: owner, body: { title: "Year away", start_date: "2026-01-01", end_date: "2027-01-01" } }));
+    expect((await json(await call("GET", `/v1/trips/${trip.id}/days`, { token: owner }))).length).toBe(366);
+    const insert = await call("POST", `/v1/trips/${trip.id}/days/insert`, { token: owner, body: { index: 0 } });
+    expect(insert.status).toBe(400);
+    expect((await json(insert)).error.code).toBe("too_many_days");
   });
 });

@@ -9,7 +9,8 @@ import Foundation
 struct ServerCapabilities: Equatable {
     /// Files can link to a booking or an expense and carry a kind.
     var linkedFiles: Bool
-    /// `GET /v1/updates` exists. A 404 turns it off for the app session.
+    /// `GET /v1/updates` exists. An unmatched-route 404 turns it off for the
+    /// app session.
     var updatesFeed: Bool
 }
 
@@ -475,12 +476,16 @@ final class TripDetailStore: ObservableObject {
         async let reservationsTask = try? cloud.reservations(tripID: trip.id)
         async let listsTask = try? cloud.lists(tripID: trip.id)
         async let personalTask = try? cloud.personal(tripID: trip.id)
+        // Booking and expense rows show file counts; a tripmate's upload
+        // should reach them too. Publishes only when the list changed.
+        async let filesTask: Void = refreshAttachments()
 
         if let loaded = await daysTask { days = loaded }
         if let loaded = await placesTask { places = loaded }
         if let loaded = await reservationsTask { reservations = loaded }
         if let loaded = await listsTask { lists = loaded }
         if let loaded = await personalTask { personal = loaded }
+        await filesTask
     }
 
     /// Pulls live status for this trip's flights, and the updates feed
@@ -511,9 +516,8 @@ final class TripDetailStore: ObservableObject {
         attachments.files(forReservation: reservation.id)
     }
 
-    /// Re-reads the trip's files: on open, and when a files screen opens.
-    /// Mutations update the list in place, so the 30-second collaboration
-    /// refresh leaves files alone.
+    /// Re-reads the trip's files: on open, when a files screen opens, and
+    /// with every collaboration refresh (30-second and pull-to-refresh).
     func refreshAttachments(reportingErrors: Bool = false) async {
         if let loaded = await attachments.refresh(reportingErrors: reportingErrors) {
             learn(.attachmentsListed(loaded))
@@ -527,9 +531,13 @@ final class TripDetailStore: ObservableObject {
             let envelope = try await cloud.updates(tripID: trip.id)
             updates = envelope.updates.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
             learn(.updatesFeedAnswered)
-        } catch let error as APIError where error.isNotFound {
+        } catch let error as APIError where error.isNotFound && error.code == "not_found" {
+            // Only an unmatched route ("No such route.") means the server has
+            // no feed. `trip_not_found` (deleted trip, removed member) does not.
             updates = []
             learn(.updatesFeedMissing)
+        } catch let error as APIError where error.isNotFound {
+            updates = []
         } catch {
             // Offline or a blip: keep the last list.
         }

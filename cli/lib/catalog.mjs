@@ -284,7 +284,7 @@ export const tools = [
   op('visited_remove', 'Remove a visited entry by id, or by country code (+ city).', { visited: text('Entry id or country code.', 80), city: text('City.', 100) }, ['visited'], D),
 
   // Feed
-  op('updates', 'What changed: flight changes (delay, gate, terminal, cancellation, landed), bookings starting within 24h, check-outs today. Pass the returned cursor as since next time; when has_more is true, call again right away.', {
+  op('updates', 'What changed: flight changes (delay, gate, terminal, cancellation, landed), bookings starting within 24h, check-outs today, newest first. Without since: the newest updates of the last 7 days. Pass the returned cursor as since next time to get only newer ones; when has_more is true, call again right away.', {
     since: text('The cursor from the previous call (or an ISO time); only newer updates.', 120), trip, limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Most updates to return. Defaults to 50; has_more says there are more.' },
   }, [], R),
   op('agenda', 'Upcoming items across your trips in time order: flights (with cached status), check-ins/outs, other bookings and timed stops, in local and UTC time.', {

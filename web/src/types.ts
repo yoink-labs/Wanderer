@@ -223,9 +223,12 @@ export interface TripUpdate {
   created_at: string;
 }
 
+/** Without `since`: the newest updates of the last week, newest first, `has_more` false. */
 export interface UpdatesEnvelope {
   updates: TripUpdate[];
   cursor: string | null;
+  /** Only meaningful when paging with `since`. Older Workers omit it. */
+  has_more?: boolean;
 }
 
 export type TokenScope = "read" | "write";

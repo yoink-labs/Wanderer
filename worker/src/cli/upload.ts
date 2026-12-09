@@ -120,7 +120,11 @@ export async function uploadFile(ctx: Ctx, b: Bundle, file: Row, links: FileLink
     if (url.protocol !== "https:" || url.username || url.password || privateHost(url.hostname) || (url.port && url.port !== "443")) {
       throw new ApiError(400, "invalid_url", "Only public https URLs can be fetched.");
     }
-    name ||= decodeURIComponent(url.pathname.split("/").pop() || "") || "file";
+    try {
+      name ||= decodeURIComponent(url.pathname.split("/").pop() || "") || "file";
+    } catch {
+      throw new ApiError(400, "invalid_url", "That URL's file name is not valid percent-encoding.");
+    }
     if (ctx.dry) {
       bytes = new Uint8Array();
     } else {

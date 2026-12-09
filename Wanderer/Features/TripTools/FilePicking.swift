@@ -125,6 +125,9 @@ private struct FileSourcesModifier: ViewModifier {
     @State private var photoItem: PhotosPickerItem?
     @State private var showCamera = false
     @State private var cameraBlocked = false
+    /// Parental controls or a profile turned the camera off: there is no
+    /// Settings toggle to send the person to.
+    @State private var cameraRestricted = false
     @Environment(\.openURL) private var openURL
 
     private func isShowing(_ kind: FilePickSource) -> Binding<Bool> {
@@ -182,6 +185,11 @@ private struct FileSourcesModifier: ViewModifier {
             } message: {
                 Text("Wanderer uses the camera to photograph receipts and booking documents. Turn on Camera for Wanderer in Settings, or choose a photo or file instead.")
             }
+            .alert("Camera isn't available", isPresented: $cameraRestricted) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("The camera is restricted on this iPhone, for example by Screen Time. Choose a photo or file instead.")
+            }
     }
 
     /// Asks once, then explains how to turn the camera back on.
@@ -195,9 +203,12 @@ private struct FileSourcesModifier: ViewModifier {
             } else {
                 source = nil
             }
-        case .denied, .restricted:
+        case .denied:
             source = nil
             cameraBlocked = true
+        case .restricted:
+            source = nil
+            cameraRestricted = true
         @unknown default:
             source = nil
         }

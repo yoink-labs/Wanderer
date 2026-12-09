@@ -1,5 +1,6 @@
 import worker from "../src/index";
 import { env } from "cloudflare:test";
+import { expect } from "vitest";
 
 export const BASE = "https://api.test";
 
@@ -114,4 +115,12 @@ export async function seedProfile(sub: string, email: string | null = null): Pro
     env.DB.prepare("INSERT INTO identities (clerk_sub, profile_id, email) VALUES (?, ?, ?)").bind(sub, id, email),
   ]);
   return id;
+}
+
+/** Signs a CLI device in as `sub` through the device flow and returns its wnd_ token. */
+export async function login(sub: string, scope?: "read" | "write"): Promise<string> {
+  const pending = await json(await call("POST", "/v1/device/start", { token: null, body: { name: "Test laptop", ...(scope ? { scope } : {}) } }));
+  const approved = await call("POST", "/v1/device/approve", { token: token(sub), body: { code: pending.code } });
+  expect(approved.status).toBe(200);
+  return (await json(await call("POST", "/v1/device/poll", { token: null, body: { device: pending.device } }))).token;
 }

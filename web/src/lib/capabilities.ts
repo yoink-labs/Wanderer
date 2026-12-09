@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { Bundle } from "../types";
 import { ApiRequestError } from "./api";
 
@@ -12,12 +12,17 @@ import { ApiRequestError } from "./api";
  * - devices: /v1/device/* (connected computers and bot tokens)
  * - updates: GET /v1/updates
  *
- * Everything is assumed present until the Worker shows otherwise, and a later
- * success flips it back, so a fresh deploy is picked up without a reload.
+ * Everything is assumed present until the Worker shows otherwise. A route
+ * capability marked missing is forgotten when a screen using it mounts again
+ * at least `REPROBE_AFTER_MS` later, so the next request probes the Worker
+ * once more and a fresh deploy is picked up without a reload. `files` is
+ * re-read from every bundle instead.
  */
 export type Capability = "files" | "fileEdits" | "devices" | "updates";
 
-const missing = new Set<Capability>();
+/** When each capability was last marked missing. */
+const missing = new Map<Capability, number>();
+const REPROBE_AFTER_MS = 60_000;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void): () => void {
@@ -32,17 +37,26 @@ export function supports(capability: Capability): boolean {
 export function setSupported(capability: Capability, supported: boolean): void {
   if (supports(capability) === supported) return;
   if (supported) missing.delete(capability);
-  else missing.add(capability);
+  else missing.set(capability, Date.now());
   for (const listener of listeners) listener();
 }
 
+/** Assume a route is back if it was marked missing a while ago, so it is asked again. */
+function reprobeIfStale(capability: Capability): void {
+  if (capability === "files") return;
+  const markedAt = missing.get(capability);
+  if (markedAt !== undefined && Date.now() - markedAt >= REPROBE_AFTER_MS) setSupported(capability, true);
+}
+
+/** Whether the Worker has the feature. Mounting re-probes a stale "missing". */
 export function useCapability(capability: Capability): boolean {
+  useEffect(() => reprobeIfStale(capability), [capability]);
   return useSyncExternalStore(subscribe, () => supports(capability), () => true);
 }
 
 /** Thrown by `requestFeature` when the Worker has no route for the feature. */
 export class UnsupportedFeatureError extends Error {
-  constructor(readonly capability: Capability) {
+  constructor() {
     super("This isn't available yet.");
     this.name = "UnsupportedFeatureError";
   }
@@ -73,7 +87,7 @@ export async function requestFeature<T>(capability: Capability, request: () => P
   } catch (caught) {
     if (isMissingRoute(caught)) {
       setSupported(capability, false);
-      throw new UnsupportedFeatureError(capability);
+      throw new UnsupportedFeatureError();
     }
     throw caught;
   }

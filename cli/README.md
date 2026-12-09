@@ -212,8 +212,9 @@ changes, cancellations, diversions and landings. `wanderer updates` (or the
 `updates` tool) returns them with bookings starting within 24 hours and
 check-outs today. `wanderer updates --watch --notify` polls every five minutes
 (`--interval`, and every `updates` flag such as `--limit` or `--trip`, work
-with it). A bot polls `updates` with `since` = the last `cursor`, and calls
-again straight away while `has_more` is true. Server push (APNs) and
+with it). The first call (no `since`) returns the newest updates of the last
+week, newest first. A bot then polls `updates` with `since` = the last
+`cursor`, and calls again straight away while `has_more` is true. Server push (APNs) and
 email alerts are not built yet.
 
 ## Develop

@@ -1,4 +1,8 @@
-/** Fixed-window counters in D1 (`rate_limits`). Rows expire by age. */
+/**
+ * Fixed-window counters in D1 (`rate_limits`). `window_start` is the window's
+ * start in epoch seconds, so buckets with different window lengths (up to a
+ * day) share the cleanup. Rows expire by age.
+ */
 import { ApiError, sha256Hex } from "./http";
 
 export async function enforceRateLimit(
@@ -7,10 +11,11 @@ export async function enforceRateLimit(
   max: number,
   windowSeconds: number,
 ): Promise<void> {
-  const windowStart = Math.floor(Date.now() / 1000 / windowSeconds);
+  const now = Math.floor(Date.now() / 1000);
+  const windowStart = now - (now % windowSeconds);
   if (Math.random() < 0.02) {
     await env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?")
-      .bind(windowStart - 10)
+      .bind(now - 86_400)
       .run()
       .catch(() => undefined);
   }

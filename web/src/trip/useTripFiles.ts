@@ -3,6 +3,9 @@ import type { WandererApi } from "../lib/api";
 import { isUnsupported, requestFeature, useCapability } from "../lib/capabilities";
 import type { Attachment, AttachmentLinks, AttachmentPatch, Bundle } from "../types";
 
+/** Types a browser shows in a tab. The Worker serves everything else (and HEIC) as a download. */
+const VIEWABLE_IN_TAB = new Set(["application/pdf", "image/jpeg", "image/png", "image/gif", "image/webp"]);
+
 /** The Worker's upload cap (UPLOAD_LIMIT_BYTES in worker/src/index.ts). */
 export const UPLOAD_LIMIT_BYTES = 10_000_000;
 
@@ -90,6 +93,14 @@ export function useTripFiles({
   const openFile = useCallback(
     async (id: string) => {
       if (isGuest) throw new Error("Files need an account.");
+      const mime = files.find((file) => file.id === id)?.mime_type?.split(";")[0].trim().toLowerCase() ?? "";
+      if (!VIEWABLE_IN_TAB.has(mime)) {
+        // A download: navigating this tab saves the file and leaves the page
+        // in place, and no blank tab is left behind.
+        const { url } = await api.attachmentUrl(tripId, id);
+        window.location.assign(url);
+        return;
+      }
       // Open the tab before the request so popup blockers treat it as the click's window.
       const opened = window.open("", "_blank");
       try {
@@ -105,7 +116,7 @@ export function useTripFiles({
         throw caught;
       }
     },
-    [api, isGuest, tripId],
+    [api, files, isGuest, tripId],
   );
 
   const reloadFiles = useCallback(async () => {

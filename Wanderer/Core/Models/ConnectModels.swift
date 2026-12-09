@@ -114,9 +114,16 @@ struct TripUpdateRecord: Decodable, Identifiable, Hashable {
     }
 }
 
+/// Called without `since`, the server returns the newest updates of the
+/// last week, newest first, and `has_more` is false.
 struct TripUpdatesEnvelope: Decodable {
     let updates: [TripUpdateRecord]
-    let cursor: String?
+    let hasMore: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case updates
+        case hasMore = "has_more"
+    }
 }
 
 // MARK: - Connected computers and bot tokens

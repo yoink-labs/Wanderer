@@ -5,12 +5,11 @@ import Foundation
 extension WandererAPI {
     // MARK: - Updates feed
 
-    /// Flight changes and upcoming items the caller can see. A 404 means the
-    /// server predates the feed.
-    func updates(tripID: UUID?, since: String? = nil, limit: Int = 50) async throws -> TripUpdatesEnvelope {
+    /// The newest flight changes and upcoming items the caller can see. A 404
+    /// `not_found` (no such route) means the server predates the feed.
+    func updates(tripID: UUID?, limit: Int = 50) async throws -> TripUpdatesEnvelope {
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let tripID { query.append(URLQueryItem(name: "trip", value: tripID.uuidString.lowercased())) }
-        if let since { query.append(URLQueryItem(name: "since", value: since)) }
         return try await send("GET", "/v1/updates", query: query)
     }
 
