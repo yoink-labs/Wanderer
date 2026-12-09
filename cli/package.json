@@ -1,0 +1,21 @@
+{
+  "name": "@yoinklabs/wanderer-cli",
+  "version": "0.1.0",
+  "description": "Wanderer by Yoink Labs: plan trips, bookings, receipts and flights from the terminal, and connect AI assistants over MCP.",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "wanderer": "bin/wanderer" },
+  "files": [
+    "bin/wanderer",
+    "wanderer.mjs",
+    "lib/*.mjs",
+    "lib/documents/*.mjs",
+    "release/version.json",
+    "install.sh",
+    "README.md"
+  ],
+  "engines": { "node": ">=22.18" },
+  "os": ["darwin", "linux"],
+  "repository": { "type": "git", "url": "git+https://github.com/yoink-labs/Wanderer.git", "directory": "cli" },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

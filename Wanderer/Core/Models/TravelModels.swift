@@ -581,42 +581,6 @@ struct TripInviteRecord: Codable, Identifiable, Hashable {
     }
 }
 
-// MARK: - Attachments
-
-struct AttachmentRecord: Codable, Identifiable, Hashable {
-    let id: UUID
-    let tripId: UUID
-    var reservationId: UUID?
-    var placeId: UUID?
-    var name: String
-    var storagePath: String
-    var mimeType: String?
-    var sizeBytes: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case tripId = "trip_id"
-        case reservationId = "reservation_id"
-        case placeId = "place_id"
-        case name
-        case storagePath = "storage_path"
-        case mimeType = "mime_type"
-        case sizeBytes = "size_bytes"
-    }
-
-    var sizeLabel: String {
-        guard let sizeBytes else { return "" }
-        return ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file)
-    }
-
-    var icon: String {
-        let lower = (mimeType ?? name).lowercased()
-        if lower.contains("pdf") { return "doc.richtext" }
-        if lower.contains("image") || lower.hasSuffix(".png") || lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") { return "photo" }
-        return "paperclip"
-    }
-}
-
 // MARK: - Visited places
 
 struct VisitedPlaceRecord: Codable, Identifiable, Hashable {

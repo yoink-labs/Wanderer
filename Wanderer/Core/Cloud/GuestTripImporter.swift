@@ -62,8 +62,9 @@ enum GuestTripImporter {
             summary.places += 1
         }
 
+        var reservationMap: [UUID: UUID] = [:]
         for reservation in try await local.reservations(tripID: localTripID) {
-            _ = try await cloud.addReservation(tripID: tripID, body: [
+            reservationMap[reservation.id] = try await cloud.addReservation(tripID: tripID, body: [
                 "type": .string(reservation.type.rawValue),
                 "title": .string(reservation.title),
                 "provider": .optional(reservation.provider),
@@ -75,12 +76,13 @@ enum GuestTripImporter {
                 "cost": .optional(reservation.cost),
                 "currency": .optional(reservation.currency),
                 "notes": .optional(reservation.notes)
-            ])
+            ]).id
             summary.reservations += 1
         }
 
+        var expenseMap: [UUID: UUID] = [:]
         for expense in try await local.expenses(tripID: localTripID) {
-            _ = try await cloud.addExpense(tripID: tripID, body: [
+            expenseMap[expense.id] = try await cloud.addExpense(tripID: tripID, body: [
                 "title": .string(expense.title),
                 "amount": .number(expense.amount),
                 "currency": .string(expense.currency),
@@ -92,7 +94,7 @@ enum GuestTripImporter {
                 "notes": .optional(expense.notes),
                 "place_id": .optional(expense.placeId.flatMap { placeMap[$0] }),
                 "splits": .array([])
-            ])
+            ]).id
             summary.expenses += 1
         }
 
@@ -110,7 +112,10 @@ enum GuestTripImporter {
                 tripID: tripID,
                 data: data,
                 fileName: file.name,
-                mimeType: file.mimeType ?? "application/octet-stream"
+                mimeType: file.mimeType ?? "application/octet-stream",
+                reservationID: file.reservationId.flatMap { reservationMap[$0] },
+                expenseID: file.expenseId.flatMap { expenseMap[$0] },
+                kind: file.kindRaw == nil ? nil : file.kind
             )
             summary.files += 1
         }

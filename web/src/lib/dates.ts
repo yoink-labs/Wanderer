@@ -242,3 +242,19 @@ export function wallTimeInZone(value: string | null | undefined, timeZone: strin
     hourCycle: "h23",
   }).format(date);
 }
+
+/**
+ * A moment (ISO string, or epoch seconds or milliseconds) in the viewer's own
+ * timezone. Null when the value is missing or unreadable.
+ */
+export function formatInstant(value: number | string | null | undefined, options: Intl.DateTimeFormatOptions): string | null {
+  if (value == null || value === "") return null;
+  const ms = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);
+  if (!Number.isFinite(ms)) return null;
+  return new Intl.DateTimeFormat(undefined, options).format(new Date(ms));
+}
+
+/** "Dec 8" for a moment, in the viewer's own timezone. */
+export function shortInstant(value: number | string | null | undefined): string | null {
+  return formatInstant(value, { month: "short", day: "numeric" });
+}

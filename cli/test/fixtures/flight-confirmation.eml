@@ -1,0 +1,33 @@
+From: Example Air <no-reply@example.test>
+To: traveler@example.test
+Subject: =?utf-8?Q?Your_booking_ZZQ7XK_=E2=80=93_London_to_Lisbon?=
+Date: Tue, 01 Dec 2026 10:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Thanks for booking with Example Air.
+Booking reference: ZZQ7XK
+Flight XY 123 LHR =E2=86=92 LIS
+Sunday 20 December 2026, departs 09:00, arrives 11:35
+Total paid: EUR 184.20
+
+--b1
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><head>
+<script type=3D"application/ld+json">
+{"@context":"http://schema.org","@type":"FlightReservation","reservationNumber":"ZZQ7XK",
+ "underName":{"@type":"Person","name":"Test Traveler"},
+ "reservationFor":{"@type":"Flight","flightNumber":"123","airline":{"@type":"Airline","name":"Example Air","iataCode":"XY"},
+  "departureAirport":{"@type":"Airport","name":"London Heathrow","iataCode":"LHR"},"departureTime":"2026-12-20T09:00:00+00:00",
+  "arrivalAirport":{"@type":"Airport","name":"Lisbon","iataCode":"LIS"},"arrivalTime":"2026-12-20T11:35:00+00:00"},
+ "reservedTicket":{"@type":"Ticket","ticketedSeat":{"@type":"Seat","seatNumber":"14C"}},
+ "totalPrice":"184.20","priceCurrency":"EUR"}
+</script></head>
+<body><p>Thanks for booking with Example Air.</p><p>Booking reference: <b>ZZQ7XK</b></p></body></html>
+--b1--

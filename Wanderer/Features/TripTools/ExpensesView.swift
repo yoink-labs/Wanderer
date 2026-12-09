@@ -16,6 +16,8 @@ struct ExpensesView: View {
     @State private var convertedTotal: Double?
     /// Money rows confirm before deleting: there is no undo for an expense.
     @State private var expensePendingDelete: ExpenseRecord?
+    /// The expense whose receipts are open.
+    @State private var receiptsFor: ExpenseRecord?
 
     init(store: TripDetailStore, tripID: UUID) {
         self.store = store
@@ -68,6 +70,9 @@ struct ExpensesView: View {
                             .tint(WandererTheme.coralDeep)
                         }
                         .contextMenu {
+                            if store.supportsLinkedFiles {
+                                ExpenseReceiptsMenuItem(hasReceipts: !store.receipts(for: expense).isEmpty) { receiptsFor = expense }
+                            }
                             Button(role: .destructive) {
                                 Task { await store.deleteExpense(expense) }
                             } label: {
@@ -104,6 +109,11 @@ struct ExpensesView: View {
                     .accessibilityIdentifier("expenses-add")
                 }
             }
+        }
+        .sheet(item: $receiptsFor) { expense in
+            LinkedFilesSheet(files: store.attachments, target: .expense(expense))
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showAdd) {
             AddExpenseSheet(store: store)
@@ -519,7 +529,8 @@ struct ExpensesView: View {
     /// Expenses read as one grouped list: rows share a surface, the first
     /// and last round the corners, hairlines sit between them.
     private func row(for expense: ExpenseRecord, isFirst: Bool, isLast: Bool) -> some View {
-        HStack(spacing: 12) {
+        let receipts = store.supportsLinkedFiles ? store.receipts(for: expense) : []
+        return HStack(spacing: 12) {
             Image(systemName: expense.category.icon)
                 .font(.ligga(.subheadline, weight: .semibold))
                 .foregroundStyle(tint(for: expense.category))
@@ -541,6 +552,10 @@ struct ExpensesView: View {
 
             Spacer(minLength: 6)
 
+            if let first = receipts.first {
+                ExpenseReceiptBadge(files: store.attachments, file: first, count: receipts.count)
+            }
+
             Text(TripToolsFormat.money(expense.amount, code: currencyCode(for: expense)))
                 .font(.ligga(.subheadline, weight: .bold))
                 .monospacedDigit()
@@ -554,6 +569,7 @@ struct ExpensesView: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .opensReceipts(enabled: store.supportsLinkedFiles, count: receipts.count) { receiptsFor = expense }
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .listRowBackground(
@@ -840,6 +856,8 @@ private struct AddExpenseSheet: View {
     /// can follow amount and participant changes without losing user edits.
     @State private var inputsAutoFilled = true
     @State private var isSaving = false
+    /// A receipt picked before saving; uploaded once the expense exists.
+    @State private var receipt: PickedFile?
 
     // MARK: Derived values
 
@@ -1127,6 +1145,10 @@ private struct AddExpenseSheet: View {
                         }
                     }
 
+                    if store.supportsLinkedFiles {
+                        ExpenseReceiptCard(receipt: $receipt)
+                    }
+
                     VStack(spacing: 8) {
                         TripToolPrimaryButton(title: "Save expense", icon: "checkmark", isEnabled: canSave) {
                             save()
@@ -1322,8 +1344,9 @@ private struct AddExpenseSheet: View {
         guard !splitAmounts.isEmpty else { return }
         isSaving = true
 
+        let pendingReceipt = receipt
         Task {
-            await store.addExpense(
+            let created = await store.addExpense(
                 title: trimmedTitle,
                 amount: amount,
                 currency: resolvedCurrency,
@@ -1334,6 +1357,9 @@ private struct AddExpenseSheet: View {
                 spentAt: spentAt,
                 notes: resolvedNotes
             )
+            if let created, let pendingReceipt {
+                await store.attachReceipt(pendingReceipt, to: created)
+            }
             isSaving = false
             dismiss()
         }

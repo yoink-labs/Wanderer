@@ -4,6 +4,7 @@ import { SessionHost } from "./auth/session";
 import { AppHeader } from "./components/AppHeader";
 import { ToastProvider } from "./components/Toast";
 import { ThemeProvider } from "./lib/theme";
+import ConnectAI from "./pages/ConnectAI";
 import Explore from "./pages/Explore";
 import GuideDetail from "./pages/GuideDetail";
 import Home from "./pages/Home";
@@ -39,6 +40,7 @@ function Shell() {
           <Route path="/trips/:tripId" element={<TripWorkspace />} />
           <Route path="/trips/:tripId/:tool" element={<TripWorkspace />} />
           <Route path="/profile" element={<Profile />} />
+          <Route path="/ai" element={<ConnectAI />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

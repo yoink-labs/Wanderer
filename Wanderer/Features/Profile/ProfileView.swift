@@ -6,6 +6,7 @@ struct ProfileView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @StateObject private var profileStore = ProfileStore()
     @StateObject private var visitedStore = VisitedStore()
+    @StateObject private var computersStore = ConnectedComputersStore()
 
     @AppStorage("wanderer.selectedLanguage") private var storedLanguage = "en"
     @AppStorage("wanderer.isGuest") private var isGuest = false
@@ -99,6 +100,9 @@ struct ProfileView: View {
                         profileCard
                         statsCard
                         visitedCard
+                        if computersStore.isAvailable {
+                            connectedComputersCard
+                        }
                     }
                     settingsCard
                     supportCard
@@ -148,6 +152,8 @@ struct ProfileView: View {
         await profileStore.load()
         await visitedStore.load()
         await profileStore.loadTripCount()
+        // Hidden until the server answers; a 404 means it predates the CLI.
+        await computersStore.load()
     }
 
     private func uploadAvatar(from item: PhotosPickerItem) async {
@@ -391,6 +397,58 @@ struct ProfileView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Visited places, \(visitedSummary)")
         .accessibilityIdentifier("profile-visited-places")
+    }
+
+    // MARK: - Connected computers
+
+    private var connectedComputersCard: some View {
+        NavigationLink {
+            ConnectedComputersView(store: computersStore)
+        } label: {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: LiggaSpace.s))
+                : AnyLayout(HStackLayout(spacing: LiggaSpace.s))
+            layout {
+                Image(systemName: "laptopcomputer.and.iphone")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(WandererTheme.ink)
+                    .frame(width: 26)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: LiggaSpace.xxs) {
+                    Text("Connected computers & AI")
+                        .font(.wanderer(.card))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(WandererTheme.ink)
+                    Text(computersSummary)
+                        .font(.ligga(.footnote))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(WandererTheme.muted)
+                }
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.ligga(.caption2, weight: .bold))
+                        .foregroundStyle(WandererTheme.muted)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(LiggaSpace.m)
+            .frame(minHeight: WandererTheme.minimumTarget)
+            .contentShape(Rectangle())
+            .liggaCard()
+        }
+        .buttonStyle(.liggaPressable)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Connected computers and AI, \(computersSummary)")
+        .accessibilityIdentifier("profile-connected-computers")
+    }
+
+    private var computersSummary: String {
+        let count = computersStore.tokens.count
+        return count == 0
+            ? "Terminal, assistants and bots"
+            : "\(count.liggaCounted("connection")) with access"
     }
 
     // MARK: - Support

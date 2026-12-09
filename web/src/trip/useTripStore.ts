@@ -16,6 +16,7 @@ import {
 } from "../lib/guest";
 import type {
   Bundle,
+  Expense,
   ChecklistItem,
   ExpenseInput,
   FlightsEnvelope,
@@ -29,6 +30,8 @@ import type {
   TripRole,
 } from "../types";
 import { ApiRequestError } from "../lib/api";
+import { noteBundle } from "../lib/capabilities";
+import { useTripFiles, type TripFiles } from "./useTripFiles";
 
 const CACHE_PREFIX = "wanderer.tripCache.v1";
 const RECENT_KEY = "wanderer.recentTrips";
@@ -158,7 +161,7 @@ function cleanReservationOverride(patch: Partial<ReservationInput>): Record<stri
   return Object.fromEntries(Object.entries(patch).filter(([key, value]) => allowed.includes(key) && value !== undefined));
 }
 
-export interface TripStore {
+export interface TripStore extends TripFiles {
   tripId: string;
   isGuest: boolean;
   bundle: Bundle | null;
@@ -200,7 +203,8 @@ export interface TripStore {
   hidePersonal: (itemType: "place" | "reservation", itemId: string, hidden: boolean) => Promise<void>;
   savePersonalVersion: (itemType: "place" | "reservation", itemId: string, data: Record<string, unknown>) => Promise<void>;
   restorePersonal: (itemType: "place" | "reservation", itemId: string) => Promise<void>;
-  addExpense: (input: ExpenseInput) => Promise<void>;
+  /** Resolves to the created expense for signed-in trips, null for guest plans. */
+  addExpense: (input: ExpenseInput) => Promise<Expense | null>;
   deleteExpense: (id: string) => Promise<void>;
   addSettlement: (input: { from_user: string; to_user: string; amount: number; currency: string; settled_at?: string; note?: string | null }) => Promise<void>;
   addChecklistItem: (title: string) => Promise<void>;
@@ -289,6 +293,7 @@ export function useTripStore(tripId: string): TripStore {
       const loaded = await session.api.bundle(tripId);
       if (!mounted.current) return;
       const savedAt = writeCache(tripId, profileResult?.email ?? session.user?.email, loaded);
+      noteBundle(loaded);
       setBundle(loaded);
       setSavedOfflineAt(savedAt);
       setOffline(false);
@@ -299,6 +304,7 @@ export function useTripStore(tripId: string): TripStore {
       const cached = readCache(tripId, profileResult?.email ?? session.user?.email);
       if (cached && (!(caught instanceof ApiRequestError) || (caught.status !== 401 && caught.status !== 403))) {
         if (!mounted.current) return;
+        noteBundle(cached.bundle);
         setBundle(cached.bundle);
         setSavedOfflineAt(cached.savedAt);
         setOffline(true);
@@ -421,6 +427,7 @@ export function useTripStore(tripId: string): TripStore {
       const next = await session.api.bundle(tripId);
       if (!mounted.current) return;
       const savedAt = writeCache(tripId, profile?.email ?? session.user?.email, next);
+      noteBundle(next);
       setBundle(next);
       setSavedOfflineAt(savedAt);
       setOffline(false);
@@ -750,10 +757,11 @@ export function useTripStore(tripId: string): TripStore {
             }
           }
         });
-        return;
+        return null;
       }
-      await session.api.addExpense(tripId, input);
+      const created = await session.api.addExpense(tripId, input);
       await afterMutation();
+      return created ?? null;
     },
     [afterMutation, ensureWritable, guestMutate, isGuest, session.api, tripId],
   );
@@ -836,6 +844,17 @@ export function useTripStore(tripId: string): TripStore {
     [afterMutation, ensureWritable, guestMutate, isGuest, session.api, tripId],
   );
 
+  const fileActions = useTripFiles({
+    api: session.api,
+    tripId,
+    isGuest,
+    isSignedIn: session.isSignedIn,
+    offline,
+    bundle,
+    ensureWritable,
+    afterMutation,
+  });
+
   return {
     tripId,
     isGuest,
@@ -884,6 +903,7 @@ export function useTripStore(tripId: string): TripStore {
     addChecklistItem,
     setChecklistChecked,
     deleteChecklistItem,
+    ...fileActions,
   };
 }
 

@@ -113,6 +113,17 @@ struct APIError: LocalizedError, Equatable {
     }
 
     var isOffline: Bool { code == "offline" }
+
+    /// A route this server does not have yet (or a record that is gone).
+    /// New features hide themselves quietly on this.
+    var isNotFound: Bool { status == 404 }
+
+    /// This build has no server URL (or no session to reach it with).
+    static let notConfigured = APIError(
+        status: 503,
+        code: "api_not_configured",
+        message: "The Wanderer server is not configured for this build."
+    )
 }
 
 protocol URLSessioning: Sendable {
@@ -502,18 +513,42 @@ struct WandererAPI: Sendable {
         try await send("GET", "/v1/trips/\(tripID.uuidString)/attachments")
     }
 
+    /// Uploads a trip file. Links and kind travel as headers; servers older
+    /// than the CLI release ignore them and store an unlinked document.
     func uploadAttachment(
         tripID: UUID,
         data: Data,
         fileName: String,
-        mimeType: String
+        mimeType: String,
+        reservationID: UUID? = nil,
+        expenseID: UUID? = nil,
+        kind: AttachmentKind? = nil
     ) async throws -> AttachmentRecord {
-        try await upload(
+        var headers = ["x-file-name": Self.headerSafeFileName(fileName)]
+        if let reservationID { headers["x-reservation-id"] = reservationID.uuidString.lowercased() }
+        if let expenseID { headers["x-expense-id"] = expenseID.uuidString.lowercased() }
+        if let kind { headers["x-kind"] = kind.rawValue }
+        return try await upload(
             "/v1/trips/\(tripID.uuidString)/attachments",
             data: data,
             contentType: mimeType,
-            extraHeaders: ["x-file-name": fileName]
+            extraHeaders: headers
         )
+    }
+
+    /// HTTP header values must be ASCII: fold accents ("Café" -> "Cafe") and
+    /// replace anything else, like the web client's `headerSafeFileName`.
+    static func headerSafeFileName(_ name: String) -> String {
+        let scalars = name.decomposedStringWithCompatibilityMapping.unicodeScalars
+            .filter { !(0x300...0x36F).contains($0.value) }
+            .map { (0x20...0x7E).contains($0.value) ? Character($0) : "_" }
+        let cleaned = String(scalars).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? "file" : cleaned
+    }
+
+    /// Relinks a file or changes its kind. Send `.null` to clear a link.
+    func updateAttachment(tripID: UUID, attachmentID: UUID, body: [String: JSONValue]) async throws -> AttachmentRecord {
+        try await send("PATCH", "/v1/trips/\(tripID.uuidString)/attachments/\(attachmentID.uuidString)", body: body)
     }
 
     func attachmentURL(tripID: UUID, attachmentID: UUID) async throws -> URL {
@@ -601,7 +636,9 @@ struct WandererAPI: Sendable {
 
     // MARK: - Transport
 
-    private func send<T: Decodable>(
+    /// Internal (not private) so feature extensions such as
+    /// `WandererAPI+Connect.swift` can use the same transport.
+    func send<T: Decodable>(
         _ method: String,
         _ path: String,
         query: [URLQueryItem] = [],

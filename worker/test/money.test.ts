@@ -44,6 +44,42 @@ describe("expenses and splits", () => {
     expect(mateView[0].title).toBe("Dinner");
   });
 
+  it("validates every split before a PATCH writes anything, then replaces them atomically", async () => {
+    const trip = await createTrip("owner_patch_splits");
+    const me = await json(await call("GET", "/v1/me", { token: token("owner_patch_splits") }));
+    const mateId = await seedProfile("mate_patch_splits");
+    await addMember(trip.id, mateId);
+    const as = { token: token("owner_patch_splits") };
+    const expense = await json(await call("POST", `/v1/trips/${trip.id}/expenses`, {
+      ...as,
+      body: { title: "Taxi", amount: 40, spent_at: "2026-11-12", split_mode: "exact", splits: [{ user_id: me.id, amount: 25 }, { user_id: mateId, amount: 15 }] },
+    }));
+    const stored = async () => (await json(await call("GET", `/v1/trips/${trip.id}/expense-splits`, as)))
+      .map((s: { user_id: string; amount: number }) => [s.user_id, s.amount]).sort();
+    const before = await stored();
+    expect(before).toHaveLength(2);
+
+    const stranger = await seedProfile("stranger_patch_splits");
+    for (const splits of [[{ user: "x" }], [{ user_id: me.id, amount: "lots" }], [{ user_id: stranger, amount: 1 }], "all", [{ user_id: me.id, amount: -1 }]]) {
+      const response = await call("PATCH", `/v1/trips/${trip.id}/expenses/${expense.id}`, { ...as, body: { title: "Changed", splits } });
+      expect(response.status, JSON.stringify(splits)).toBe(400);
+    }
+    expect(await stored()).toEqual(before);
+    expect((await json(await call("GET", `/v1/trips/${trip.id}/expenses`, as)))[0].title).toBe("Taxi");
+
+    const replaced = await call("PATCH", `/v1/trips/${trip.id}/expenses/${expense.id}`, { ...as, body: { amount: 50, splits: [{ user_id: me.id.toUpperCase(), amount: 50 }] } });
+    expect(replaced.status).toBe(200);
+    expect((await json(replaced)).amount).toBe(50);
+    expect(await stored()).toEqual([[me.id, 50]]);
+    // Splits alone are a valid PATCH; an empty list clears them.
+    expect((await call("PATCH", `/v1/trips/${trip.id}/expenses/${expense.id}`, { ...as, body: { splits: [] } })).status).toBe(200);
+    expect(await stored()).toEqual([]);
+    // A PATCH aimed at another trip's expense writes no splits.
+    const other = await createTrip("owner_patch_splits");
+    expect((await call("PATCH", `/v1/trips/${other.id}/expenses/${expense.id}`, { ...as, body: { splits: [{ user_id: me.id, amount: 1 }] } })).status).toBe(404);
+    expect(await stored()).toEqual([]);
+  });
+
   it("rejects negative amounts", async () => {
     const trip = await createTrip("owner_negative");
     const response = await call("POST", `/v1/trips/${trip.id}/expenses`, {

@@ -9,12 +9,19 @@ struct ReservationsView: View {
     @State private var showAdd = false
     @State private var filter: ReservationType?
     @State private var pendingDelete: ReservationRecord?
+    /// The booking whose files are open.
+    @State private var filesFor: ReservationRecord?
 
     /// Filter chips only earn their space once the list gets long.
     private static let filterThreshold = 6
 
     var body: some View {
         List {
+            if !store.updates.isEmpty {
+                TripUpdatesCard(updates: store.updates)
+                    .tripToolListRow()
+            }
+
             if store.visibleReservations.isEmpty {
                 TripToolEmptyState(
                     icon: "ticket",
@@ -57,6 +64,9 @@ struct ReservationsView: View {
                                 .tint(WandererTheme.coralDeep)
                             }
                             .contextMenu {
+                                if store.canAttachFiles(to: reservation) {
+                                    BookingFilesMenuItem(hasFiles: !store.files(for: reservation).isEmpty) { filesFor = reservation }
+                                }
                                 if let code = reservation.confirmationCode?.tripToolsNilIfEmpty {
                                     Button {
                                         UIPasteboard.general.string = code
@@ -100,6 +110,7 @@ struct ReservationsView: View {
                 }
             }
         }
+        .bookingFilesSheet(files: store.attachments, for: $filesFor)
         .sheet(isPresented: $showAdd) {
             AddReservationSheet(store: store)
                 .presentationDetents([.large])
@@ -218,14 +229,18 @@ struct ReservationsView: View {
     // MARK: - Rows
 
     private func row(for reservation: ReservationRecord) -> some View {
-        BookingTicket(
+        let canAttach = store.canAttachFiles(to: reservation)
+        let fileCount = canAttach ? store.files(for: reservation).count : 0
+        return BookingTicket(
             reservation: reservation,
             timeZone: tripTimeZone,
             currency: defaultCurrency,
             flightStatus: store.flightStatus(for: reservation.id),
-            isPrivate: store.isPrivate(reservation)
+            isPrivate: store.isPrivate(reservation),
+            fileCount: fileCount
         )
         .accessibilityLabel(accessibilityLabel(for: reservation))
+        .opensBookingFiles(enabled: canAttach, count: fileCount) { filesFor = reservation }
         .tripToolListRow()
     }
 

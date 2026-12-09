@@ -112,11 +112,7 @@ struct CloudTripsBacking: TripsBacking {
     private var api: WandererAPI {
         get throws {
             guard let api = CloudSession.shared.api else {
-                throw APIError(
-                    status: 503,
-                    code: "api_not_configured",
-                    message: "The Wanderer server is not configured for this build."
-                )
+                throw APIError.notConfigured
             }
             return api
         }

@@ -124,6 +124,8 @@ struct BookingTicket: View {
     var flightStatus: FlightStatusRecord?
     /// True when the booking is in this member's private layer.
     var isPrivate = false
+    /// Files linked to this booking (confirmations, tickets).
+    var fileCount = 0
 
     @State private var copied = false
     @State private var measuredStubHeight: CGFloat = 52
@@ -193,6 +195,17 @@ struct BookingTicket: View {
                     .accessibilityLabel("Only you can see this booking")
             }
             Spacer(minLength: 4)
+            if fileCount > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "paperclip")
+                    Text("\(fileCount)")
+                        .monospacedDigit()
+                }
+                .font(.ligga(.footnote, weight: .bold))
+                .foregroundStyle(WandererTheme.muted)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(fileCount.liggaCounted("file"))
+            }
             if let span = model.span {
                 Text(span)
                     .font(.ligga(.footnote, weight: .bold))
