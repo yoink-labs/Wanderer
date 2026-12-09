@@ -6,9 +6,11 @@
  * the computer polls once and receives a token that is shown only to it.
  * Only SHA-256 hashes of device secrets, codes and tokens are stored.
  */
-import { ApiError, json } from "../http";
+import { ApiError, canonicalPath, isRecord, json, readJson, sha256Hex } from "../http";
+import { enforceRateLimit } from "../rateLimit";
+import type { User } from "../index";
 
-export type TokenScope = "read" | "write";
+type TokenScope = "read" | "write";
 export interface DeviceAuth {
   id: string;
   name: string;
@@ -21,29 +23,38 @@ interface DeviceEnv {
 }
 
 /** Where a person approves a computer. */
-export const CONNECT_PAGE_URL = "https://wanderer.yoinklabs.dev/ai";
+const CONNECT_PAGE_URL = "https://wanderer.yoinklabs.dev/ai";
 const LIFETIME_SECONDS = 600;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_PENDING_PER_SOURCE = 15;
+/** Pending requests kept in total; past it the oldest unapproved ones make room. */
+const MAX_PENDING = 10_000;
 const MAX_ACTIVE_BOTS = 10;
+/** Code reviews and approvals per signed-in person per minute (guessing codes is pointless, but cheap to stop). */
+const MAX_REVIEWS_PER_MINUTE = 20;
 
-export async function digest(value: string): Promise<string> {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
+const digest = sha256Hex;
 const secret = () => crypto.randomUUID() + crypto.randomUUID();
 const newToken = () => "wnd_" + secret();
 
 async function body(request: Request): Promise<Record<string, unknown>> {
-  const text = await request.text();
-  if (text.length > 4096) throw new ApiError(413, "payload_too_large", "That request is too large.");
-  try {
-    const value = JSON.parse(text || "{}");
-    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  } catch {
-    throw new ApiError(400, "invalid_json", "The request body is not valid JSON.");
-  }
+  const value = await readJson<unknown>(request, { limit: 4096, optional: true });
+  return isRecord(value) ? value : {};
+}
+
+/**
+ * Who is asking, for the per-source cap: the IPv4 address, or the /64 of an
+ * IPv6 address (one host usually holds a whole /64).
+ */
+function sourceOf(ip: string): string {
+  const address = ip.trim().toLowerCase().replace(/%.*$/, "");
+  if (!address.includes(":")) return address;
+  if (address.includes(".")) return address.slice(address.lastIndexOf(":") + 1); // IPv4-mapped
+  const [head, tail] = address.split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  return groups.slice(0, 4).map((group) => (parseInt(group, 16) || 0).toString(16)).join(":") + "::/64";
 }
 
 function tokenName(value: unknown): string {
@@ -66,7 +77,8 @@ const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
 /** Routes that work without signing in: the help page, start and poll. */
 export async function publicDeviceRoute(request: Request, env: DeviceEnv): Promise<Response | null> {
   const url = new URL(request.url);
-  if (url.pathname === "/device" && request.method === "GET") {
+  const path = canonicalPath(url.pathname);
+  if (path === "/device" && request.method === "GET") {
     return new Response(PAGE, {
       headers: {
         "content-type": "text/html; charset=utf-8",
@@ -79,20 +91,26 @@ export async function publicDeviceRoute(request: Request, env: DeviceEnv): Promi
   if (request.method !== "POST") return null;
   const now = Date.now();
 
-  if (url.pathname === "/v1/device/start") {
+  if (path === "/v1/device/start") {
     const input = await body(request);
     const name = tokenName(input.name);
     const scope = tokenScope(input.scope);
     const device = secret();
     const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => ALPHABET[n % 32]).join("");
-    const source = await digest("wanderer-device:" + (request.headers.get("cf-connecting-ip") ?? "local"));
-    const [, insert] = await env.DB.batch([
+    const source = await digest("wanderer-device:" + sourceOf(request.headers.get("cf-connecting-ip") ?? "local"));
+    const [, , insert] = await env.DB.batch([
       env.DB.prepare("DELETE FROM cli_requests WHERE expires_at <= ?").bind(now),
+      // A full table makes room by dropping the oldest unapproved requests
+      // instead of refusing everyone.
+      env.DB.prepare(
+        `DELETE FROM cli_requests WHERE device_hash IN (
+           SELECT device_hash FROM cli_requests WHERE approved_by IS NULL ORDER BY expires_at
+            LIMIT max(0, (SELECT count(*) FROM cli_requests) - ?))`,
+      ).bind(MAX_PENDING - 1),
       env.DB.prepare(
         `INSERT INTO cli_requests (device_hash, code_hash, source_hash, name, expires_at, scope)
          SELECT ?, ?, ?, ?, ?, ?
-          WHERE (SELECT count(*) FROM cli_requests WHERE source_hash = ?) < ?
-            AND (SELECT count(*) FROM cli_requests) < 10000`,
+          WHERE (SELECT count(*) FROM cli_requests WHERE source_hash = ?) < ?`,
       ).bind(await digest(device), await digest(code), source, name, now + LIFETIME_SECONDS * 1000, scope, source, MAX_PENDING_PER_SOURCE),
     ]);
     if (!insert.meta.changes) {
@@ -110,7 +128,7 @@ export async function publicDeviceRoute(request: Request, env: DeviceEnv): Promi
     );
   }
 
-  if (url.pathname === "/v1/device/poll") {
+  if (path === "/v1/device/poll") {
     const input = await body(request);
     const device = input.device;
     if (typeof device !== "string" || device.length !== 72) {
@@ -160,7 +178,9 @@ export async function deviceIdentity(env: DeviceEnv, token: string): Promise<{ u
  * list/create/revoke tokens, or delete the account. Read tokens may only GET
  * (plus the tool endpoints, which check each tool's readOnlyHint).
  */
-export function enforceDeviceScope(device: DeviceAuth, method: string, path: string): void {
+export function enforceDeviceScope(device: DeviceAuth, method: string, rawPath: string): void {
+  // The router ignores empty segments, so these rules must too ("/v1/me/", "//v1/me").
+  const path = canonicalPath(rawPath);
   if (path.startsWith("/v1/device/") && path !== "/v1/device/status" && path !== "/v1/device/logout") {
     throw new ApiError(403, "clerk_required", "Sign in to Wanderer on the web or iPhone to manage computers and tokens.");
   }
@@ -173,15 +193,9 @@ export function enforceDeviceScope(device: DeviceAuth, method: string, path: str
   }
 }
 
-interface Caller {
-  id: string;
-  email: string | null;
-  device?: DeviceAuth;
-}
-
 /** Signed-in device routes. Clerk-only actions reject tokens in enforceDeviceScope. */
-export async function manageDevices(request: Request, env: DeviceEnv, user: Caller): Promise<Response> {
-  const path = new URL(request.url).pathname;
+export async function manageDevices(request: Request, env: DeviceEnv, user: User): Promise<Response> {
+  const path = canonicalPath(new URL(request.url).pathname);
   const now = Date.now();
 
   if (path === "/v1/device/status") {
@@ -242,6 +256,7 @@ export async function manageDevices(request: Request, env: DeviceEnv, user: Call
     return json({ revoked: true });
   }
   if (request.method === "POST" && (path === "/v1/device/review" || path === "/v1/device/approve")) {
+    await enforceRateLimit(env, `device-review:${user.id}`, MAX_REVIEWS_PER_MINUTE, 60);
     const { code } = await body(request);
     const normalized = typeof code === "string" ? code.replace(/[-\s]/g, "").toUpperCase() : "";
     if (normalized.length !== 8) throw new ApiError(400, "invalid_code", "Enter the eight-character code from your terminal.");

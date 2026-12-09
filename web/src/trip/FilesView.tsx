@@ -3,14 +3,17 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useSession } from "../auth/session";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
+import { useCapability } from "../lib/capabilities";
+import { shortInstant } from "../lib/dates";
 import { money } from "../lib/format";
 import type { Attachment, AttachmentKind, AttachmentPatch } from "../types";
-import { ATTACHMENT_KINDS, FilePickerButton, KIND_LABELS, formatBytes, kindLabel, shortDate, uploadAll } from "./Attachments";
+import { ATTACHMENT_KINDS, FilePickerButton, KIND_LABELS, formatBytes, kindLabel, uploadAll } from "./Attachments";
 import type { TripStore } from "./useTripStore";
 
 export function FilesView({ store }: { store: TripStore }) {
   const session = useSession();
   const { toast } = useToast();
+  const canEditFiles = useCapability("fileEdits");
   const [filter, setFilter] = useState<AttachmentKind | "all">("all");
   const [uploadKind, setUploadKind] = useState<AttachmentKind>("document");
   const [uploading, setUploading] = useState(false);
@@ -136,7 +139,7 @@ export function FilesView({ store }: { store: TripStore }) {
                   </span>
                   <span className="file-row__copy">
                     <strong>{file.name}</strong>
-                    <small>{[formatBytes(file.size_bytes), shortDate(file.created_at)].filter(Boolean).join(" · ")}</small>
+                    <small>{[formatBytes(file.size_bytes), shortInstant(file.created_at)].filter(Boolean).join(" · ")}</small>
                     <small className="file-row__links">
                       <Link2 size={12} aria-hidden="true" />
                       {links.length ? links.join(" · ") : "Not linked"}
@@ -154,16 +157,18 @@ export function FilesView({ store }: { store: TripStore }) {
                     >
                       <ExternalLink size={15} />
                     </button>
-                    <button
-                      type="button"
-                      className="icon-button icon-button--quiet"
-                      onClick={() => setEditing(file)}
-                      disabled={!store.canWrite}
-                      aria-label={`Edit ${file.name}`}
-                      title="Kind and links"
-                    >
-                      <Pencil size={15} />
-                    </button>
+                    {canEditFiles && (
+                      <button
+                        type="button"
+                        className="icon-button icon-button--quiet"
+                        onClick={() => setEditing(file)}
+                        disabled={!store.canWrite}
+                        aria-label={`Edit ${file.name}`}
+                        title="Kind and links"
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="icon-button icon-button--quiet is-danger"

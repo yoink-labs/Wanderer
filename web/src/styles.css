@@ -7935,6 +7935,13 @@ main {
   margin-top: 12px;
 }
 
+.connect-list-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
 .snippet-grid {
   display: grid;
   align-items: start;

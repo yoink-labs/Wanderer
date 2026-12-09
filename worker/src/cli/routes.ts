@@ -10,32 +10,19 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
 import version from "../../../cli/release/version.json";
 import { instructions, serverTools } from "../../../cli/lib/catalog.mjs";
-import { ApiError, json } from "../http";
+import { ApiError, DEFAULT_WEB_ORIGINS, canonicalPath, configuredOrigins, isRecord, json, readJson } from "../http";
 import type { Dispatch, User } from "../index";
-import { operate } from "./operations";
+import { operate, type OpsEnv } from "./operations";
 
-const TOOL_REQUEST_LIMIT = 6_000_000;
+/** One tool call: room for one inline file (content_base64 is at most 1 MiB decoded) plus its arguments. */
+const TOOL_REQUEST_LIMIT = 2 * 1024 * 1024;
 
-interface RouteEnv {
-  MEDIA: R2Bucket;
-  APP_SHARE_BASE_URL?: string;
+interface RouteEnv extends OpsEnv {
   WEB_ORIGINS?: string;
 }
 
-async function readBody(request: Request): Promise<Record<string, unknown>> {
-  const text = await request.text();
-  if (text.length > TOOL_REQUEST_LIMIT) throw new ApiError(413, "payload_too_large", "That request is too large.");
-  try {
-    const value = JSON.parse(text || "{}");
-    if (value && typeof value === "object" && !Array.isArray(value)) return value;
-  } catch {
-    // fall through
-  }
-  throw new ApiError(400, "invalid_json", "Send {\"name\": TOOL, \"arguments\": {...}}.");
-}
-
 /** MCP content for a tool result: image content for files_get on images, text + structuredContent otherwise. */
-export function toolContent(name: string, result: unknown) {
+function toolContent(name: string, result: unknown) {
   if (name === "files_get" && result && typeof result === "object" && "data_base64" in result) {
     const { data_base64, ...rest } = result as Record<string, unknown>;
     return {
@@ -50,17 +37,24 @@ export function toolContent(name: string, result: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: structured };
 }
 
+/** No Origin (CLI, servers), the API itself, the web app's default origins, or WEB_ORIGINS. */
 function trustedOrigin(request: Request, env: RouteEnv): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return true;
   if (origin === new URL(request.url).origin) return true;
-  const allowed = (env.WEB_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean);
-  return allowed.includes(origin);
+  return DEFAULT_WEB_ORIGINS.includes(origin) || configuredOrigins(env).includes(origin);
 }
 
 export async function cliRoute(request: Request, env: RouteEnv, user: User, call: Dispatch): Promise<Response> {
-  if (new URL(request.url).pathname === "/v1/cli") {
-    const { name, arguments: args } = await readBody(request);
+  if (canonicalPath(new URL(request.url).pathname) === "/v1/cli") {
+    const body = await readJson<unknown>(request, { limit: TOOL_REQUEST_LIMIT, optional: true }).catch((error) => {
+      if (error instanceof ApiError && error.code === "invalid_json") {
+        throw new ApiError(400, "invalid_json", "Send {\"name\": TOOL, \"arguments\": {...}}.");
+      }
+      throw error;
+    });
+    if (!isRecord(body)) throw new ApiError(400, "invalid_json", "Send {\"name\": TOOL, \"arguments\": {...}}.");
+    const { name, arguments: args } = body;
     if (typeof name !== "string") throw new ApiError(400, "missing_tool", "Name a tool.");
     return json(await operate(name, args ?? {}, env, user, call));
   }
@@ -89,6 +83,8 @@ export async function cliRoute(request: Request, env: RouteEnv, user: User, call
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
+    // Checked from Content-Length first, then while streaming the body.
+    maxRequestBodySize: TOOL_REQUEST_LIMIT,
   });
   await server.connect(transport);
   try {

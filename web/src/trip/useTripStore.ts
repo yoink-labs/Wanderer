@@ -15,9 +15,6 @@ import {
   updateGuestTrip,
 } from "../lib/guest";
 import type {
-  Attachment,
-  AttachmentLinks,
-  AttachmentPatch,
   Bundle,
   Expense,
   ChecklistItem,
@@ -32,7 +29,9 @@ import type {
   ReservationInput,
   TripRole,
 } from "../types";
-import { ApiRequestError, isMissingRoute } from "../lib/api";
+import { ApiRequestError } from "../lib/api";
+import { noteBundle } from "../lib/capabilities";
+import { useTripFiles, type TripFiles } from "./useTripFiles";
 
 const CACHE_PREFIX = "wanderer.tripCache.v1";
 const RECENT_KEY = "wanderer.recentTrips";
@@ -162,7 +161,7 @@ function cleanReservationOverride(patch: Partial<ReservationInput>): Record<stri
   return Object.fromEntries(Object.entries(patch).filter(([key, value]) => allowed.includes(key) && value !== undefined));
 }
 
-export interface TripStore {
+export interface TripStore extends TripFiles {
   tripId: string;
   isGuest: boolean;
   bundle: Bundle | null;
@@ -211,17 +210,6 @@ export interface TripStore {
   addChecklistItem: (title: string) => Promise<void>;
   setChecklistChecked: (item: ChecklistItem, checked: boolean) => Promise<void>;
   deleteChecklistItem: (id: string) => Promise<void>;
-  /**
-   * Files need an account and a Worker that returns attachments in the bundle.
-   * False for guest plans and for older Workers, so file UI stays hidden.
-   */
-  filesAvailable: boolean;
-  files: Attachment[];
-  uploadFile: (file: File, links?: AttachmentLinks, options?: { reload?: boolean }) => Promise<Attachment>;
-  updateFile: (id: string, patch: AttachmentPatch) => Promise<void>;
-  deleteFile: (id: string) => Promise<void>;
-  openFile: (id: string) => Promise<void>;
-  reloadFiles: () => Promise<void>;
 }
 
 export function useTripStore(tripId: string): TripStore {
@@ -305,6 +293,7 @@ export function useTripStore(tripId: string): TripStore {
       const loaded = await session.api.bundle(tripId);
       if (!mounted.current) return;
       const savedAt = writeCache(tripId, profileResult?.email ?? session.user?.email, loaded);
+      noteBundle(loaded);
       setBundle(loaded);
       setSavedOfflineAt(savedAt);
       setOffline(false);
@@ -315,6 +304,7 @@ export function useTripStore(tripId: string): TripStore {
       const cached = readCache(tripId, profileResult?.email ?? session.user?.email);
       if (cached && (!(caught instanceof ApiRequestError) || (caught.status !== 401 && caught.status !== 403))) {
         if (!mounted.current) return;
+        noteBundle(cached.bundle);
         setBundle(cached.bundle);
         setSavedOfflineAt(cached.savedAt);
         setOffline(true);
@@ -437,6 +427,7 @@ export function useTripStore(tripId: string): TripStore {
       const next = await session.api.bundle(tripId);
       if (!mounted.current) return;
       const savedAt = writeCache(tripId, profile?.email ?? session.user?.email, next);
+      noteBundle(next);
       setBundle(next);
       setSavedOfflineAt(savedAt);
       setOffline(false);
@@ -853,78 +844,16 @@ export function useTripStore(tripId: string): TripStore {
     [afterMutation, ensureWritable, guestMutate, isGuest, session.api, tripId],
   );
 
-  const filesAvailable = !isGuest && session.isSignedIn && Array.isArray(bundle?.attachments);
-  const files = useMemo(() => bundle?.attachments ?? [], [bundle?.attachments]);
-
-  const requireFiles = useCallback(() => {
-    if (isGuest) throw new Error("Files need an account. Sign in to attach them.");
-    if (offline) throw new Error("You're offline. Reconnect to change files.");
-  }, [isGuest, offline]);
-
-  const uploadFile = useCallback(
-    async (file: File, links: AttachmentLinks = {}, options: { reload?: boolean } = {}) => {
-      requireFiles();
-      ensureWritable();
-      if (file.size > UPLOAD_LIMIT_BYTES) throw new Error(`${file.name} is larger than 10 MB.`);
-      const created = await session.api.uploadAttachment(tripId, file, links);
-      if (options.reload !== false) await afterMutation();
-      return created;
-    },
-    [afterMutation, ensureWritable, requireFiles, session.api, tripId],
-  );
-
-  const updateFile = useCallback(
-    async (id: string, patch: AttachmentPatch) => {
-      requireFiles();
-      ensureWritable();
-      try {
-        await session.api.updateAttachment(tripId, id, patch);
-      } catch (caught) {
-        if (isMissingRoute(caught)) {
-          throw new Error("Editing files isn't available yet.");
-        }
-        throw caught;
-      }
-      await afterMutation();
-    },
-    [afterMutation, ensureWritable, requireFiles, session.api, tripId],
-  );
-
-  const deleteFile = useCallback(
-    async (id: string) => {
-      requireFiles();
-      ensureWritable();
-      await session.api.deleteAttachment(tripId, id);
-      await afterMutation();
-    },
-    [afterMutation, ensureWritable, requireFiles, session.api, tripId],
-  );
-
-  const openFile = useCallback(
-    async (id: string) => {
-      if (isGuest) throw new Error("Files need an account.");
-      // Open the tab before the request so popup blockers treat it as the click's window.
-      const opened = window.open("", "_blank");
-      try {
-        const { url } = await session.api.attachmentUrl(tripId, id);
-        if (opened) {
-          opened.opener = null;
-          opened.location.href = url;
-        } else {
-          window.location.assign(url);
-        }
-      } catch (caught) {
-        opened?.close();
-        throw caught;
-      }
-    },
-    [isGuest, session.api, tripId],
-  );
-
-  const reloadFiles = useCallback(async () => {
-    if (isGuest) return;
-    await refreshQuietly();
-  }, [isGuest, refreshQuietly]);
+  const fileActions = useTripFiles({
+    api: session.api,
+    tripId,
+    isGuest,
+    isSignedIn: session.isSignedIn,
+    offline,
+    bundle,
+    ensureWritable,
+    afterMutation,
+  });
 
   return {
     tripId,
@@ -974,18 +903,9 @@ export function useTripStore(tripId: string): TripStore {
     addChecklistItem,
     setChecklistChecked,
     deleteChecklistItem,
-    filesAvailable,
-    files,
-    uploadFile,
-    updateFile,
-    deleteFile,
-    openFile,
-    reloadFiles,
+    ...fileActions,
   };
 }
-
-/** The Worker's upload cap (UPLOAD_LIMIT_BYTES in worker/src/index.ts). */
-export const UPLOAD_LIMIT_BYTES = 10_000_000;
 
 export function flightsForReservation(flights: FlightsEnvelope | null, reservationId: string) {
   return flights?.flights?.[reservationId] ?? null;

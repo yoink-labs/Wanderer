@@ -1,6 +1,8 @@
 // `wanderer mcp`: newline-delimited JSON-RPC on stdio <-> POST /mcp.
 // The bridge adds what only a local process can do: documents_read (local
 // parsing) and {path} file arguments, uploaded through the REST route first.
+// Paths here come from an assistant, so they are untrusted: documents and
+// images only, nothing hidden, nothing from the CLI's own config folder.
 // stdout carries MCP messages only; diagnostics go to stderr.
 import { createInterface } from 'node:readline';
 import { tools } from './catalog.mjs';
@@ -17,14 +19,14 @@ export async function tripResolver(c, ref) {
 }
 
 /** Handles one message; returns the reply (or undefined for notifications). */
-export async function handle(c, message, state = {}) {
+async function handle(c, message, state) {
   const id = message?.id;
   const reply = result => (id === undefined ? undefined : { jsonrpc: '2.0', id, result });
   const failure = (code, text) => (id === undefined ? undefined : { jsonrpc: '2.0', id, error: { code, message: text } });
   try {
     if (message?.method === 'tools/call' && localTools.some(t => t.name === message.params?.name)) {
       try {
-        const result = await readDocument(String(message.params?.arguments?.path ?? ''));
+        const result = await readDocument(String(message.params?.arguments?.path ?? ''), { trusted: false });
         return reply({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result });
       } catch (error) {
         return reply({ isError: true, content: [{ type: 'text', text: error.message }] });
@@ -33,7 +35,7 @@ export async function handle(c, message, state = {}) {
     let outgoing = message;
     if (message?.method === 'tools/call' && hasLocalFiles(message.params?.arguments)) {
       try {
-        const args = await resolveFileArgs(c, message.params.name, message.params.arguments, ref => tripResolver(c, ref));
+        const args = await resolveFileArgs(c, message.params.name, message.params.arguments, ref => tripResolver(c, ref), { trusted: false });
         outgoing = { ...message, params: { ...message.params, arguments: args } };
       } catch (error) {
         return reply({ isError: true, content: [{ type: 'text', text: 'Could not upload the file: ' + error.message }] });

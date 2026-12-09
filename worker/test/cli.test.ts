@@ -282,6 +282,60 @@ describe("tools", () => {
   });
 });
 
+describe("D1 query budget (Workers Free: 50 per invocation)", () => {
+  it("runs a 10-step apply and shifts a 20-day trip well inside the budget", async () => {
+    const wnd = await login("budget_owner");
+    await run(wnd, "trips_create", { title: "Long trip", start: "2026-06-01", end: "2026-06-20", timezone: "Europe/Lisbon" });
+
+    const queries = { count: 0 };
+    const response = await call("POST", "/v1/cli", {
+      token: wnd,
+      queries,
+      body: {
+        name: "apply",
+        arguments: {
+          steps: [
+            { tool: "places_add", arguments: { trip: "Long trip", name: "Belém Tower", day: "1", time: "09:00" } },
+            { tool: "places_add", arguments: { trip: "Long trip", name: "Pastéis", day: "1" } },
+            { tool: "places_add", arguments: { trip: "Long trip", name: "Alfama walk", day: "2" } },
+            { tool: "places_move", arguments: { trip: "Long trip", place: "Pastéis", position: 1 } },
+            { tool: "checklist_add", arguments: { trip: "Long trip", titles: ["Passport", "Adapter"] } },
+            { tool: "checklist_check", arguments: { trip: "Long trip", item: "passport" } },
+            { tool: "days_update", arguments: { trip: "Long trip", day: "1", title: "Arrival" } },
+            { tool: "notes_set", arguments: { trip: "Long trip", text: "Bring cash" } },
+            { tool: "reservations_add", arguments: { trip: "Long trip", type: "lodging", title: "Hotel Synthetic", start: "2026-06-01T15:00" } },
+            { tool: "places_list", arguments: { trip: "Long trip", day: "Arrival" } },
+          ],
+        },
+      },
+    });
+    const result = await json(response);
+    expect(result.completed, JSON.stringify(result.steps.at(-1))).toBe(10);
+    expect(result.steps[9].result.map((p: { name: string }) => p.name)).toEqual(["Pastéis", "Belém Tower"]);
+    expect(queries.count).toBeLessThanOrEqual(40); // 33 when written
+
+    queries.count = 0;
+    const added = await json(await call("POST", "/v1/cli", { token: wnd, queries, body: { name: "days_add", arguments: { trip: "Long trip", after: "1", title: "Sintra" } } }));
+    expect(added.day).toBe(2);
+    expect(queries.count).toBeLessThanOrEqual(10); // 7: auth, trips, bundle, the insert route
+    const days = await run(wnd, "days_list", { trip: "Long trip" });
+    expect(days).toHaveLength(21);
+    expect(days[1]).toMatchObject({ day: 2, date: "2026-06-02", title: "Sintra" });
+    expect(days[2]).toMatchObject({ day: 3, date: "2026-06-03", stops: 1 });
+    expect(days.at(-1).date).toBe("2026-06-21");
+    expect((await run(wnd, "trips_show", { trip: "Long trip" })).end_date).toBe("2026-06-21");
+
+    queries.count = 0;
+    const preview = await run(wnd, "days_remove", { trip: "Long trip", day: "1" });
+    await call("POST", "/v1/cli", { token: wnd, queries, body: { name: "days_remove", arguments: { trip: "Long trip", day: "1", yes: true, revision: preview.revision } } });
+    expect(queries.count).toBeLessThanOrEqual(10);
+    const after = await run(wnd, "days_list", { trip: "Long trip" });
+    expect(after.map((d: { date: string }) => d.date)).toEqual(days.slice(0, 20).map((d: { date: string }) => d.date));
+    expect(after[0]).toMatchObject({ title: "Sintra", day: 1 });
+    expect((await run(wnd, "places_list", { trip: "Long trip", unscheduled: true })).map((p: { name: string }) => p.name).sort()).toEqual(["Belém Tower", "Pastéis"]);
+  });
+});
+
 describe("a whole trip through tools", () => {
   it("plans days, stops, bookings, money, files, notes, people and exports", async () => {
     const wnd = await login("tour_owner");

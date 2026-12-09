@@ -1,15 +1,14 @@
 import { BellRing, CalendarClock, Plane } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSession } from "../auth/session";
+import { requestFeature, useCapability } from "../lib/capabilities";
+import { formatInstant } from "../lib/dates";
 import type { TripUpdate } from "../types";
 import type { TripStore } from "./useTripStore";
 
-const FLIGHT_TYPES = new Set(["status", "delay", "gate", "terminal", "time", "cancelled", "diverted", "landed", "flight"]);
-
-function when(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
+/** A cancelled or diverted flight is the news that needs attention. */
+function isTrouble(update: TripUpdate): boolean {
+  return update.type === "flight" && (update.kind === "cancelled" || update.kind === "diverted");
 }
 
 /**
@@ -20,7 +19,8 @@ function when(value: string): string {
 export function UpdatesList({ store }: { store: TripStore }) {
   const session = useSession();
   const [updates, setUpdates] = useState<TripUpdate[]>([]);
-  const enabled = !store.isGuest && session.isSignedIn && !store.offline;
+  const supported = useCapability("updates");
+  const enabled = supported && !store.isGuest && session.isSignedIn && !store.offline;
 
   useEffect(() => {
     if (!enabled) {
@@ -28,8 +28,7 @@ export function UpdatesList({ store }: { store: TripStore }) {
       return;
     }
     let cancelled = false;
-    session.api
-      .updates({ trip: store.tripId, limit: 20 })
+    requestFeature("updates", () => session.api.updates({ trip: store.tripId, limit: 20 }))
       .then((result) => {
         if (cancelled) return;
         const items = Array.isArray(result?.updates) ? result.updates : [];
@@ -45,8 +44,6 @@ export function UpdatesList({ store }: { store: TripStore }) {
 
   if (!updates.length) return null;
 
-  const flightIds = new Set(store.reservations.filter((item) => item.type === "flight").map((item) => item.id));
-
   return (
     <section className="overview-section" id="overview-updates" aria-labelledby="overview-updates-heading">
       <div className="section-heading">
@@ -58,18 +55,16 @@ export function UpdatesList({ store }: { store: TripStore }) {
       </div>
       <ul className="updates-list">
         {updates.map((update) => {
-          const isFlight = FLIGHT_TYPES.has(update.type) || (update.reservation_id ? flightIds.has(update.reservation_id) : false);
-          const trouble = update.type === "cancelled" || update.type === "diverted" || update.type === "delay";
           return (
-            <li className={`update-row ${trouble ? "is-trouble" : ""}`} key={update.id}>
+            <li className={`update-row ${isTrouble(update) ? "is-trouble" : ""}`} key={update.id}>
               <span className="update-row__icon" aria-hidden="true">
-                {isFlight ? <Plane size={15} /> : <CalendarClock size={15} />}
+                {update.type === "flight" ? <Plane size={15} /> : <CalendarClock size={15} />}
               </span>
               <span className="update-row__copy">
                 <strong>{update.title}</strong>
                 {update.summary && <span>{update.summary}</span>}
               </span>
-              <time className="update-row__time" dateTime={update.created_at}>{when(update.created_at)}</time>
+              <time className="update-row__time" dateTime={update.created_at}>{formatInstant(update.created_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
             </li>
           );
         })}

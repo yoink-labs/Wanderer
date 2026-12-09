@@ -6,6 +6,7 @@
  * the trip's title, destination, dates and each day's stops. They never
  * include people (names, emails), notes, costs, bookings or files.
  */
+import { UUID_PATTERN } from "./http";
 
 export interface PublicEnv {
   DB: D1Database;
@@ -28,7 +29,6 @@ type PlaceRow = {
   position: number;
 };
 
-const TOKEN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export function escapeHtml(value: string): string {
   return value
@@ -109,7 +109,7 @@ function notFound(): Response {
 }
 
 export async function serveSharedTrip(env: PublicEnv, token: string): Promise<Response> {
-  if (!TOKEN.test(token)) return notFound();
+  if (!UUID_PATTERN.test(token)) return notFound();
   const trip = await env.DB.prepare(
     "SELECT id, title, destination, start_date, end_date FROM trips WHERE share_token = ?",
   )
@@ -157,7 +157,7 @@ export async function serveSharedTrip(env: PublicEnv, token: string): Promise<Re
 }
 
 export async function serveInvitePage(env: PublicEnv, token: string): Promise<Response> {
-  if (!TOKEN.test(token)) return notFound();
+  if (!UUID_PATTERN.test(token)) return notFound();
   const invite = await env.DB.prepare(
     `SELECT trips.title AS title, trip_invites.expires_at AS expires_at, trip_invites.accepted_at AS accepted_at
      FROM trip_invites JOIN trips ON trips.id = trip_invites.trip_id WHERE trip_invites.token = ?`,

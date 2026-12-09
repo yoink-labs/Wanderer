@@ -22,18 +22,22 @@ const date = description => ({ ...text(description + ' YYYY-MM-DD.', 10), patter
 const currency = { ...text('Three-letter currency code, e.g. EUR. Defaults to the trip currency.', 3), pattern: '^[A-Za-z]{3}$' };
 const amount = number('Amount in major units, e.g. 84.20.', { minimum: 0, maximum: 100_000_000 });
 
-const reservationTypes = ['flight', 'lodging', 'car', 'restaurant', 'train', 'other'];
-const placeCategories = ['sight', 'food', 'lodging', 'activity', 'transport', 'shopping', 'note'];
-const expenseCategories = ['food', 'lodging', 'transport', 'activities', 'shopping', 'other'];
-export const fileKinds = ['receipt', 'confirmation', 'ticket', 'boarding_pass', 'insurance', 'id', 'document'];
+// The one source for these lists: the tools below and the Worker's REST validation both use them.
+export const RESERVATION_TYPES = ['flight', 'lodging', 'car', 'restaurant', 'train', 'other'];
+export const PLACE_CATEGORIES = ['sight', 'food', 'lodging', 'activity', 'transport', 'shopping', 'note'];
+export const EXPENSE_CATEGORIES = ['food', 'lodging', 'transport', 'activities', 'shopping', 'other'];
+export const SPLIT_MODES = ['equal', 'exact', 'percent', 'shares'];
+export const ATTACHMENT_KINDS = ['receipt', 'confirmation', 'ticket', 'boarding_pass', 'insurance', 'id', 'document'];
+/** Largest file sent inline as content_base64 (decoded), and largest image returned inline by files_get. */
+export const INLINE_FILE_BYTES = 1024 * 1024;
 
 /** A file to upload. Exactly one source. `path` only works through the local CLI or `wanderer mcp`. */
 export const fileInput = {
   type: 'object',
-  description: 'A file: {"path":"~/x.pdf"} (local CLI/`wanderer mcp` only), {"content_base64":"...","name":"x.pdf"} (≤ 4 MiB), {"url":"https://..."} (public https, fetched by Wanderer), or {"attachment_id":"..."} for a file already on the trip.',
+  description: 'A file: {"path":"~/x.pdf"} (local CLI/`wanderer mcp` only), {"content_base64":"...","name":"x.pdf"} (≤ 1 MiB), {"url":"https://..."} (public https, fetched by Wanderer), or {"attachment_id":"..."} for a file already on the trip.',
   properties: {
     path: text('Local file path. Uploaded by the CLI or the local MCP bridge.', 4096),
-    content_base64: { type: 'string', description: 'Base64 file contents, at most 4 MiB decoded.', minLength: 4, maxLength: 5_600_000 },
+    content_base64: { type: 'string', description: 'Base64 file contents, at most 1 MiB decoded. Larger files: url, or a path through the CLI.', minLength: 4, maxLength: 1_500_000 },
     url: { ...text('Public https URL to fetch.', 2000), pattern: '^https://' },
     attachment_id: text('A file already uploaded to this trip.', 80),
     name: text('File name, e.g. booking.pdf.', 180),
@@ -54,7 +58,7 @@ const placeFields = {
   day,
   time: text('Start time: "14:30" on the stop\'s day, or a full local/ISO time.', 40),
   end_time: text('End time, same formats as time.', 40),
-  category: enumeration('Category.', placeCategories),
+  category: enumeration('Category.', PLACE_CATEGORIES),
   notes: clearable('Notes.'),
   address: clearable('Address.', 500),
   lat: number('Latitude.', { minimum: -90, maximum: 90 }),
@@ -65,7 +69,7 @@ const placeFields = {
 };
 
 const reservationFields = {
-  type: enumeration('Booking type. Finer kinds (bus, ferry, tour, event, insurance) go in metadata.subtype.', reservationTypes),
+  type: enumeration('Booking type. Finer kinds (bus, ferry, tour, event, insurance) go in metadata.subtype.', RESERVATION_TYPES),
   title: text('Title, e.g. "BA 123 London → Lisbon" or the hotel name.', 200),
   provider: clearable('Airline, hotel, company.', 200),
   confirmation: clearable('Confirmation / PNR code.', 100),
@@ -87,10 +91,10 @@ const expenseFields = {
   title: text('What it was for.', 200),
   amount,
   currency,
-  category: enumeration('Category.', expenseCategories),
+  category: enumeration('Category.', EXPENSE_CATEGORIES),
   payer: member,
   date: text('When: YYYY-MM-DD or a time (trip timezone).', 40),
-  split: enumeration('How to split. Defaults to equal.', ['equal', 'exact', 'percent', 'shares']),
+  split: enumeration('How to split. Defaults to equal.', SPLIT_MODES),
   with: strings('Who shares it (member references). Defaults to every member.', member),
   values: { type: 'array', description: 'One number per `with` member: amounts for exact, percentages for percent, weights for shares.', items: { type: 'number', minimum: 0 }, minItems: 1, maxItems: 50 },
   notes: clearable('Notes.'),
@@ -172,7 +176,7 @@ export const tools = [
 
   // Reservations
   op('reservations_list', 'List bookings in time order, with local times in the trip timezone and file counts. Includes your private bookings.', {
-    trip, type: enumeration('Only this type.', reservationTypes),
+    trip, type: enumeration('Only this type.', RESERVATION_TYPES),
   }, ['trip'], R),
   op('reservations_show', 'One booking in full: fields, metadata, linked files and live flight status (cached).', { trip, reservation }, ['trip', 'reservation'], R),
   op('reservations_add', 'Add a booking. Attach confirmation files with files. For a flight, set metadata.flight_number and flight_date (or use flights_track). To file a booking document you have read, prefer reservations_import (dedupes).', {
@@ -184,7 +188,7 @@ export const tools = [
     trip,
     items: { type: 'array', minItems: 1, maxItems: 50, description: 'Bookings: [{type, title, provider, confirmation, start, end, from, to, cost, currency, notes, metadata}]. Times as in reservations_add.', items: { type: 'object', properties: reservationFields, required: ['title'], additionalProperties: false } },
     file: fileInput,
-    kind: enumeration('Kind for the uploaded file. Defaults to confirmation.', fileKinds),
+    kind: enumeration('Kind for the uploaded file. Defaults to confirmation.', ATTACHMENT_KINDS),
     yes: flag('Create the bookings. Without it you get a preview.'),
   }, ['trip', 'items']),
 
@@ -200,7 +204,7 @@ export const tools = [
 
   // Money
   op('expenses_list', 'List expenses, newest first, with payer name, split and receipt count.', {
-    trip, category: enumeration('Only this category.', expenseCategories), payer: member,
+    trip, category: enumeration('Only this category.', EXPENSE_CATEGORIES), payer: member,
   }, ['trip'], R),
   op('expenses_show', 'One expense with per-person shares and receipts.', { trip, expense }, ['trip', 'expense'], R),
   op('expenses_add', 'Record an expense and how it is split. Attach receipt photos or PDFs with files.', {
@@ -221,17 +225,17 @@ export const tools = [
 
   // Files
   op('files_list', 'List the trip\'s files with kind, size and what each is linked to.', {
-    trip, kind: enumeration('Only this kind.', fileKinds), reservation, expense, place,
+    trip, kind: enumeration('Only this kind.', ATTACHMENT_KINDS), reservation, expense, place,
   }, ['trip'], R),
   op('files_add', 'Upload a file to the trip and optionally link it to a booking, expense or stop.', {
-    trip, file: fileInput, kind: enumeration('What it is. Defaults to document.', fileKinds), reservation, expense, place, note: text('Note.', 2000), name: text('File name.', 180),
+    trip, file: fileInput, kind: enumeration('What it is. Defaults to document.', ATTACHMENT_KINDS), reservation, expense, place, note: text('Note.', 2000), name: text('File name.', 180),
   }, ['trip', 'file']),
   op('files_update', 'Relink, rename or re-kind a file. "none" unlinks.', {
-    trip, file: fileRef, kind: enumeration('Kind.', fileKinds),
+    trip, file: fileRef, kind: enumeration('Kind.', ATTACHMENT_KINDS),
     reservation: text('Booking reference, or "none".', 200), expense: text('Expense reference, or "none".', 200), place: text('Stop reference, or "none".', 200),
     note: clearable('Note.'), name: text('File name.', 180),
   }, ['trip', 'file']),
-  op('files_get', 'Get a file: images come back as image content; other files as a signed link valid for one hour. CLI: --out PATH saves it.', { trip, file: fileRef }, ['trip', 'file'], R),
+  op('files_get', 'Get a file: images up to 1 MiB come back as image content; other files and larger images as a signed link valid for one hour. CLI: --out PATH saves it.', { trip, file: fileRef }, ['trip', 'file'], R),
   op('files_remove', 'Delete a file.', { trip, file: fileRef }, ['trip', 'file'], D),
 
   // Receipts
@@ -275,13 +279,13 @@ export const tools = [
   // History
   op('visited_list', 'Countries and cities you have marked visited.', {}, [], R),
   op('visited_add', 'Mark a country (and optionally a city, year) visited.', {
-    country: { ...text('Two-letter country code, e.g. PT.', 2), pattern: '^[A-Za-z]{2}$' }, city: text('City.', 100), year: { type: 'integer', minimum: 1900, maximum: 2100 },
+    country: { ...text('Two-letter country code, e.g. PT.', 2), pattern: '^[A-Za-z]{2}$' }, city: text('City.', 100), year: { type: 'integer', minimum: 1900, maximum: 2100, description: 'Year of the visit.' },
   }, ['country']),
   op('visited_remove', 'Remove a visited entry by id, or by country code (+ city).', { visited: text('Entry id or country code.', 80), city: text('City.', 100) }, ['visited'], D),
 
   // Feed
-  op('updates', 'What changed: flight changes (delay, gate, terminal, cancellation, landed), bookings starting within 24h, check-outs today. Pass the returned cursor as since next time.', {
-    since: text('ISO time; only newer updates.', 40), trip, limit: { type: 'integer', minimum: 1, maximum: 200 },
+  op('updates', 'What changed: flight changes (delay, gate, terminal, cancellation, landed), bookings starting within 24h, check-outs today. Pass the returned cursor as since next time; when has_more is true, call again right away.', {
+    since: text('The cursor from the previous call (or an ISO time); only newer updates.', 120), trip, limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Most updates to return. Defaults to 50; has_more says there are more.' },
   }, [], R),
   op('agenda', 'Upcoming items across your trips in time order: flights (with cached status), check-ins/outs, other bookings and timed stops, in local and UTC time.', {
     days: { type: 'integer', minimum: 1, maximum: 90, description: 'How far ahead. Defaults to 14.' }, trip,

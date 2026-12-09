@@ -5,7 +5,7 @@ import { Menu, type MenuEntry } from "../components/Menu";
 import { useToast } from "../components/Toast";
 import { OnlyYouBadge, ReservationTypeIcon } from "../components/TripBits";
 import { dateKeyInZone, fmtDate, fmtDateLong, formatDuration, fmtDateRange, timeRangeInZone } from "../lib/dates";
-import { money } from "../lib/format";
+import { money, plural } from "../lib/format";
 import type { Reservation } from "../types";
 import { LinkedFilesDialog } from "./Attachments";
 import { flightsForReservation, type TripStore } from "./useTripStore";
@@ -107,7 +107,7 @@ export function BookingsView({
             <section className="booking-section" aria-labelledby="bookings-ahead">
               <div className="section-heading section-heading--compact">
                 <h2 id="bookings-ahead">Ahead</h2>
-                <span className="count-note">{upcoming.length} {upcoming.length === 1 ? "booking" : "bookings"}</span>
+                <span className="count-note">{plural(upcoming.length, "booking")}</span>
               </div>
               <div className="ticket-list">
                 {upcoming.map((reservation) => (
@@ -336,10 +336,10 @@ function BookingTicket({
             type="button"
             className={`ticket__files ${fileCount ? "has-files" : ""}`}
             onClick={onFiles}
-            aria-label={fileCount ? `${fileCount} ${fileCount === 1 ? "file" : "files"} on ${reservation.title}` : `Attach files to ${reservation.title}`}
+            aria-label={fileCount ? `${plural(fileCount, "file")} on ${reservation.title}` : `Attach files to ${reservation.title}`}
           >
             <Paperclip size={13} aria-hidden="true" />
-            {fileCount ? `${fileCount} ${fileCount === 1 ? "file" : "files"}` : "Attach file"}
+            {fileCount ? plural(fileCount, "file") : "Attach file"}
           </button>
         )}
       </div>

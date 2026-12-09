@@ -64,12 +64,8 @@ struct ReservationsView: View {
                                 .tint(WandererTheme.coralDeep)
                             }
                             .contextMenu {
-                                if canAttachFiles(to: reservation) {
-                                    Button {
-                                        filesFor = reservation
-                                    } label: {
-                                        Label(store.files(for: reservation).isEmpty ? "Attach file" : "Files", systemImage: "paperclip")
-                                    }
+                                if store.canAttachFiles(to: reservation) {
+                                    BookingFilesMenuItem(hasFiles: !store.files(for: reservation).isEmpty) { filesFor = reservation }
                                 }
                                 if let code = reservation.confirmationCode?.tripToolsNilIfEmpty {
                                     Button {
@@ -114,11 +110,7 @@ struct ReservationsView: View {
                 }
             }
         }
-        .sheet(item: $filesFor) { reservation in
-            LinkedFilesSheet(store: store, target: .reservation(reservation))
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
+        .bookingFilesSheet(files: store.attachments, for: $filesFor)
         .sheet(isPresented: $showAdd) {
             AddReservationSheet(store: store)
                 .presentationDetents([.large])
@@ -236,14 +228,8 @@ struct ReservationsView: View {
 
     // MARK: - Rows
 
-    /// Files link to shared bookings only; a private booking has no shared
-    /// row for the server to link to.
-    private func canAttachFiles(to reservation: ReservationRecord) -> Bool {
-        store.supportsLinkedFiles && !store.isPrivate(reservation)
-    }
-
     private func row(for reservation: ReservationRecord) -> some View {
-        let canAttach = canAttachFiles(to: reservation)
+        let canAttach = store.canAttachFiles(to: reservation)
         let fileCount = canAttach ? store.files(for: reservation).count : 0
         return BookingTicket(
             reservation: reservation,
@@ -253,17 +239,8 @@ struct ReservationsView: View {
             isPrivate: store.isPrivate(reservation),
             fileCount: fileCount
         )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard canAttach else { return }
-            LiggaHaptics.tap()
-            filesFor = reservation
-        }
         .accessibilityLabel(accessibilityLabel(for: reservation))
-        .accessibilityValue(fileCount > 0 ? fileCount.liggaCounted("file") : "")
-        .accessibilityAction(named: fileCount > 0 ? "Show files" : "Attach file") {
-            if canAttach { filesFor = reservation }
-        }
+        .opensBookingFiles(enabled: canAttach, count: fileCount) { filesFor = reservation }
         .tripToolListRow()
     }
 

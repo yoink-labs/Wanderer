@@ -14,10 +14,17 @@ JSON it always did.
   Worker is the security boundary: reads need membership, writes need owner or
   editor, viewer is read-only, and a missing trip and a foreign trip both
   answer `404`.
-- Idempotency keys for POST, bounded request bodies (1 MB JSON, 10 MB upload),
-  rate limits for invite email and uploads.
+- Idempotency keys for POST (never for `/v1/device/*`, whose responses carry
+  tokens), bounded request bodies (1 MB JSON, 10 MB upload, 2 MiB per tool
+  call; a declared size over the limit is refused before reading and the body
+  is cut off while streaming), rate limits for invite email, uploads, URL
+  fetches and device-code reviews.
+- Access rules see the same path the router matches: empty segments are
+  dropped first, so `/v1/me/` and `//v1/me` are `/v1/me` everywhere.
 - R2 for covers/avatars (public) and attachments (private, HMAC-signed,
-  expiring links).
+  expiring links). Images (JPEG, PNG, WebP, GIF, HEIC) and PDFs are served
+  inline; anything else (HTML, SVG, …) is served as a download with
+  `content-security-policy: sandbox`; always `x-content-type-options: nosniff`.
 
 ## Routes
 
@@ -30,16 +37,19 @@ JSON it always did.
 | GET/PATCH/DELETE | `/v1/trips/:tripId` | owner-only delete |
 | POST | `/v1/trips/:tripId/cover` | raw image bytes |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/days` | |
-| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/places` | bulk POST supported |
-| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/reservations` | |
-| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/expenses` | body may include `splits`; on PATCH, `splits` replaces the split rows |
+| POST | `/v1/trips/:tripId/days/insert` | `{index, title?, notes?}`; later days and the trip end date move a day later (one D1 batch) |
+| POST | `/v1/trips/:tripId/days/:id/remove` | stops become unscheduled; later days and the end date move a day earlier (one D1 batch) |
+| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/places` | bulk POST supported (one D1 batch) |
+| POST | `/v1/trips/:tripId/places/reorder`, `/v1/trips/:tripId/personal/places/reorder` | `{day_id, ids}`: puts the stops on that day in that order |
+| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/reservations` | `metadata` must be a JSON object (or JSON text of one), else 400 |
+| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/expenses` | body may include `splits` `[{user_id, amount, weight?}]`, each checked (trip member, finite amount ≥ 0) before anything is written; on PATCH, `splits` replaces the split rows in the same batch as the update |
 | GET | `/v1/trips/:tripId/expense-splits` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/settlements` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/checklist` | `is_checked` is a JSON boolean |
 | GET | `/v1/trips/:tripId/members` | includes a small `profiles` object |
 | GET/POST/DELETE | `/v1/trips/:tripId/invites` | POST sends resend email when configured |
-| POST | `/v1/invites/:token/accept` | invite email must match the profile email |
-| GET/POST/DELETE | `/v1/trips/:tripId/attachments` | raw bytes, `x-file-name` header; optional `x-reservation-id`, `x-place-id`, `x-expense-id`, `x-kind`, `x-note` (links must be in the trip); GET filters `?reservation_id=&expense_id=&place_id=&kind=` |
+| POST | `/v1/invites/:token/accept`, `/v1/invites/claim` | matched against the Clerk-verified sign-in email (`identities.email`); `PATCH /v1/me` ignores `email` |
+| GET/POST/DELETE | `/v1/trips/:tripId/attachments` | raw bytes, `x-file-name` header (printable ASCII); optional `x-reservation-id`, `x-place-id`, `x-expense-id`, `x-kind`, `x-note` (links must be in the trip; `x-note` is UTF-8 percent-encoded with `encodeURIComponent`, and a value that is not valid percent-encoding is kept as sent); GET filters `?reservation_id=&expense_id=&place_id=&kind=` |
 | PATCH | `/v1/trips/:tripId/attachments/:id` | `{reservation_id?, place_id?, expense_id?, kind?, note?, name?}`; `null` unlinks |
 | POST | `/v1/trips/:tripId/reservations/import` | `{items, attachment_id?, dry_run?}` -> `{created, skipped:[{item, reason:"duplicate", existing_id}]}` |
 | GET | `/v1/trips/:tripId/attachments/:id/url` | signed, 1 hour |
@@ -52,17 +62,17 @@ JSON it always did.
 | GET | `/v1/trips/:tripId/flights` | live status for the trip's flight reservations |
 | GET | `/v1/flights/:flightNumber/:date` | one flight, shared-cached |
 | GET/POST/DELETE | `/v1/visited` | |
-| GET | `/v1/updates?since=&trip=&limit=` | flight change events + bookings starting within 24h + check-outs today, for rows the caller can see; `{updates, cursor}` |
+| GET | `/v1/updates?since=&trip=&limit=` | flight change events + bookings starting within 24h + check-outs today, for rows the caller can see; `{updates, cursor, has_more}`: the oldest `limit` updates after `since`, newest first; pass `cursor` back as `since` (it resumes exactly after the last update returned) and call again at once while `has_more` |
 | GET | `/v1/agenda?days=&trip=` | upcoming flights (cached status), check-ins/outs, bookings and timed stops across the caller's trips |
 | GET | `/device` | public page: where to enter a terminal code |
-| POST | `/v1/device/start`, `/v1/device/poll` | public, rate-limited per IP hash; device-code login |
+| POST | `/v1/device/start`, `/v1/device/poll` | public; device-code login; at most 15 pending per IPv4 address or IPv6 /64, and at 10,000 pending the oldest unapproved make room |
 | GET | `/v1/device/status` | any caller |
 | POST | `/v1/device/logout` | `wnd_` token revokes itself |
-| POST | `/v1/device/review`, `/v1/device/approve` | Clerk session only |
+| POST | `/v1/device/review`, `/v1/device/approve` | Clerk session only; 20 a minute per person |
 | GET/POST | `/v1/device/tokens` | Clerk only; POST mints a bot token `{name, scope}` shown once (max 10) |
 | POST | `/v1/device/revoke` | Clerk only |
 | POST | `/v1/cli` | `{name, arguments}` -> tool result (the CLI) |
-| POST | `/mcp` | MCP Streamable HTTP, stateless, JSON responses; foreign `Origin` refused |
+| POST | `/mcp` | MCP Streamable HTTP, stateless, JSON responses; an `Origin` other than the API, the web app's default origins or `WEB_ORIGINS` is refused |
 | GET | `/media/*` | public objects, or signed private objects |
 
 ## CLI, MCP and bot tokens
@@ -73,21 +83,51 @@ and no token can approve computers, list/create/revoke tokens or delete the
 account. Tokens are stored as SHA-256 hashes, checked for revocation on every
 request, and `last_used` is updated at most once a minute.
 
-Tools (`src/cli/operations.ts`, catalog in `../cli/lib/catalog.mjs`) never
-touch D1 directly for writes: each one dispatches the matching REST route
-in-process as the caller (`dispatcher` in `src/index.ts`), so `requireTrip`,
-validation and token scope apply exactly as for REST. Names resolve
-server-side (`src/cli/resolve.ts`); an ambiguous name is a 409 with
-`candidates`.
+Tools (`src/cli/operations.ts` with handlers by domain in `src/cli/handlers/`,
+catalog in `../cli/lib/catalog.mjs`) never touch D1 directly for writes: each
+one dispatches the matching REST route in-process as the caller (`dispatcher`
+in `src/index.ts`), so `requireTrip`, validation and token scope apply exactly
+as for REST. Names resolve server-side (`src/cli/resolve.ts`); an ambiguous
+name is a 409 with `candidates`. The enum lists (booking types, stop and
+expense categories, split modes, file kinds) come from the catalog, so the
+tools and the REST validation cannot drift.
+
+Workers Free allows 50 D1 queries per invocation, so multi-row writes are one
+`DB.batch` (bulk POST, reservation import, day insert/remove, stop reordering,
+an expense with its splits), the bundle is one batch, and `apply` shares the
+loaded trip list and bundle across its steps (reloading the bundle only after
+a write). A 10-step `apply` uses about 33 queries; inserting a day into a
+20-day trip about 7.
+
+Inline files (`content_base64`) are at most 1 MiB decoded, and `files_get`
+returns image content only for images up to 1 MiB (larger ones as the signed
+link). Larger files go by `url` (public https, up to 10 MB, capped while
+streaming) or by path through the CLI.
 
 ## Flight watch (cron)
 
-`triggers.crons` runs `scheduled()` every 30 minutes (free). It refreshes at
-most five flights departing between now−6h and now+48h whose cache expired,
-through `fetchFlightStatus`, so the cache TTL tiers and the monthly budget
-still apply; with no budget left it does nothing. Every refresh (cron or on
-demand) diffs the old and new payload and writes `flight_events`; events older
-than 30 days are deleted.
+`triggers.crons` runs `scheduled()` every 30 minutes (free). It refreshes,
+through `fetchFlightStatus` (so the cache TTL tiers, the negative cache and
+the monthly budget still apply), at most five due flights per run, soonest
+departure first, under its own conservative policy:
+
+- only flights departing between 6 h ago and 24 h from now;
+- per flight, one upstream attempt at most every 6 h while departure is more
+  than 6 h away and every 2 h after that (failed attempts count,
+  `flight_cache.attempted_at`);
+- the cron stops at 60% of the monthly unit and request caps, so on-demand
+  lookups keep the other 40%.
+
+Worst case per tracked flight: 10 lookups (departure −24, −18, −12, −6, −4,
+−2, 0, +2, +4, +6 h) = 20 units; landed, cancelled or diverted flights stop
+early (7-day cache), and an unknown flight number costs at most 3 lookups
+(6 units) because "not found" is remembered for 12 h. With 228 of the 380
+units the cron can follow about 11 flights a month end to end.
+
+Every refresh (cron or on demand) diffs the old and new payload and writes
+`flight_events` (two refreshes that see the same change record it once);
+events older than 30 days are deleted. A booking whose `metadata` is not JSON
+cannot break the cron's query.
 
 ## Local development
 
@@ -115,12 +155,12 @@ Set these as Worker secrets/vars; never commit values:
 | `RESEND_FROM_EMAIL` | verified sender on the Yoink domain |
 | `RAPIDAPI_KEY` | AeroDataBox key from the RapidAPI marketplace |
 | `RAPIDAPI_HOST` | optional; defaults to `aerodatabox.p.rapidapi.com` |
+| `WEB_ORIGINS` | optional comma list of browser origins allowed by CORS |
+| `FLIGHT_MONTHLY_UNIT_CAP` | optional; defaults to 380 (Basic plan is 400 units) |
 
 The Worker serves both `api.yoinklabs.dev` (apps, web, share links) and
 `wanderer-api.yoinklabs.dev` (CLI and MCP); the second custom domain is
 created on the next deploy.
-| `WEB_ORIGINS` | optional comma list of browser origins allowed by CORS |
-| `FLIGHT_MONTHLY_UNIT_CAP` | optional; defaults to 380 (Basic plan is 400 units) |
 
 ## Flight status budget
 
@@ -135,7 +175,11 @@ the Worker is built around a shared cache rather than per-user calls:
 - `flight_usage` enforces the monthly unit and request caps before any upstream
   call; when the budget is spent the last known status is served with
   `budget_exhausted: true`;
-- a trip page refresh spends at most three upstream lookups.
+- a failed lookup is remembered (a `flight_cache` row with payload
+  `{"unavailable": CODE}`): 12 h for an unknown flight, 30 min for an upstream
+  error; it reads as "no data" (an unknown flight stays a 404);
+- a trip page refresh spends at most three upstream lookups, one per flight
+  however many bookings share it.
 
 AeroDataBox requires attribution on the free plan. Every flight payload carries
 `attribution` and both apps render "Flight data by AeroDataBox" linked to

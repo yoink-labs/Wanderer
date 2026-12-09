@@ -7,25 +7,24 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { client, CONNECT_URL, WandererError } from './lib/client.mjs';
+import { client, CONNECT_URL, PRODUCTION, TOKEN_PATTERN, WandererError } from './lib/client.mjs';
 import { tools, instructions } from './lib/catalog.mjs';
 import { serve, tripResolver } from './lib/stdio.mjs';
 import { readDocument, toImportItem } from './lib/documents/index.mjs';
-import { has, resolveFileArgs } from './lib/files.mjs';
-import { human } from './lib/format.mjs';
+import { has, hasSips, resolveFileArgs } from './lib/files.mjs';
+import { human, safe } from './lib/format.mjs';
 import { INSTALL_HINT } from './lib/documents/extract.mjs';
 import version from './release/version.json' with { type: 'json' };
-
-export { version };
 
 const spelling = tool => tool.name.replaceAll('_', ' ');
 const OUTPUTS = new Set(['trips_export', 'files_get']);
 const isFileObject = spec => Boolean(spec?.type === 'object' && spec.properties?.path && spec.properties?.content_base64);
 const isFileArray = spec => spec?.type === 'array' && isFileObject(spec.items);
 const usageError = message => new WandererError(message, { exit: 2 });
+const toolNamed = name => tools.find(tool => tool.name === name);
 
 // ---------------------------------------------------------------------------
-// Help
+// Tool flags: help and parsing both come from the catalog
 // ---------------------------------------------------------------------------
 
 function flagsOf(tool) {
@@ -49,98 +48,21 @@ function usage(tool) {
   return 'wanderer ' + [spelling(tool), ...flagsOf(tool).map(f => (f.required ? f.flag : '[' + f.flag + ']'))].join(' ');
 }
 
+const flagLine = (flag, description) => `  ${flag.padEnd(22)} ${description ?? ''}`;
+
 function toolHelp(tool) {
   const lines = [usage(tool), '', tool.description, ''];
-  for (const f of flagsOf(tool)) {
-    const extra = f.spec.enum ? ` One of: ${f.spec.enum.join(', ')}.` : '';
-    lines.push(`  ${f.flag.padEnd(22)} ${f.spec.description ?? ''}${extra}`);
-  }
+  for (const f of flagsOf(tool)) lines.push(flagLine(f.flag, (f.spec.description ?? '') + (f.spec.enum ? ` One of: ${f.spec.enum.join(', ')}.` : '')));
   if (tool.annotations.destructiveHint) lines.push('', 'Destructive: shows a preview. Add --yes to apply (the CLI confirms against the preview revision).');
   if (tool.inputSchema.properties.trip) lines.push('', '--trip defaults to `wanderer use` or WANDERER_TRIP. Names, id prefixes and "next" work.');
+  const watch = SESSION.find(command => command.tool === tool.name);
+  if (watch) lines.push('', 'Also: ' + watch.usage, ...flagLines(WATCH_OPTIONS), '');
   lines.push('Any command: --json for JSON output, --json-input FILE|- to pass arguments as JSON.');
   return lines.join('\n');
 }
 
-const SESSION_COMMANDS = [
-  'wanderer login [--name NAME] [--read-only] [--no-open] [--token-stdin]',
-  'wanderer auth status',
-  'wanderer logout [--yes]',
-  'wanderer tokens list|create|revoke          (opens the web page; tokens need a browser session)',
-  'wanderer use [TRIP] [--clear]               set the default trip',
-  'wanderer mcp                                stdio MCP server for local assistants',
-  'wanderer mcp install --client claude|claude-code|cursor|codex [--write]',
-  'wanderer doctor [--json]',
-  'wanderer guide',
-  'wanderer documents parse FILE... [--text]',
-  'wanderer documents import FILE... [--trip TRIP] [--yes] [--kind KIND] [--items JSON|-] [--include-low]',
-  'wanderer updates --watch [--notify] [--interval MINUTES]',
-];
-
-function globalHelp() {
-  const groups = new Map();
-  for (const tool of tools) {
-    const group = tool.name.split('_')[0];
-    groups.set(group, [...(groups.get(group) ?? []), '  wanderer ' + spelling(tool)]);
-  }
-  return [
-    'Wanderer by Yoink Labs: plan trips from the terminal or an AI assistant.',
-    'Usage: wanderer [--json] COMMAND [flags]', '',
-    'Session and setup:', ...SESSION_COMMANDS.map(line => '  ' + line), '',
-    'Tools (wanderer COMMAND --help for flags):', ...[...groups.values()].flat(), '',
-    'Output is a table on a terminal and JSON when piped or with --json. Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in.',
-    'WANDERER_TOKEN supplies a token (no file written). WANDERER_API_URL picks a server. WANDERER_TRIP sets the default trip.',
-    'Docs: https://github.com/yoink-labs/Wanderer/tree/main/cli',
-  ].join('\n');
-}
-
-export function guideText() {
-  return [
-    'How to use Wanderer (for people and assistants)', '',
-    instructions, '',
-    'Workflow',
-    '  1. wanderer trips list                 then  wanderer use "Trip name"',
-    '  2. wanderer trips context              everything about the trip in one call',
-    '  3. edit with names, not ids:           wanderer places add --name "Senso-ji" --day 2 --time 09:30',
-    '  4. bookings from a document:           wanderer documents parse booking.pdf   (local, offline)',
-    '                                         wanderer documents import booking.pdf --yes',
-    '  5. receipts:                           wanderer expenses add --title Dinner --amount 84.20 --file receipt.jpg',
-    '  6. many steps at once:                 wanderer apply --json-input steps.json',
-    '  7. stay informed:                      wanderer updates --watch   (or poll `wanderer updates --since CURSOR --json`)', '',
-    'Rules: destructive commands preview first and need --yes; any write takes --dry_run; nothing ever prompts.',
-    'Errors: exit 1 with a message on stderr; exit 2 usage; exit 3 not signed in; an ambiguous name lists candidates.', '',
-    'Commands', ...SESSION_COMMANDS.map(line => '  ' + line), ...tools.map(tool => '  ' + usage(tool)),
-  ].join('\n');
-}
-
-// ---------------------------------------------------------------------------
-// Output
-// ---------------------------------------------------------------------------
-
-function makePrinter(asJSON) {
-  return value => {
-    if (value === undefined) return;
-    if (asJSON) process.stdout.write(JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined) + '\n');
-    else process.stdout.write(human(value) + '\n');
-  };
-}
-
-async function readStdinText() {
-  if (process.stdin.isTTY) throw usageError('Expected input on stdin (pipe it in); wanderer never prompts.');
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-async function jsonValue(raw, label) {
-  const text = raw === '-' ? await readStdinText() : raw;
-  try { return JSON.parse(text); } catch { throw usageError(`${label} must be JSON${raw === '-' ? ' on stdin' : ''}.`); }
-}
-
-// ---------------------------------------------------------------------------
-// Tool flags -> arguments
-// ---------------------------------------------------------------------------
-
-export async function parseToolArgs(tool, argv) {
+/** parseArgs options for a tool's flags. */
+function toolOptions(tool) {
   const { properties } = tool.inputSchema;
   const options = { 'json-input': { type: 'string' } };
   const fileFlag = Object.entries(properties).find(([, spec]) => isFileArray(spec) || isFileObject(spec));
@@ -150,14 +72,18 @@ export async function parseToolArgs(tool, argv) {
   }
   if (fileFlag) options.file = { type: 'string', multiple: isFileArray(fileFlag[1]) };
   if (OUTPUTS.has(tool.name)) options.out = { type: 'string' };
-  let parsed;
-  try { parsed = parseArgs({ args: argv, options, allowNegative: true, allowPositionals: false, strict: true }); }
-  catch (error) { throw usageError(error.message.replace(/\. To specify.*$/s, '.') + ` Run: wanderer ${spelling(tool)} --help`); }
-  const { 'json-input': jsonInput, out, ...values } = parsed.values;
+  return options;
+}
+
+/** Parsed flag values -> tool arguments ({path} files, numbers, JSON, lists). */
+async function toolArguments(tool, values) {
+  const { properties } = tool.inputSchema;
+  const fileFlag = Object.entries(properties).find(([, spec]) => isFileArray(spec) || isFileObject(spec));
+  const { 'json-input': jsonInput, out, ...rest } = values;
   const args = jsonInput ? await jsonValue(jsonInput === '-' ? '-' : await readFile(jsonInput, 'utf8').catch(() => { throw usageError('Cannot read ' + jsonInput); }), '--json-input') : {};
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw usageError('--json-input must be a JSON object of arguments.');
 
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of Object.entries(rest)) {
     if (key === 'file' && fileFlag) {
       const [target, spec] = fileFlag;
       const one = async v => (v.trim().startsWith('{') ? jsonValue(v, '--file') : { path: v });
@@ -198,8 +124,64 @@ export async function parseToolArgs(tool, argv) {
   return { args, out };
 }
 
+function strictParse(argv, options, allowPositionals, helpHint) {
+  try { return parseArgs({ args: argv, options, allowNegative: true, allowPositionals, strict: true }); }
+  catch (error) { throw usageError(error.message.replace(/\. To specify.*$/s, '.') + ` Run: ${helpHint} --help`); }
+}
+
+export async function parseToolArgs(tool, argv) {
+  const { values } = strictParse(argv, toolOptions(tool), false, 'wanderer ' + spelling(tool));
+  return toolArguments(tool, values);
+}
+
 // ---------------------------------------------------------------------------
-// Commands
+// Output
+// ---------------------------------------------------------------------------
+
+function makePrinter(asJSON) {
+  return value => {
+    if (value === undefined) return;
+    if (asJSON) process.stdout.write(JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined) + '\n');
+    else process.stdout.write(human(value) + '\n');
+  };
+}
+
+async function readStdinText() {
+  if (process.stdin.isTTY) throw usageError('Expected input on stdin (pipe it in); wanderer never prompts.');
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function jsonValue(raw, label) {
+  const text = raw === '-' ? await readStdinText() : raw;
+  try { return JSON.parse(text); } catch { throw usageError(`${label} must be JSON${raw === '-' ? ' on stdin' : ''}.`); }
+}
+
+// ---------------------------------------------------------------------------
+// Tool calls
+// ---------------------------------------------------------------------------
+
+async function runTool(c, tool, args) {
+  return c.request('/v1/cli', { json: { name: tool.name, arguments: args }, write: !tool.annotations.readOnlyHint });
+}
+
+/** Fills trip, uploads local files, and handles the destructive preview/--yes dance. Paths here were typed by a person. */
+async function callTool(c, tool, args, { quietPreview = false } = {}) {
+  if (tool.inputSchema.properties.trip && args.trip === undefined && c.defaultTrip) args.trip = c.defaultTrip;
+  const missing = tool.inputSchema.required.filter(key => args[key] === undefined);
+  if (missing.length) throw usageError(`Missing ${missing.map(key => '--' + (key === 'files' ? 'file' : key)).join(', ')}.${missing.includes('trip') ? ' Or set a default with `wanderer use TRIP`.' : ''} See: wanderer ${spelling(tool)} --help`);
+  args = await resolveFileArgs(c, tool.name, args, ref => tripResolver(c, ref), { trusted: true });
+  if (tool.annotations.destructiveHint && args.yes && !args.revision && !args.dry_run) {
+    const preview = await runTool(c, tool, { ...args, yes: false });
+    if (!quietPreview) process.stderr.write('Preview: ' + safe(preview.action ?? JSON.stringify(preview)) + '\n');
+    args.revision = preview.revision;
+  }
+  return runTool(c, tool, args);
+}
+
+// ---------------------------------------------------------------------------
+// Session and setup commands
 // ---------------------------------------------------------------------------
 
 function openBrowser(url) {
@@ -212,11 +194,10 @@ function openBrowser(url) {
   return true;
 }
 
-async function login(c, argv) {
-  const { values } = parseArgs({ args: argv, options: { name: { type: 'string' }, 'read-only': { type: 'boolean' }, 'no-open': { type: 'boolean' }, 'token-stdin': { type: 'boolean' } }, strict: true });
+async function login({ c, values }) {
   if (values['token-stdin']) {
     const token = (await readStdinText()).trim();
-    if (!/^wnd_[0-9a-f-]{72}$/.test(token)) throw usageError('stdin does not hold a Wanderer token (wnd_…).');
+    if (!TOKEN_PATTERN.test(token)) throw usageError('stdin does not hold a Wanderer token (wnd_…).');
     const probe = await client({ ...process.env, WANDERER_TOKEN: token, WANDERER_API_URL: c.origin });
     const status = await probe.request('/v1/device/status');
     await c.save(token);
@@ -242,14 +223,13 @@ async function login(c, argv) {
   throw new WandererError('The code expired before it was approved. Run wanderer login again.');
 }
 
-async function authStatus(c) {
+async function authStatus({ c }) {
   if (!c.signedIn) throw new WandererError('Not signed in. Run `wanderer login` or set WANDERER_TOKEN.', { exit: 3 });
   const status = await c.request('/v1/device/status');
   return { signed_in: true, origin: c.origin, source: c.tokenSource, ...status };
 }
 
-async function logout(c, argv) {
-  const { values } = parseArgs({ args: argv, options: { yes: { type: 'boolean' } }, strict: true });
+async function logout({ c, values }) {
   if (!c.signedIn) return { signed_in: false };
   if (!values.yes) return { preview: true, action: 'Revoke this token on the server and forget it here', origin: c.origin, source: c.tokenSource, next: 'wanderer logout --yes' };
   try { await c.request('/v1/device/logout', { method: 'POST', json: {} }); }
@@ -258,14 +238,23 @@ async function logout(c, argv) {
   return { signed_in: false, revoked: true, forgot_file: forgotten, ...(c.tokenSource === 'WANDERER_TOKEN' ? { note: 'Unset WANDERER_TOKEN too.' } : {}) };
 }
 
-function tokens(argv) {
-  const { values } = parseArgs({ args: argv, options: { 'no-open': { type: 'boolean' } }, allowPositionals: true, strict: true });
+const TOKEN_ACTIONS = {
+  list: 'Your computers and bot tokens are listed there.',
+  create: 'Create a bot token there; it is shown once.',
+  revoke: 'Revoke a computer or bot token there; it stops working at once.',
+};
+
+function tokens({ values, positionals }) {
+  if (positionals.length > 1 || (positionals[0] && !TOKEN_ACTIONS[positionals[0]])) throw usageError('Usage: wanderer tokens [list|create|revoke] [--no-open]');
   if (!values['no-open'] && process.stderr.isTTY) openBrowser(CONNECT_URL);
-  return { url: CONNECT_URL, note: 'Listing, creating and revoking tokens needs a signed-in browser or iPhone session (a token can never mint or revoke tokens). Bot tokens are shown once there.' };
+  return {
+    url: CONNECT_URL,
+    ...(positionals[0] ? { action: positionals[0], next: TOKEN_ACTIONS[positionals[0]] } : {}),
+    note: 'Listing, creating and revoking tokens needs a signed-in browser or iPhone session (a token can never mint or revoke tokens). Bot tokens are shown once there.',
+  };
 }
 
-async function useTrip(c, argv) {
-  const { values, positionals } = parseArgs({ args: argv, options: { clear: { type: 'boolean' } }, allowPositionals: true, strict: true });
+async function useTrip({ c, values, positionals }) {
   if (values.clear) { await c.saveSettings({ origin: c.origin, trip: undefined, trip_title: undefined }); return { default_trip: null }; }
   if (!positionals.length) return { default_trip: c.defaultTrip ?? null, title: c.settings.trip_title ?? null, source: process.env.WANDERER_TRIP ? 'WANDERER_TRIP' : c.defaultTrip ? c.settingsFile : null };
   const trip = await c.request('/v1/cli', { json: { name: 'trips_show', arguments: { trip: positionals.join(' ') } }, write: false });
@@ -277,11 +266,10 @@ function binaryPath() {
   return realpathSync(fileURLToPath(new URL('./bin/wanderer', import.meta.url)));
 }
 
-async function mcpInstall(argv) {
-  const { values } = parseArgs({ args: argv, options: { client: { type: 'string' }, write: { type: 'boolean' } }, strict: true });
+async function mcpInstall({ values }) {
   const bin = binaryPath();
   const server = { command: process.execPath, args: [bin, 'mcp'] };
-  const remote = { url: 'https://wanderer-api.yoinklabs.dev/mcp', headers: { Authorization: 'Bearer wnd_…' } };
+  const remote = { url: `${PRODUCTION}/mcp`, headers: { Authorization: 'Bearer wnd_…' } };
   const home = homedir();
   const targets = {
     claude: platform() === 'darwin' ? join(home, 'Library/Application Support/Claude/claude_desktop_config.json') : join(home, '.config/Claude/claude_desktop_config.json'),
@@ -314,13 +302,13 @@ async function mcpInstall(argv) {
   return { file, written: true, note: 'Restart the app to load Wanderer.' };
 }
 
-async function doctor(env = process.env) {
+async function doctor({ asJSON }) {
   const checks = [];
   const add = (name, ok, detail, hint, required = true) => checks.push({ name, ok, required, detail, ...(ok ? {} : hint ? { hint } : {}) });
   const [major, minor] = process.versions.node.split('.').map(Number);
   add('node', major > 22 || (major === 22 && minor >= 18), process.versions.node, 'Install Node 22.18 or newer.');
   let c;
-  try { c = await client(env); add('config', true, c.origin); } catch (error) { add('config', false, error.message); }
+  try { c = await client(); add('config', true, c.origin); } catch (error) { add('config', false, error.message); }
   if (c) {
     add('credentials', c.signedIn, c.tokenSource ?? 'none', 'Run `wanderer login`, `wanderer login --token-stdin`, or set WANDERER_TOKEN.');
     try { const health = await c.request('/health', { auth: false, write: false }); add('api', health?.ok === true, c.origin + '/health'); }
@@ -332,68 +320,47 @@ async function doctor(env = process.env) {
     add('default_trip', Boolean(c.defaultTrip), c.defaultTrip ?? 'none', 'Optional: `wanderer use "Trip"`.', false);
   }
   add('pdftotext', has('pdftotext'), has('pdftotext') ? 'found' : 'missing', 'Needed for PDF documents. ' + INSTALL_HINT.pdftotext, false);
-  if (process.platform === 'darwin') add('sips', has('sips'), has('sips') ? 'found' : 'missing', 'Optional: converts HEIC photos to JPEG.', false);
+  if (process.platform === 'darwin') add('sips', hasSips(), hasSips() ? 'found' : 'missing', 'Optional: converts HEIC photos to JPEG.', false);
   const notifier = process.platform === 'darwin' ? 'osascript' : 'notify-send';
   add(notifier, has(notifier), has(notifier) ? 'found' : 'missing', 'Optional: desktop notifications for `updates --watch --notify`.', false);
-  return { ok: checks.every(check => check.ok || !check.required), checks };
+  const ok = checks.every(check => check.ok || !check.required);
+  if (!ok) process.exitCode = 1;
+  return asJSON ? { ok, checks } : checks.map(({ name, ok: passed, required, detail, hint }) => ({ check: name, status: passed ? 'ok' : required ? 'MISSING' : 'optional', detail, hint }));
 }
 
-async function runTool(c, tool, args) {
-  return c.request('/v1/cli', { json: { name: tool.name, arguments: args }, write: !tool.annotations.readOnlyHint });
+async function documentsParse({ values, positionals }) {
+  if (!positionals.length) throw usageError('Usage: wanderer documents parse FILE... [--text]');
+  const results = [];
+  for (const path of positionals) results.push(await readDocument(path, { trusted: true }));
+  if (values.text) { process.stdout.write(results.map(r => r.text).join('\n\n') + '\n'); return undefined; }
+  return results.length === 1 ? results[0] : results;
 }
 
-/** Fills trip, uploads local files, and handles the destructive preview/--yes dance. */
-async function callTool(c, tool, args, { quietPreview = false } = {}) {
-  if (tool.inputSchema.properties.trip && args.trip === undefined && c.defaultTrip) args.trip = c.defaultTrip;
-  const missing = tool.inputSchema.required.filter(key => args[key] === undefined);
-  if (missing.length) throw usageError(`Missing ${missing.map(key => '--' + (key === 'files' ? 'file' : key)).join(', ')}.${missing.includes('trip') ? ' Or set a default with `wanderer use TRIP`.' : ''} See: wanderer ${spelling(tool)} --help`);
-  args = await resolveFileArgs(c, tool.name, args, ref => tripResolver(c, ref));
-  if (tool.annotations.destructiveHint && args.yes && !args.revision && !args.dry_run) {
-    const preview = await runTool(c, tool, { ...args, yes: false });
-    if (!quietPreview) process.stderr.write('Preview: ' + (preview.action ?? JSON.stringify(preview)) + '\n');
-    args.revision = preview.revision;
-  }
-  return runTool(c, tool, args);
-}
-
-async function documents(c, argv, print) {
-  const [sub, ...rest] = argv;
-  if (sub === 'parse') {
-    const { values, positionals } = parseArgs({ args: rest, options: { text: { type: 'boolean' } }, allowPositionals: true, strict: true });
-    if (!positionals.length) throw usageError('Usage: wanderer documents parse FILE... [--text]');
-    const results = [];
-    for (const path of positionals) results.push(await readDocument(path));
-    if (values.text) { process.stdout.write(results.map(r => r.text).join('\n\n') + '\n'); return undefined; }
-    return results.length === 1 ? results[0] : results;
-  }
-  if (sub === 'import') {
-    const { values, positionals } = parseArgs({ args: rest, options: { trip: { type: 'string' }, yes: { type: 'boolean' }, kind: { type: 'string' }, items: { type: 'string' }, 'include-low': { type: 'boolean' } }, allowPositionals: true, strict: true });
-    if (!positionals.length) throw usageError('Usage: wanderer documents import FILE... [--trip TRIP] [--yes]');
-    if (values.items && positionals.length > 1) throw usageError('--items replaces the parsed candidates of one file; import one file at a time.');
-    const tool = tools.find(t => t.name === 'reservations_import');
-    const results = [];
-    for (const path of positionals) {
-      const parsed = await readDocument(path);
-      const candidates = parsed.candidates.filter(cand => values['include-low'] || cand.confidence !== 'low');
-      const items = values.items ? await jsonValue(values.items, '--items') : candidates.map(toImportItem);
-      const skippedLow = parsed.candidates.length - candidates.length;
-      if (!Array.isArray(items) || !items.length) {
-        results.push({ file: path, error: parsed.needs_reader ? 'Images are not read locally. Pass --items with the booking fields.' : 'No bookings found. Pass --items (JSON), or --include-low.', low_confidence_skipped: skippedLow || undefined });
-        process.exitCode = 1;
-        continue;
-      }
-      const args = { trip: values.trip, items, file: { path }, kind: values.kind, yes: values.yes };
-      for (const key of Object.keys(args)) if (args[key] === undefined) delete args[key];
-      try {
-        results.push({ file: path, ...(await callTool(c, tool, args)), low_confidence_skipped: skippedLow || undefined });
-      } catch (error) {
-        results.push({ file: path, error: error.message, candidates: error.details?.candidates });
-        process.exitCode = error.exit ?? 1;
-      }
+async function documentsImport({ c, values, positionals }) {
+  if (!positionals.length) throw usageError('Usage: wanderer documents import FILE... [--trip TRIP] [--yes]');
+  if (values.items && positionals.length > 1) throw usageError('--items replaces the parsed candidates of one file; import one file at a time.');
+  const tool = toolNamed('reservations_import');
+  const results = [];
+  for (const path of positionals) {
+    const parsed = await readDocument(path, { trusted: true });
+    const candidates = parsed.candidates.filter(cand => values['include-low'] || cand.confidence !== 'low');
+    const items = values.items ? await jsonValue(values.items, '--items') : candidates.map(toImportItem);
+    const skippedLow = parsed.candidates.length - candidates.length;
+    if (!Array.isArray(items) || !items.length) {
+      results.push({ file: path, error: parsed.needs_reader ? 'Images are not read locally. Pass --items with the booking fields.' : 'No bookings found. Pass --items (JSON), or --include-low.', low_confidence_skipped: skippedLow || undefined });
+      process.exitCode = 1;
+      continue;
     }
-    return results.length === 1 ? results[0] : results;
+    const args = { trip: values.trip, items, file: { path }, kind: values.kind, yes: values.yes };
+    for (const key of Object.keys(args)) if (args[key] === undefined) delete args[key];
+    try {
+      results.push({ file: path, ...(await callTool(c, tool, args)), low_confidence_skipped: skippedLow || undefined });
+    } catch (error) {
+      results.push({ file: path, error: error.message, candidates: error.details?.candidates });
+      process.exitCode = error.exit ?? 1;
+    }
   }
-  throw usageError('Usage: wanderer documents parse|import FILE...');
+  return results.length === 1 ? results[0] : results;
 }
 
 function notify(title, message) {
@@ -404,21 +371,141 @@ function notify(title, message) {
   }
 }
 
-async function watchUpdates(c, argv, asJSON) {
-  const { values } = parseArgs({ args: argv, options: { watch: { type: 'boolean' }, notify: { type: 'boolean' }, interval: { type: 'string' }, trip: { type: 'string' }, since: { type: 'string' } }, strict: true });
-  const minutes = Math.max(1, Number(values.interval ?? 5));
-  const tool = tools.find(t => t.name === 'updates');
-  let since = values.since;
+const WATCH_OPTIONS = {
+  watch: { type: 'boolean', description: 'Keep polling and print each new update once.' },
+  notify: { type: 'boolean', description: 'Also show a desktop notification (osascript on macOS, notify-send on Linux).' },
+  interval: { type: 'string', value: 'MINUTES', description: 'Minutes between polls. Defaults to 5.' },
+};
+
+async function watchUpdates({ c, values, asJSON }) {
+  const { watch: _watch, notify: wantsNotify, interval, ...toolValues } = values;
+  const minutes = Number(interval ?? 5);
+  if (!Number.isFinite(minutes) || minutes < 1) throw usageError('--interval is a number of minutes, 1 or more.');
+  const tool = toolNamed('updates');
+  const { args } = await toolArguments(tool, toolValues);
   for (;;) {
-    const result = await runTool(c, tool, { ...(since ? { since } : {}), ...(values.trip ? { trip: values.trip } : {}) });
+    const result = await runTool(c, tool, args);
     for (const update of [...result.updates].reverse()) {
       if (asJSON) process.stdout.write(JSON.stringify(update) + '\n');
-      else process.stdout.write(`${update.created_at.slice(0, 16).replace('T', ' ')}  ${update.trip_title ?? ''}  ${update.summary ?? update.title}\n`);
-      if (values.notify) notify(update.trip_title ?? 'Wanderer', update.summary ?? update.title);
+      else process.stdout.write(safe(`${update.created_at.slice(0, 16).replace('T', ' ')}  ${update.trip_title ?? ''}  ${update.summary ?? update.title}`) + '\n');
+      if (wantsNotify) notify(update.trip_title ?? 'Wanderer', update.summary ?? update.title);
     }
-    since = result.cursor ?? since;
-    await sleep(minutes * 60_000);
+    if (result.cursor) args.since = result.cursor;
+    // A full page means more are waiting: fetch them now, not in five minutes.
+    if (!result.has_more) await sleep(minutes * 60_000);
   }
+}
+
+/**
+ * Commands that are not catalog tools, each defined once: the usage line,
+ * flags (parsing and help come from them), whether it needs the API client,
+ * and what it runs. `tool` marks a mode of a catalog tool (`updates --watch`).
+ */
+const SESSION = [
+  { words: ['login'], usage: 'wanderer login [--name NAME] [--read-only] [--no-open] [--token-stdin]', summary: 'Sign this computer in: shows a code to approve on the web or iPhone.',
+    options: {
+      name: { type: 'string', value: 'NAME', description: 'Name shown for this computer. Defaults to the host name.' },
+      'read-only': { type: 'boolean', description: 'Ask for a read-only token.' },
+      'no-open': { type: 'boolean', description: 'Do not open the approval page in a browser.' },
+      'token-stdin': { type: 'boolean', description: 'Save a token piped on stdin (a bot token) instead.' },
+    }, client: true, run: login },
+  { words: ['auth', 'status'], usage: 'wanderer auth status', summary: 'Which account and token this computer uses.', client: true, run: authStatus },
+  { words: ['logout'], usage: 'wanderer logout [--yes]', summary: 'Revoke this computer\'s token and forget it.',
+    options: { yes: { type: 'boolean', description: 'Do it (without it you get a preview).' } }, client: true, run: logout },
+  { words: ['tokens'], usage: 'wanderer tokens [list|create|revoke] [--no-open]', summary: 'Opens the page that lists, creates and revokes tokens (they need a browser session).',
+    options: { 'no-open': { type: 'boolean', description: 'Print the address only.' } }, positionals: true, run: tokens },
+  { words: ['use'], usage: 'wanderer use [TRIP] [--clear]', summary: 'Show or set the default trip.',
+    options: { clear: { type: 'boolean', description: 'Forget the default trip.' } }, positionals: true, client: true, run: useTrip },
+  { words: ['mcp', 'install'], usage: 'wanderer mcp install --client claude|claude-code|cursor|codex [--write]', summary: 'Print (or write) the MCP config for a desktop assistant.',
+    options: {
+      client: { type: 'string', value: 'CLIENT', description: 'claude, claude-code, cursor or codex.' },
+      write: { type: 'boolean', description: 'Write it into the client\'s config file.' },
+    }, run: mcpInstall },
+  { words: ['mcp'], usage: 'wanderer mcp', summary: 'stdio MCP server for local assistants.', client: true, output: false, run: ({ c }) => serve(c) },
+  { words: ['doctor'], usage: 'wanderer doctor [--json]', summary: 'Check Node, sign-in, the API and optional tools.', run: doctor },
+  { words: ['guide'], usage: 'wanderer guide', summary: 'How to use Wanderer, for people and assistants.', output: false, run: () => process.stdout.write(guideText() + '\n') },
+  { words: ['documents', 'parse'], usage: 'wanderer documents parse FILE... [--text]', summary: 'Read booking documents on this computer (offline).',
+    options: { text: { type: 'boolean', description: 'Print only the extracted text.' } }, positionals: true, run: documentsParse },
+  { words: ['documents', 'import'], usage: 'wanderer documents import FILE... [--trip TRIP] [--yes] [--kind KIND] [--items JSON|-] [--include-low]', summary: 'File the bookings found in documents (preview first).',
+    options: {
+      trip: { type: 'string', value: 'TRIP', description: 'Trip to file them on. Defaults to `wanderer use`.' },
+      yes: { type: 'boolean', description: 'Create the bookings (without it you get a preview).' },
+      kind: { type: 'string', value: 'KIND', description: 'Kind for the uploaded file. Defaults to confirmation.' },
+      items: { type: 'string', value: 'JSON|-', description: 'Bookings to file instead of the parsed candidates (one file).' },
+      'include-low': { type: 'boolean', description: 'Also file low-confidence candidates.' },
+    }, positionals: true, client: true, run: documentsImport },
+  { words: ['updates'], tool: 'updates', usage: 'wanderer updates --watch [--notify] [--interval MINUTES] [--since CURSOR] [--trip TRIP] [--limit N]', summary: 'Keep printing new updates.',
+    client: true, output: false, run: watchUpdates },
+];
+
+/** Flags of a session command; `updates --watch` also takes every `updates` flag. */
+const optionsOf = command => (command.tool ? { ...toolOptions(toolNamed(command.tool)), ...WATCH_OPTIONS } : command.options ?? {});
+
+const flagLines = options => Object.entries(options).map(([key, spec]) => flagLine(`--${key}${spec.value ? ' ' + spec.value : ''}`, spec.description));
+
+function sessionHelp(command) {
+  const lines = [command.usage, '', command.summary];
+  const flags = flagLines(command.tool ? WATCH_OPTIONS : command.options ?? {});
+  if (flags.length) lines.push('', ...flags);
+  if (command.tool) lines.push('', `Plus every flag of \`wanderer ${spelling(toolNamed(command.tool))}\` (see its --help).`);
+  return lines.join('\n');
+}
+
+/** The session command these words name (longest match); `updates` only in watch mode. */
+function findSession(words, argv) {
+  let best = null;
+  for (const command of SESSION) {
+    if (command.tool && !argv.includes('--watch')) continue;
+    if (command.words.every((word, i) => words[i] === word) && (!best || command.words.length > best.words.length)) best = command;
+  }
+  return best;
+}
+
+async function runSession(command, argv, asJSON) {
+  const options = Object.fromEntries(Object.entries(optionsOf(command)).map(([key, { type, multiple }]) => [key, { type, ...(multiple ? { multiple } : {}) }]));
+  const { values, positionals } = strictParse(argv, options, Boolean(command.positionals), 'wanderer ' + command.words.join(' '));
+  const c = command.client ? await client() : undefined;
+  return command.run({ c, values, positionals, asJSON });
+}
+
+// ---------------------------------------------------------------------------
+// Help
+// ---------------------------------------------------------------------------
+
+function globalHelp() {
+  const groups = new Map();
+  for (const tool of tools) {
+    const group = tool.name.split('_')[0];
+    groups.set(group, [...(groups.get(group) ?? []), '  wanderer ' + spelling(tool)]);
+  }
+  return [
+    'Wanderer by Yoink Labs: plan trips from the terminal or an AI assistant.',
+    'Usage: wanderer [--json] COMMAND [flags]', '',
+    'Session and setup (wanderer COMMAND --help for flags):', ...SESSION.map(command => `  ${command.usage}\n      ${command.summary}`), '',
+    'Tools (wanderer COMMAND --help for flags):', ...[...groups.values()].flat(), '',
+    'Output is a table on a terminal and JSON when piped or with --json. Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in.',
+    'WANDERER_TOKEN supplies a token (no file written). WANDERER_API_URL picks a server. WANDERER_TRIP sets the default trip.',
+    'Docs: https://github.com/yoink-labs/Wanderer/tree/main/cli',
+  ].join('\n');
+}
+
+function guideText() {
+  return [
+    'How to use Wanderer (for people and assistants)', '',
+    instructions, '',
+    'Workflow',
+    '  1. wanderer trips list                 then  wanderer use "Trip name"',
+    '  2. wanderer trips context              everything about the trip in one call',
+    '  3. edit with names, not ids:           wanderer places add --name "Senso-ji" --day 2 --time 09:30',
+    '  4. bookings from a document:           wanderer documents parse booking.pdf   (local, offline)',
+    '                                         wanderer documents import booking.pdf --yes',
+    '  5. receipts:                           wanderer expenses add --title Dinner --amount 84.20 --file receipt.jpg',
+    '  6. many steps at once:                 wanderer apply --json-input steps.json',
+    '  7. stay informed:                      wanderer updates --watch   (or poll `wanderer updates --since CURSOR --json`)', '',
+    'Rules: destructive commands preview first and need --yes; any write takes --dry_run; nothing ever prompts.',
+    'Errors: exit 1 with a message on stderr; exit 2 usage; exit 3 not signed in; an ambiguous name lists candidates.', '',
+    'Commands', ...SESSION.map(command => '  ' + command.usage), ...tools.map(tool => '  ' + usage(tool)),
+  ].join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -443,33 +530,26 @@ export async function main(argv = process.argv.slice(2)) {
     if (args[0] === '--version' || args[0] === 'version') return argv.includes('--json') ? print({ version }) : process.stdout.write('wanderer ' + version + '\n');
     const words = [];
     for (const arg of args) { if (arg.startsWith('-')) break; words.push(arg); }
-    const tool = findTool(words);
-    if (!args.length || args[0] === 'help' || (wantsHelp && !tool)) {
-      const text = args[0] === 'help' && findTool(args.slice(1)) ? toolHelp(findTool(args.slice(1))) : globalHelp();
-      return asJSON && argv.includes('--json') ? print({ help: text }) : process.stdout.write(text + '\n');
+    if (!args.length || args[0] === 'help' || wantsHelp) {
+      const target = args[0] === 'help' ? args.slice(1) : args;
+      const targetWords = args[0] === 'help' ? target : words;
+      const command = findSession(targetWords, target);
+      const tool = findTool(targetWords);
+      const text = command && command.words.length >= (tool ? spelling(tool).split(' ').length : 0) ? sessionHelp(command) : tool ? toolHelp(tool) : globalHelp();
+      return argv.includes('--json') ? print({ help: text, ...(tool && !command ? { tool } : {}) }) : process.stdout.write(text + '\n');
     }
-    if (wantsHelp) return argv.includes('--json') ? print({ help: toolHelp(tool), tool }) : process.stdout.write(toolHelp(tool) + '\n');
-    if (args[0] === 'guide') return process.stdout.write(guideText() + '\n');
-    if (args[0] === 'doctor') {
-      const report = await doctor();
-      if (!report.ok) process.exitCode = 1;
-      return print(asJSON ? report : report.checks.map(({ name, ok, required, detail, hint }) => ({ check: name, status: ok ? 'ok' : required ? 'MISSING' : 'optional', detail, hint })));
+    const command = findSession(words, args);
+    if (command) {
+      const result = await runSession(command, args.slice(command.words.length), asJSON);
+      return command.output === false ? undefined : print(result);
     }
-    if (args[0] === 'tokens') return print(tokens(args.slice(1)));
-    if (args[0] === 'mcp' && args[1] === 'install') return print(await mcpInstall(args.slice(2)));
 
-    const c = await client();
-    if (args[0] === 'mcp' && args.length === 1) return await serve(c);
-    if (args[0] === 'login') return print(await login(c, args.slice(1)));
-    if (args[0] === 'logout') return print(await logout(c, args.slice(1)));
-    if (args[0] === 'auth' && args[1] === 'status') return print(await authStatus(c));
-    if (args[0] === 'use') return print(await useTrip(c, args.slice(1)));
-    if (args[0] === 'documents') return print(await documents(c, args.slice(1), print));
-    if (args[0] === 'updates' && args.includes('--watch')) return await watchUpdates(c, args.slice(1), asJSON);
+    const tool = findTool(words);
     if (!tool) throw usageError(`Unknown command "${words.join(' ')}". Run: wanderer --help`);
+    const c = await client();
     if (tool.local) {
       const { args: toolArgs } = await parseToolArgs(tool, args.slice(spelling(tool).split(' ').length));
-      return print(await readDocument(toolArgs.path ?? ''));
+      return print(await readDocument(toolArgs.path ?? '', { trusted: true }));
     }
 
     const { args: toolArgs, out } = await parseToolArgs(tool, args.slice(spelling(tool).split(' ').length));
@@ -491,10 +571,9 @@ export async function main(argv = process.argv.slice(2)) {
     const message = error instanceof WandererError || usage ? error.message : 'Unexpected error: ' + (error?.message ?? String(error));
     if (asJSON) process.stderr.write(JSON.stringify({ error: { code: error.code ?? 'error', message, ...(error.details ?? {}) } }) + '\n');
     else {
-      process.stderr.write('wanderer: ' + message + '\n');
-      for (const candidate of error.details?.candidates ?? []) process.stderr.write(`  ${candidate.id}  ${candidate.title}\n`);
+      process.stderr.write('wanderer: ' + safe(message) + '\n');
+      for (const candidate of error.details?.candidates ?? []) process.stderr.write(safe(`  ${candidate.id}  ${candidate.title}`) + '\n');
     }
     process.exitCode = exit;
   }
 }
-

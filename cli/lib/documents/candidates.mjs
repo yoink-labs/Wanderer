@@ -21,7 +21,7 @@ const types = item => [].concat(item?.['@type'] ?? []).map(String);
 const clean = row => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length)));
 
 /** A schema.org / free-text date-time -> ISO with offset, or local "YYYY-MM-DDTHH:mm", or a date. */
-export function normalizeTime(value) {
+function normalizeTime(value) {
   const text = str(value);
   if (!text) return undefined;
   const iso = text.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/);
@@ -55,7 +55,7 @@ export function parseDate(text) {
   return undefined;
 }
 
-export function parseClock(text) {
+function parseClock(text) {
   const m = text.match(/\b(\d{1,2})[:.h](\d{2})\s*([AaPp]\.?[Mm]\.?)?(?!\d)/);
   if (!m) return undefined;
   let hour = Number(m[1]);
@@ -89,7 +89,7 @@ function place(value) {
 
 // --- Structured sources -----------------------------------------------------------
 
-export function fromJsonLd(items) {
+function fromJsonLd(items) {
   const out = [];
   for (const item of items) {
     const kind = types(item).find(t => /Reservation$/.test(t));
@@ -157,7 +157,7 @@ export function fromJsonLd(items) {
   return out;
 }
 
-export function fromIcs(events) {
+function fromIcs(events) {
   return events.map(event => {
     const summary = event.SUMMARY ?? 'Event';
     const flight = summary.match(/\b([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{1,4})\b/);
@@ -175,7 +175,7 @@ export function fromIcs(events) {
   });
 }
 
-export function fromPass(pass) {
+function fromPass(pass) {
   const groups = Object.values(pass).filter(v => v && typeof v === 'object' && !Array.isArray(v));
   const fields = groups.flatMap(g => ['headerFields', 'primaryFields', 'secondaryFields', 'auxiliaryFields', 'backFields'].flatMap(k => g[k] ?? []));
   const find = (...patterns) => fields.find(f => patterns.some(p => p.test(`${f.key} ${f.label ?? ''}`)))?.value;
@@ -220,7 +220,7 @@ export function totalAmount(text) {
   return Number.isFinite(cost) && cost > 0 ? { cost, currency: SYMBOLS[symbol] ?? (symbol && /^[A-Z]{3}$/.test(symbol) ? symbol : undefined) } : {};
 }
 
-export function fromText(text, hints = {}) {
+function fromText(text, hints = {}) {
   const out = [];
   const lines = text.split(/\r?\n/);
   const code = confirmationCode(text);

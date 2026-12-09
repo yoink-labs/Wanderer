@@ -6,13 +6,25 @@ import { useSession } from "../auth/session";
 import { ConfirmDialog } from "../components/Dialog";
 import { PageLoader } from "../components/States";
 import { useToast } from "../components/Toast";
-import { MCP_HOST, isMissingRoute } from "../lib/api";
+import { MCP_HOST } from "../lib/api";
+import { isUnsupported, requestFeature, useCapability } from "../lib/capabilities";
+import { formatInstant } from "../lib/dates";
 import type { CreatedBotToken, DeviceReview, DeviceToken, TokenScope } from "../types";
 
 export const CONNECT_PATH = "/ai";
 
-const INSTALL_SNIPPET = `brew install yoink-labs/tap/wanderer
-wanderer login`;
+/** The install options from cli/README.md, the one that needs only Node first. */
+const INSTALL_OPTIONS = [
+  { key: "install-npm", title: "Anywhere with Node", text: "npm install -g https://github.com/yoink-labs/Wanderer/releases/latest/download/wanderer-cli.tgz" },
+  { key: "install-script", title: "Without sudo (installs to ~/.local)", text: "curl -fsSL https://raw.githubusercontent.com/yoink-labs/Wanderer/main/cli/install.sh | sh" },
+  { key: "install-brew", title: "Homebrew", text: "brew install yoink-labs/tap/wanderer" },
+];
+
+const LOGIN_SNIPPET = "wanderer login";
+
+/** After an approval the CLI creates its token on its next poll (every 5 s), so look again for a while. */
+const APPROVAL_RECHECK_MS = 3000;
+const APPROVAL_RECHECKS = 4;
 
 const CLAUDE_CODE_SNIPPET = "claude mcp add wanderer -- wanderer mcp";
 
@@ -37,10 +49,11 @@ function codeIsComplete(value: string): boolean {
 
 /** Token timestamps are integers; accept seconds, milliseconds or ISO strings. */
 function tokenTime(value: number | string | null | undefined): string {
-  if (value == null || value === "") return "Never";
-  const ms = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);
-  if (!Number.isFinite(ms)) return "Never";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ms));
+  return formatInstant(value, { dateStyle: "medium", timeStyle: "short" }) ?? "Never";
+}
+
+function tokenIds(tokens: DeviceToken[]): string {
+  return tokens.map((token) => token.id).sort().join(",");
 }
 
 function scopeLabel(scope: TokenScope): string {
@@ -104,9 +117,12 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
   const codeId = useId();
   const botNameId = useId();
 
-  const [available, setAvailable] = useState<boolean | null>(null);
+  const available = useCapability("devices");
+  const [loaded, setLoaded] = useState(false);
   const [tokens, setTokens] = useState<DeviceToken[]>([]);
   const [listError, setListError] = useState<string | null>(null);
+  /** Token ids from before an approval, while waiting for the new computer to show up. */
+  const [awaitingFrom, setAwaitingFrom] = useState<string | null>(null);
 
   const [code, setCode] = useState(normalizeDeviceCode(initialCode));
   const [review, setReview] = useState<DeviceReview | null>(null);
@@ -122,25 +138,53 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
   const [pendingRevoke, setPendingRevoke] = useState<DeviceToken | null>(null);
   const [revoking, setRevoking] = useState(false);
 
-  const load = useCallback(async () => {
-    setListError(null);
-    try {
-      const result = await session.api.deviceTokens();
-      setTokens(Array.isArray(result) ? result : []);
-      setAvailable(true);
-    } catch (caught) {
-      if (isMissingRoute(caught)) {
-        setAvailable(false);
-        return;
+  /** Resolves to the new list, or null when it couldn't be loaded. A quiet load keeps the old list on failure. */
+  const load = useCallback(
+    async ({ quiet = false }: { quiet?: boolean } = {}): Promise<DeviceToken[] | null> => {
+      if (!quiet) setListError(null);
+      try {
+        const result = await requestFeature("devices", () => session.api.deviceTokens());
+        const next = Array.isArray(result) ? result : [];
+        setTokens(next);
+        return next;
+      } catch (caught) {
+        if (!quiet && !isUnsupported(caught)) {
+          setListError(caught instanceof Error ? caught.message : "Couldn't load your connected computers.");
+        }
+        return null;
+      } finally {
+        setLoaded(true);
       }
-      setAvailable(true);
-      setListError(caught instanceof Error ? caught.message : "Couldn't load your connected computers.");
-    }
-  }, [session.api]);
+    },
+    [session.api],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Re-check a few times until the approved computer appears; stops on unmount.
+  useEffect(() => {
+    if (awaitingFrom === null) return;
+    let cancelled = false;
+    let attempts = 0;
+    let timer = 0;
+    const check = async () => {
+      attempts += 1;
+      const next = await load({ quiet: true });
+      if (cancelled) return;
+      if ((next && tokenIds(next) !== awaitingFrom) || attempts >= APPROVAL_RECHECKS) {
+        setAwaitingFrom(null);
+        return;
+      }
+      timer = window.setTimeout(() => void check(), APPROVAL_RECHECK_MS);
+    };
+    timer = window.setTimeout(() => void check(), APPROVAL_RECHECK_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [awaitingFrom, load]);
 
   async function startReview(event: React.FormEvent) {
     event.preventDefault();
@@ -162,12 +206,14 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
   async function approve() {
     setApproving(true);
     setReviewError(null);
+    const before = tokenIds(tokens);
     try {
       const result = await session.api.approveDevice(normalizeDeviceCode(code));
       toast(`${result?.name ?? review?.name ?? "Your computer"} is connected. Your terminal will sign in by itself.`, "success");
       setReview(null);
       setCode("");
-      await load();
+      const next = await load();
+      if (!next || tokenIds(next) === before) setAwaitingFrom(before);
     } catch (caught) {
       setReviewError(caught instanceof Error ? caught.message : "Couldn't approve this computer.");
     } finally {
@@ -230,7 +276,7 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
         </div>
       </header>
 
-      {available === false && (
+      {!available && (
         <div className="notice connect-notice" role="status">
           <span className="notice__dot" />
           <div>
@@ -245,10 +291,22 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
           <div className="section-heading section-heading--compact">
             <div>
               <h2 id="connect-install"><Terminal size={18} aria-hidden="true" /> 1. Install and sign in</h2>
-              <p className="quiet-note">On a Mac with Homebrew. <code>wanderer login</code> prints a code and opens this page.</p>
+              <p className="quiet-note">
+                Pick one way to install. Needs Node 22.18+ on macOS or Linux. Then <code>wanderer login</code> prints a code and opens this page.
+              </p>
             </div>
           </div>
-          <Snippet id="snippet-install" title="Terminal" text={INSTALL_SNIPPET} copied={copied === "install"} onCopy={() => void copy("install", INSTALL_SNIPPET, "Commands copied")} />
+          {INSTALL_OPTIONS.map((option) => (
+            <Snippet
+              key={option.key}
+              id={`snippet-${option.key}`}
+              title={option.title}
+              text={option.text}
+              copied={copied === option.key}
+              onCopy={() => void copy(option.key, option.text, "Command copied")}
+            />
+          ))}
+          <Snippet id="snippet-login" title="Then sign in" text={LOGIN_SNIPPET} copied={copied === "login"} onCopy={() => void copy("login", LOGIN_SNIPPET, "Command copied")} />
         </section>
 
         <section className="profile-card" aria-labelledby="connect-approve">
@@ -287,10 +345,10 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
                   autoComplete="off"
                   autoCapitalize="characters"
                   spellCheck={false}
-                  disabled={available === false}
+                  disabled={!available}
                 />
               </label>
-              <button type="submit" className="button button--primary" disabled={approving || available === false || !codeIsComplete(code)}>
+              <button type="submit" className="button button--primary" disabled={approving || !available || !codeIsComplete(code)}>
                 {approving ? "Checking…" : "Review"}
               </button>
             </form>
@@ -318,7 +376,7 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
           </p>
         </section>
 
-        {available !== false && (
+        {available && (
           <section className="profile-card" aria-labelledby="connect-bot">
             <div className="section-heading section-heading--compact">
               <div>
@@ -359,7 +417,7 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
                 </label>
                 {botError && <p className="form-error" role="alert">{botError}</p>}
                 <div className="profile-form__actions">
-                  <button type="submit" className="button button--primary" disabled={creating || available === null}>
+                  <button type="submit" className="button button--primary" disabled={creating || !loaded}>
                     <KeyRound size={16} /> {creating ? "Creating…" : "Create token"}
                   </button>
                 </div>
@@ -368,7 +426,7 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
           </section>
         )}
 
-        {available !== false && (
+        {available && (
           <section className="profile-card" aria-labelledby="connect-list">
             <div className="section-heading section-heading--compact">
               <div>
@@ -376,10 +434,22 @@ function ConnectAIPage({ initialCode }: { initialCode: string }) {
                 <p className="quiet-note">Revoking cuts access straight away.</p>
               </div>
             </div>
-            {available === null ? (
+            {!loaded ? (
               <PageLoader label="Loading connections" />
             ) : listError ? (
-              <p className="form-error" role="alert">{listError}</p>
+              <div className="connect-list-error">
+                <p className="form-error" role="alert">{listError}</p>
+                <button
+                  type="button"
+                  className="button button--secondary button--small"
+                  onClick={() => {
+                    setLoaded(false);
+                    void load();
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
             ) : (
               <>
                 <TokenGroup title="Computers" empty="No computers yet." tokens={computers} onRevoke={setPendingRevoke} />

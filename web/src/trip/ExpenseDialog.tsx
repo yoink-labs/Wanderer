@@ -7,7 +7,8 @@ import { equalShares, roundMoney } from "../lib/money";
 import { todayKey } from "../lib/dates";
 import type { ExpenseCategory, SplitMode } from "../types";
 import { FilePickerButton, formatBytes, uploadAll } from "./Attachments";
-import { UPLOAD_LIMIT_BYTES, type TripStore } from "./useTripStore";
+import { UPLOAD_LIMIT_BYTES } from "./useTripFiles";
+import type { TripStore } from "./useTripStore";
 
 const CATEGORIES: ExpenseCategory[] = ["food", "lodging", "transport", "activities", "shopping", "other"];
 

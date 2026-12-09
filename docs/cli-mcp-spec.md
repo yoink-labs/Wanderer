@@ -84,9 +84,12 @@ tool on top of it.
    write (the Worker already replays them). `/v1/cli` and `/mcp` honour it.
 9. **Files without base64 limits.** Local callers pass a path; the CLI/bridge
    uploads through the REST attachment route and passes the attachment id.
-   Remote MCP callers may send `content_base64` (<= 4 MiB decoded) or a public
-   `https` `url` the Worker fetches (size-capped, content-type allowlist, no
-   private/loopback hosts).
+   Remote MCP callers may send `content_base64` (<= 1 MiB decoded, so decoding
+   fits the Worker's CPU budget; a tool call is at most 2 MiB) or a public
+   `https` `url` the Worker fetches (10 MB cap enforced while streaming,
+   content-type allowlist, no private/loopback hosts, rate-limited like
+   uploads). `files_get` returns image content for images up to 1 MiB and the
+   signed link for anything larger.
 10. **Typed results.** Each tool declares `outputSchema` where practical and
     returns `structuredContent` plus a text block. `files_get` returns image
     content for images, a signed URL for everything else.
@@ -177,7 +180,9 @@ REST changes:
 
 - `POST /v1/trips/:tripId/attachments` reads optional headers
   `x-reservation-id`, `x-place-id`, `x-expense-id`, `x-kind`, `x-note`
-  (each validated to belong to the trip).
+  (each validated to belong to the trip). `x-note` is the UTF-8 note
+  percent-encoded with `encodeURIComponent`; a value that is not valid
+  percent-encoding is taken as plain text (older ASCII clients).
 - `PATCH /v1/trips/:tripId/attachments/:id` `{reservation_id?, place_id?, expense_id?, kind?, note?, name?}`.
 - `GET /v1/trips/:tripId/attachments` returns the new columns and accepts
   `?reservation_id=&expense_id=&place_id=&kind=`.
@@ -200,9 +205,13 @@ cache, monthly unit budget in `flight_usage`). Add:
 - **Cron** (`triggers.crons` in `wrangler.jsonc`, every 30 minutes; Cron
   Triggers are free). `scheduled()` selects distinct flight references from
   `reservations` and `private_reservations` departing between now-6h and
-  now+48h whose cache has expired, refreshes at most 5 per run through the
-  existing `fetchFlightStatus` (so the cache TTL tiers and the monthly budget
-  still apply and are never bypassed), diffs old vs new normalized payload and
+  now+24h whose cache has expired and whose last upstream attempt is at least
+  6 h old (2 h once departure is under 6 h away), refreshes at most 5 per run,
+  soonest departure first, through the existing `fetchFlightStatus` (so the
+  cache TTL tiers and the monthly budget still apply and are never bypassed),
+  and stops at 60% of the monthly caps so on-demand lookups keep the rest
+  (worst case 10 lookups = 20 units per flight; an unknown flight number is
+  remembered for 12 h), diffs old vs new normalized payload and
   writes `flight_events` for: status change, cancellation/diversion,
   departure or arrival estimate moving >= 10 minutes, gate or terminal
   change, landed. No budget left -> do nothing, write nothing.
@@ -212,8 +221,10 @@ cache, monthly unit budget in `flight_usage`). Add:
   reservations on their trips + their private reservations), plus
   non-flight updates that are cheap to derive: reservations starting in the
   next 24h, check-out today. Each update: `{id, type, trip_id, trip_title,
-  reservation_id, title, summary, changes, created_at}`. `cursor` is the
-  newest `created_at`; pass it back as `since`.
+  reservation_id, title, summary, changes, created_at}`. A call returns the
+  oldest `limit` updates after `since` (newest first); `cursor` marks the last
+  one returned (`created_at|id`), so passing it back as `since` resumes exactly
+  after it, and `has_more` says another page is already waiting.
 - Events older than 30 days are deleted by the cron.
 - Tools: `flights_status`, `flights_list`, `flights_track`, `updates`,
   `agenda`. `wanderer updates --watch` polls every 5 minutes and prints new
@@ -291,7 +302,9 @@ Assistant path (works for a remote Grok bot with no local files): the model
 reads the document itself, then calls `reservations_import` with `items` and
 `file` (`content_base64` or `url`). Through the stdio bridge a local assistant
 calls `documents_read` with a path, corrects the candidates, then
-`reservations_import` with `file: {path}`.
+`reservations_import` with `file: {path}`. The bridge only reads document and
+image extensions, and refuses hidden files, hidden folders and the CLI's
+settings folder for paths an assistant sends.
 
 Receipts: same idea. `wanderer expenses add --title Dinner --amount 84.20
 --file receipt.heic` attaches the photo (HEIC/PNG -> JPEG via `sips` on

@@ -395,15 +395,6 @@ export class WandererApi {
 }
 
 /**
- * True when the Worker has no such route yet (it answers "No such route." for
- * unmatched paths), so callers can hide the feature quietly. A 404 for a
- * missing record (a bad device code, a deleted file) is not this.
- */
-export function isMissingRoute(error: unknown): boolean {
-  return error instanceof ApiRequestError && error.status === 404 && error.message === "No such route.";
-}
-
-/**
  * Header values must be ISO-8859-1. Keep accents readable by stripping marks,
  * then replace anything still outside printable ASCII.
  */

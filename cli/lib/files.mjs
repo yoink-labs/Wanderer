@@ -2,23 +2,50 @@
 // Works on Linux and macOS. `sips` (macOS) is optional: it converts HEIC to
 // JPEG and shrinks very large photos; without it files are uploaded as they are.
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { basename, join, resolve, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { WandererError } from './client.mjs';
+import { INLINE_FILE_BYTES } from './catalog.mjs';
+import { configDir, WandererError } from './client.mjs';
+import { LOCAL_FILE_EXTENSIONS, asciiHeader, extensionOf, mimeFor } from './mime.mjs';
 
-export const UPLOAD_LIMIT = 10_000_000;
-const INLINE_LIMIT = 4 * 1024 * 1024;
-const TYPES = {
-  '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.heic': 'image/heic', '.heif': 'image/heif',
-  '.webp': 'image/webp', '.gif': 'image/gif', '.txt': 'text/plain', '.md': 'text/plain', '.html': 'text/html', '.htm': 'text/html',
-  '.ics': 'text/calendar', '.eml': 'message/rfc822', '.pkpass': 'application/vnd.apple.pkpass', '.json': 'application/json',
-};
+const UPLOAD_LIMIT = 10_000_000;
+/** macOS's own image tool, by absolute path so nothing on PATH can stand in for it. */
+const SIPS = '/usr/bin/sips';
 
-export const expand = path => (path === '~' ? homedir() : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path);
-export const mimeFor = name => TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
+const expand = path => (path === '~' ? homedir() : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path);
 export const has = command => spawnSync(process.platform === 'win32' ? 'where' : 'which', [command], { stdio: 'ignore' }).status === 0;
-const ascii = value => value.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '_').trim().slice(0, 180) || 'file';
+export const hasSips = () => process.platform === 'darwin' && existsSync(SIPS);
+
+const refuse = message => new WandererError(message, { exit: 2 });
+const hidden = path => path.split(sep).some(part => part.startsWith('.') && part !== '.' && part !== '..');
+const inside = (path, dir) => path === dir || path.startsWith(dir + sep);
+
+/**
+ * Checks a local path before anything reads it, and returns the path to read.
+ * Every path must be a document or image (LOCAL_FILE_EXTENSIONS). A path an
+ * assistant chose (`trusted: false`, e.g. through `wanderer mcp`) must also
+ * not be hidden or inside a hidden directory, nor in the CLI config directory,
+ * checked on the real path after symlinks. A path a person typed (`--file`,
+ * `documents parse`) skips those two checks.
+ */
+export async function checkLocalPath(path, { trusted = false } = {}) {
+  const full = resolve(expand(String(path)));
+  const allowed = LOCAL_FILE_EXTENSIONS.map(ext => '.' + ext).join(' ');
+  if (!LOCAL_FILE_EXTENSIONS.includes(extensionOf(full))) throw refuse(`Only documents and images can be read (${allowed}): ${path}`);
+  if (trusted) return full;
+  let real;
+  try { real = await realpath(full); } catch { throw refuse('File not found: ' + path); }
+  if (!LOCAL_FILE_EXTENSIONS.includes(extensionOf(real))) throw refuse(`Only documents and images can be read (${allowed}): ${path}`);
+  const config = resolve(configDir());
+  const configs = [config, await realpath(config).catch(() => config)];
+  for (const candidate of [full, real]) {
+    if (hidden(candidate)) throw refuse('Hidden files and folders are not shared with assistants: ' + path);
+    if (configs.some(dir => inside(candidate, dir))) throw refuse('The Wanderer settings folder is not shared with assistants: ' + path);
+  }
+  return real;
+}
 
 async function readStdin() {
   const chunks = [];
@@ -27,41 +54,40 @@ async function readStdin() {
 }
 
 /** Bytes, name and type for a path ("-" = stdin). HEIC/oversized photos go through sips when present. */
-export async function readLocalFile(path, nameHint) {
+async function readLocalFile(path, nameHint, { trusted }) {
   if (path === '-') {
+    if (!trusted) throw refuse('Only a person can pipe a file in.');
     const bytes = await readStdin();
     const name = nameHint || 'stdin';
     return { bytes, name, type: mimeFor(name) };
   }
-  const full = expand(path);
+  const full = await checkLocalPath(path, { trusted });
   let info;
-  try { info = await stat(full); } catch { throw new WandererError('File not found: ' + path, { exit: 2 }); }
-  if (!info.isFile()) throw new WandererError('Not a file: ' + path, { exit: 2 });
+  try { info = await stat(full); } catch { throw refuse('File not found: ' + path); }
+  if (!info.isFile()) throw refuse('Not a file: ' + path);
   const name = nameHint || basename(full);
   const type = mimeFor(name);
   const isHeic = type === 'image/heic' || type === 'image/heif';
-  if ((isHeic || (type.startsWith('image/') && info.size > UPLOAD_LIMIT)) && process.platform === 'darwin' && has('sips')) {
+  if ((isHeic || (type.startsWith('image/') && info.size > UPLOAD_LIMIT)) && hasSips()) {
     const dir = await mkdtemp(join(tmpdir(), 'wanderer-photo-'));
     try {
       const out = join(dir, 'photo.jpg');
       for (const [size, quality] of [[4000, 85], [3000, 80], [2400, 75], [1600, 70]]) {
-        const result = spawnSync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality), '-Z', String(size), full, '--out', out], { stdio: 'ignore' });
+        const result = spawnSync(SIPS, ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality), '-Z', String(size), full, '--out', out], { stdio: 'ignore' });
         if (result.status !== 0) break;
         const bytes = await readFile(out);
         if (bytes.length <= UPLOAD_LIMIT) return { bytes, name: name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg' };
       }
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
-  if (info.size > UPLOAD_LIMIT) throw new WandererError(path + ' is larger than 10 MB. Shrink or split it first.', { exit: 2 });
+  if (info.size > UPLOAD_LIMIT) throw refuse(path + ' is larger than 10 MB. Shrink or split it first.');
   return { bytes: await readFile(full), name, type };
 }
 
 /** Uploads through POST /v1/trips/:id/attachments and returns the attachment row. */
-export async function uploadPath(c, tripId, path, { name, kind, note } = {}) {
-  const file = await readLocalFile(path, name);
-  const headers = { 'content-type': file.type, 'x-file-name': ascii(file.name) };
-  if (kind) headers['x-kind'] = kind;
-  if (note) headers['x-note'] = ascii(note);
+async function uploadPath(c, tripId, path, name, options) {
+  const file = await readLocalFile(path, name, options);
+  const headers = { 'content-type': file.type, 'x-file-name': asciiHeader(file.name) };
   return c.request('/v1/trips/' + encodeURIComponent(tripId) + '/attachments', { method: 'POST', raw: file.bytes, headers });
 }
 
@@ -75,21 +101,25 @@ export function hasLocalFiles(args) {
 /**
  * Replaces {path} file arguments with uploaded attachment ids. Previews and
  * dry runs upload nothing: small files go inline as base64 so the server can
- * still validate the call, and nothing is stored.
+ * still validate the call, and nothing is stored. `trusted` is true only for
+ * paths a person typed (see checkLocalPath).
  */
-export async function resolveFileArgs(c, name, args, resolveTrip) {
+export async function resolveFileArgs(c, name, args, resolveTrip, { trusted = false } = {}) {
   if (!hasLocalFiles(args)) return args;
   const preview = args.dry_run === true || (name === 'reservations_import' && args.yes !== true);
   const tripId = preview ? null : await resolveTrip(args.trip);
   const convert = async file => {
     if (!isLocal(file)) return file;
     if (preview) {
-      if (name === 'reservations_import') return { name: file.name ?? basename(file.path), content_base64: 'cHJldmlldw==' };
-      const local = await readLocalFile(file.path, file.name);
-      if (local.bytes.length > INLINE_LIMIT) return { name: local.name, content_base64: 'cHJldmlldw==' };
+      if (name === 'reservations_import') {
+        await checkLocalPath(file.path, { trusted });
+        return { name: file.name ?? basename(file.path), content_base64: 'cHJldmlldw==' };
+      }
+      const local = await readLocalFile(file.path, file.name, { trusted });
+      if (local.bytes.length > INLINE_FILE_BYTES) return { name: local.name, content_base64: 'cHJldmlldw==' };
       return { name: local.name, mime_type: local.type, content_base64: local.bytes.toString('base64') };
     }
-    const row = await uploadPath(c, tripId, file.path, { name: file.name });
+    const row = await uploadPath(c, tripId, file.path, file.name, { trusted });
     return { attachment_id: row.id };
   };
   const next = { ...args };

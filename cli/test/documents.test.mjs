@@ -10,7 +10,7 @@ const fixture = name => fileURLToPath(new URL('./fixtures/' + name, import.meta.
 const hasPdftotext = spawnSync('pdftotext', ['-v'], { stdio: 'ignore' }).error === undefined;
 
 test('email: JSON-LD flight from a quoted-printable HTML part beats text heuristics', async () => {
-  const result = await readDocument(fixture('flight-confirmation.eml'));
+  const result = await readDocument(fixture('flight-confirmation.eml'), { trusted: true });
   assert.equal(result.kind, 'eml');
   assert.match(result.text, /Subject: Your booking ZZQ7XK – London to Lisbon/);
   assert.equal(result.candidates.length, 1);
@@ -28,30 +28,30 @@ test('email: JSON-LD flight from a quoted-printable HTML part beats text heurist
 });
 
 test('html JSON-LD @graph lodging, ICS events and pkpass boarding passes', async () => {
-  const html = await readDocument(fixture('hotel-page.html'));
+  const html = await readDocument(fixture('hotel-page.html'), { trusted: true });
   assert.equal(html.candidates[0].type, 'lodging');
   assert.equal(html.candidates[0].title, 'Casa Synthetic Porto');
   assert.equal(html.candidates[0].confirmation_code, 'LR55120');
   assert.match(html.text, /See you soon & safe travels/);
 
-  const ics = await readDocument(fixture('trip.ics'));
+  const ics = await readDocument(fixture('trip.ics'), { trusted: true });
   assert.equal(ics.candidates[0].type, 'flight');
   assert.equal(ics.candidates[0].start_at, '2026-12-26T08:15:00Z');
   assert.equal(ics.candidates[0].metadata.flight_number, 'XY789');
 
-  const pass = await readDocument(fixture('boarding.pkpass'));
+  const pass = await readDocument(fixture('boarding.pkpass'), { trusted: true });
   assert.equal(pass.candidates[0].title, 'XY789 OPO → MAD');
   assert.equal(pass.candidates[0].metadata.seat, '3A');
   assert.equal(pass.candidates[0].confidence, 'high');
 });
 
 test('text heuristics find flights, stays, codes and totals', async () => {
-  const flight = await readDocument(fixture('flight-itinerary.txt'));
+  const flight = await readDocument(fixture('flight-itinerary.txt'), { trusted: true });
   assert.equal(flight.candidates.length, 1);
   assert.equal(flight.candidates[0].title, 'XY456 LIS → OPO');
   assert.equal(flight.candidates[0].start_at, '2026-12-23T14:10');
   assert.equal(flight.candidates[0].confirmation_code, 'QX9TST');
-  const hotel = await readDocument(fixture('hotel-confirmation.txt'));
+  const hotel = await readDocument(fixture('hotel-confirmation.txt'), { trusted: true });
   assert.deepEqual(
     { ...hotel.candidates[0], evidence: undefined },
     { type: 'lodging', title: 'Hotel Synthetic Lisboa', confirmation_code: 'HS48213', start_at: '2026-12-20T15:00', end_at: '2026-12-23T11:00', cost: 360, currency: 'EUR', confidence: 'medium', evidence: undefined },
@@ -65,9 +65,9 @@ test('text heuristics find flights, stays, codes and totals', async () => {
 });
 
 test('images need a reader; PDFs use pdftotext with a clear hint when it is missing', { skip: !hasPdftotext && 'pdftotext not installed' }, async () => {
-  const image = await readDocument(fixture('receipt.jpg'));
+  const image = await readDocument(fixture('receipt.jpg'), { trusted: true });
   assert.equal(image.needs_reader, true);
-  const pdf = await readDocument(fixture('hotel-booking.pdf'));
+  const pdf = await readDocument(fixture('hotel-booking.pdf'), { trusted: true });
   assert.equal(pdf.candidates[0].confirmation_code, 'RL7781Z');
   assert.equal(pdf.candidates[0].title, 'Hotel Synthetic Madrid');
 });

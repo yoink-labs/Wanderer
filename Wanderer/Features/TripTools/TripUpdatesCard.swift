@@ -57,7 +57,7 @@ struct TripUpdatesCard: View {
     }
 
     private func row(_ update: TripUpdateRecord) -> some View {
-        let tint = update.isTrouble ? WandererTheme.signal : WandererTheme.sea
+        let tint = update.isWarning ? WandererTheme.signal : WandererTheme.sea
         return HStack(alignment: .top, spacing: 12) {
             Image(systemName: update.icon)
                 .font(.ligga(.footnote, weight: .bold))

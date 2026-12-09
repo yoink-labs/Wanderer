@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { diffFlights, watchFlights } from "../src/flightWatch";
+import { diffFlights, recordFlightEvents } from "../src/flightEvents";
+import { watchFlights } from "../src/flightWatch";
 import { normalizeFlight } from "../src/flights";
 import { addMember, call, createTrip, json, seedProfile, token } from "./helpers";
 
@@ -8,10 +9,15 @@ let calls: string[] = [];
 let gate = "A10";
 let revised = "09:25";
 
+/** Departure times the fake API reports, where a test needs them to match the booking exactly. */
+const departures = new Map<string, Date>();
+
 function payload(number: string, date: string) {
+  const booked = departures.get(number);
+  const scheduled = booked ? booked.toISOString() : `${date} 09:00Z`;
   return [{
     number, status: "Expected", airline: { name: "Synthetic Air", iata: "SY" },
-    departure: { airport: { iata: "LHR" }, scheduledTime: { utc: `${date} 09:00Z` }, revisedTime: { utc: `${date} ${revised}Z` }, terminal: "5", gate },
+    departure: { airport: { iata: "LHR" }, scheduledTime: { utc: scheduled }, revisedTime: { utc: `${date} ${revised}Z` }, terminal: "5", gate },
     arrival: { airport: { iata: "LIS" }, scheduledTime: { utc: `${date} 11:35Z` } },
   }];
 }
@@ -20,13 +26,16 @@ const soon = () => new Date(Date.now() + 6 * 3600_000);
 const dateOf = (d: Date) => d.toISOString().slice(0, 10);
 
 beforeEach(async () => {
-  await env.DB.exec("DELETE FROM flight_cache; DELETE FROM flight_usage; DELETE FROM flight_events;");
+  await env.DB.exec("DELETE FROM flight_cache; DELETE FROM flight_usage; DELETE FROM flight_events; DELETE FROM reservations; DELETE FROM private_reservations;");
   calls = [];
+  departures.clear();
   gate = "A10";
   revised = "09:25";
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     calls.push(String(input));
     const match = String(input).match(/Number\/(\w+)\/([\d-]+)/)!;
+    // "XX" flights do not exist: AeroDataBox answers 204.
+    if (match[1].startsWith("XX")) return new Response(null, { status: 204 });
     return new Response(JSON.stringify(payload(match[1], match[2])), { headers: { "content-type": "application/json" } });
   });
 });
@@ -63,7 +72,7 @@ describe("flight change events", () => {
     // Nothing to compare with yet: no event.
     expect((await env.DB.prepare("SELECT count(*) AS n FROM flight_events").first<{ n: number }>())!.n).toBe(0);
 
-    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z'");
+    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z', attempted_at = '2000-01-01T00:00:00.000Z'");
     gate = "C3";
     await watchFlights(env, Date.now());
     expect(calls).toHaveLength(2);
@@ -73,7 +82,7 @@ describe("flight change events", () => {
 
     // Budget spent: no call, no event.
     await env.DB.prepare("UPDATE flight_usage SET units = 1000").run();
-    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z'");
+    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z', attempted_at = '2000-01-01T00:00:00.000Z'");
     gate = "D4";
     await watchFlights(env, Date.now());
     expect(calls).toHaveLength(2);
@@ -92,7 +101,7 @@ describe("flight change events", () => {
       body: { type: "flight", title: "SY3", start_at: when.toISOString(), metadata: JSON.stringify({ flight_number: "SY3", flight_date: dateOf(when) }) },
     });
     await watchFlights(env, Date.now());
-    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z'");
+    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z', attempted_at = '2000-01-01T00:00:00.000Z'");
     revised = "10:30";
     await watchFlights(env, Date.now());
     expect((await env.DB.prepare("SELECT count(*) AS n FROM flight_events WHERE flight_number IN ('SY2', 'SY3')").first<{ n: number }>())!.n).toBe(2);
@@ -116,5 +125,105 @@ describe("flight change events", () => {
     const agenda = await json(await call("GET", "/v1/agenda?days=3", { token: token("updates_member") }));
     expect(agenda.items[0]).toMatchObject({ kind: "flight", trip_id: shared.id });
     expect(agenda.items[0].flight.number).toBe("SY2");
+  });
+
+  it("records a change once when two refreshes see it", async () => {
+    const date = "2026-12-20";
+    const before = normalizeFlight(payload("SY9", date)[0], "SY9", date);
+    const after = { ...before, status: "Canceled", status_label: "Cancelled" };
+    await Promise.all([1, 2].map(() => recordFlightEvents(env, `SY9:${date}`, "SY9", date, before, after, "2026-12-19T10:00:00.000Z")));
+    expect((await env.DB.prepare("SELECT count(*) AS n FROM flight_events WHERE flight_number = 'SY9'").first<{ n: number }>())!.n).toBe(1);
+  });
+});
+
+describe("the cron's budget policy", () => {
+  const hours = (n: number) => new Date(Date.now() + n * 3600_000);
+
+  it("remembers an unknown flight for 12 hours instead of asking every run", async () => {
+    await flightTrip("negative_owner", "XX404", hours(3));
+    await watchFlights(env, Date.now());
+    expect(calls).toHaveLength(1);
+    const row = await env.DB.prepare("SELECT payload, expires_at FROM flight_cache WHERE cache_key LIKE 'XX404:%'").first<{ payload: string; expires_at: string }>();
+    expect(JSON.parse(row!.payload)).toEqual({ unavailable: "flight_not_found" });
+    expect(Date.parse(row!.expires_at) - Date.now()).toBeGreaterThan(11 * 3600_000);
+    // Even long after the last attempt, a remembered "not found" is not retried until it expires.
+    await env.DB.exec("UPDATE flight_cache SET attempted_at = '2000-01-01T00:00:00.000Z'");
+    await watchFlights(env, Date.now());
+    expect(calls).toHaveLength(1);
+    // Reads treat it as no data, without an upstream call.
+    const lookup = await call("GET", `/v1/flights/XX404/${dateOf(hours(3))}`, { token: token("negative_owner") });
+    expect(lookup.status).toBe(404);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("only watches 6 h back to 24 h ahead, spaces attempts per flight, soonest first, within 60% of the cap", async () => {
+    await flightTrip("policy_owner", "SY50", hours(30)); // too far out
+    await flightTrip("policy_owner", "SY51", hours(-8)); // departed too long ago
+    const due = [5, 1, 4, 2, 3, 20].map((h, i) => ({ number: `SY6${i}`, at: hours(h) }));
+    for (const flight of due) {
+      departures.set(flight.number, flight.at);
+      await flightTrip("policy_owner", flight.number, flight.at);
+    }
+    await watchFlights(env, Date.now());
+    // Five per run, soonest departure first: the flight 20 h out waits.
+    expect(calls.map((url) => url.match(/Number\/(\w+)/)![1])).toEqual(["SY61", "SY63", "SY64", "SY62", "SY60"]);
+
+    // An expired cache alone is not enough: the last attempt must be old enough (2 h near departure).
+    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z'");
+    calls = [];
+    await watchFlights(env, Date.now());
+    expect(calls.map((url) => url.match(/Number\/(\w+)/)![1])).toEqual(["SY65"]);
+    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z', attempted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 hours')");
+    calls = [];
+    await watchFlights(env, Date.now());
+    // 3 h ago is old enough near departure, not for the flight 20 h out (6 h there).
+    expect(calls).toHaveLength(5);
+    expect(calls.some((url) => url.includes("SY65"))).toBe(false);
+
+    // At 60% of the 380-unit cap the cron stops; a person's own lookup still works.
+    await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z', attempted_at = '2000-01-01T00:00:00.000Z'");
+    await env.DB.prepare("UPDATE flight_usage SET units = 227").run();
+    calls = [];
+    await watchFlights(env, Date.now());
+    expect(calls).toHaveLength(0);
+    const own = await json(await call("GET", `/v1/flights/SY61/${dateOf(hours(1))}?refresh=1`, { token: token("policy_owner") }));
+    expect(own.cached).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("is not stopped by a booking whose metadata is not JSON", async () => {
+    const trip = await flightTrip("badmeta_owner", "SY70", hours(2));
+    await env.DB.prepare("INSERT INTO reservations (id, trip_id, type, title, metadata) VALUES (?, ?, 'flight', 'broken', 'not json {')")
+      .bind(crypto.randomUUID(), trip.id)
+      .run();
+    const result = await watchFlights(env, Date.now());
+    expect(result.refreshed).toBe(1);
+    expect(calls.some((url) => url.includes("SY70"))).toBe(true);
+  });
+});
+
+describe("/v1/updates paging", () => {
+  it("returns every update exactly once when there are more than limit", async () => {
+    const when = new Date(Date.now() + 3 * 86_400_000);
+    const trip = await flightTrip("paging_owner", "SY80", when);
+    const key = `SY80:${dateOf(when)}`;
+    // Seven changes, two sharing a timestamp.
+    const stamps = ["01", "02", "03", "03", "04", "05", "06"].map((m) => `2026-12-08T10:${m}:00.000Z`);
+    for (const [i, stamp] of stamps.entries()) {
+      await env.DB.prepare("INSERT INTO flight_events (id, cache_key, flight_number, flight_date, kind, summary, changes, created_at) VALUES (?, ?, 'SY80', ?, 'gate', ?, '[]', ?)")
+        .bind(`event-${i}`, key, dateOf(when), `change ${i}`, stamp)
+        .run();
+    }
+    const seen: string[] = [];
+    let since = "2026-12-08T00:00:00.000Z";
+    for (let page = 0; page < 10; page += 1) {
+      const body = await json(await call("GET", `/v1/updates?limit=3&since=${encodeURIComponent(since)}&trip=${trip.id}`, { token: token("paging_owner") }));
+      const times = body.updates.map((u: { created_at: string }) => u.created_at);
+      expect(times).toEqual([...times].sort().reverse()); // newest first within a page
+      seen.push(...body.updates.map((u: { summary: string }) => u.summary));
+      if (!body.has_more) break;
+      since = body.cursor;
+    }
+    expect(seen.sort()).toEqual(stamps.map((_, i) => `change ${i}`).sort());
   });
 });

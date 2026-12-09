@@ -117,6 +117,13 @@ struct APIError: LocalizedError, Equatable {
     /// A route this server does not have yet (or a record that is gone).
     /// New features hide themselves quietly on this.
     var isNotFound: Bool { status == 404 }
+
+    /// This build has no server URL (or no session to reach it with).
+    static let notConfigured = APIError(
+        status: 503,
+        code: "api_not_configured",
+        message: "The Wanderer server is not configured for this build."
+    )
 }
 
 protocol URLSessioning: Sendable {
@@ -517,7 +524,7 @@ struct WandererAPI: Sendable {
         expenseID: UUID? = nil,
         kind: AttachmentKind? = nil
     ) async throws -> AttachmentRecord {
-        var headers = ["x-file-name": fileName]
+        var headers = ["x-file-name": Self.headerSafeFileName(fileName)]
         if let reservationID { headers["x-reservation-id"] = reservationID.uuidString.lowercased() }
         if let expenseID { headers["x-expense-id"] = expenseID.uuidString.lowercased() }
         if let kind { headers["x-kind"] = kind.rawValue }
@@ -527,6 +534,16 @@ struct WandererAPI: Sendable {
             contentType: mimeType,
             extraHeaders: headers
         )
+    }
+
+    /// HTTP header values must be ASCII: fold accents ("Café" -> "Cafe") and
+    /// replace anything else, like the web client's `headerSafeFileName`.
+    static func headerSafeFileName(_ name: String) -> String {
+        let scalars = name.decomposedStringWithCompatibilityMapping.unicodeScalars
+            .filter { !(0x300...0x36F).contains($0.value) }
+            .map { (0x20...0x7E).contains($0.value) ? Character($0) : "_" }
+        let cleaned = String(scalars).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? "file" : cleaned
     }
 
     /// Relinks a file or changes its kind. Send `.null` to clear a link.
@@ -548,43 +565,6 @@ struct WandererAPI: Sendable {
 
     func deleteAttachment(tripID: UUID, attachmentID: UUID) async throws {
         try await sendEmpty("DELETE", "/v1/trips/\(tripID.uuidString)/attachments/\(attachmentID.uuidString)")
-    }
-
-    // MARK: - Updates feed
-
-    /// Flight changes and upcoming items the caller can see. A 404 means the
-    /// server predates the feed.
-    func updates(tripID: UUID?, since: String? = nil, limit: Int = 50) async throws -> TripUpdatesEnvelope {
-        var query = [URLQueryItem(name: "limit", value: String(limit))]
-        if let tripID { query.append(URLQueryItem(name: "trip", value: tripID.uuidString.lowercased())) }
-        if let since { query.append(URLQueryItem(name: "since", value: since)) }
-        return try await send("GET", "/v1/updates", query: query)
-    }
-
-    // MARK: - Connected computers (Clerk session only)
-
-    func reviewDevice(code: String) async throws -> DeviceReviewRecord {
-        try await send("POST", "/v1/device/review", body: ["code": .string(code)])
-    }
-
-    func approveDevice(code: String) async throws -> DeviceReviewRecord {
-        try await send("POST", "/v1/device/approve", body: ["code": .string(code)], idempotent: true)
-    }
-
-    func deviceTokens() async throws -> [DeviceTokenRecord] {
-        try await send("GET", "/v1/device/tokens")
-    }
-
-    func createBotToken(name: String, readOnly: Bool) async throws -> CreatedBotToken {
-        try await send("POST", "/v1/device/tokens", body: [
-            "name": .string(name),
-            "scope": .string(readOnly ? "read" : "write")
-        ], idempotent: true)
-    }
-
-    func revokeDeviceToken(id: String) async throws {
-        struct Payload: Decodable { let revoked: Bool? }
-        let _: Payload = try await send("POST", "/v1/device/revoke", body: ["id": .string(id)], idempotent: true)
     }
 
     // MARK: - Guides / visited
@@ -656,7 +636,9 @@ struct WandererAPI: Sendable {
 
     // MARK: - Transport
 
-    private func send<T: Decodable>(
+    /// Internal (not private) so feature extensions such as
+    /// `WandererAPI+Connect.swift` can use the same transport.
+    func send<T: Decodable>(
         _ method: String,
         _ path: String,
         query: [URLQueryItem] = [],

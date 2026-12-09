@@ -9,14 +9,16 @@
  * - a monthly budget guard refuses upstream calls before they are made and
  *   serves the last known status instead;
  * - completed flights are cached for the seven days the terms allow and never
- *   refreshed.
+ *   refreshed;
+ * - a failed lookup is remembered too (12 h for an unknown flight, 30 min for
+ *   an upstream error), so nothing retries it on every read.
  *
  * Attribution is required by AeroDataBox's terms; every payload carries
  * `attribution` and the app renders it beside the status.
  */
 
 import { ApiError } from "./http";
-import { recordFlightEvents } from "./flightWatch";
+import { recordFlightEvents } from "./flightEvents";
 
 export const FLIGHT_ATTRIBUTION = "Flight data by AeroDataBox";
 
@@ -27,6 +29,13 @@ const MONTHLY_REQUEST_CAP = 1_500;
 const REQUEST_UNITS = 2;
 /** Never let one page load fan out into a burst of paid calls. */
 const MAX_REFRESHES_PER_REQUEST = 3;
+/** How long a failed lookup reads as "no data" before it may be tried again. */
+const NOT_FOUND_SECONDS = 12 * 3600;
+const FAILURE_SECONDS = 30 * 60;
+/** Upstream failures worth remembering (a missing key or a bad request is not). */
+const REMEMBERED_FAILURES = new Set([
+  "flight_not_found", "flight_rate_limited", "flight_lookup_failed", "flight_lookup_timeout", "flight_lookup_rejected",
+]);
 
 export interface FlightEnv {
   DB: D1Database;
@@ -73,11 +82,13 @@ export interface FlightLookup {
   budget_exhausted: boolean;
 }
 
-interface CacheRow {
+export interface CacheRow {
   cache_key: string;
   payload: string;
   fetched_at: string;
   expires_at: string;
+  /** Last upstream attempt, successful or not (null on rows from before it was kept). */
+  attempted_at: string | null;
 }
 
 function nowIso(): string {
@@ -214,15 +225,18 @@ function quota(name: string | undefined, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
-/** True while at least one more lookup fits this month's unit and request caps. */
-export async function budgetLeft(env: FlightEnv): Promise<boolean> {
+/**
+ * True while one more lookup fits `share` of this month's unit and request
+ * caps. The cron passes a share below 1 so on-demand lookups keep the rest.
+ */
+export async function budgetLeft(env: FlightEnv, share = 1): Promise<boolean> {
   const row = await env.DB.prepare("SELECT units, requests FROM flight_usage WHERE month = ?")
     .bind(monthKey())
     .first<{ units: number; requests: number }>();
   if (!row) return true;
   return (
-    row.units + REQUEST_UNITS <= quota(env.FLIGHT_MONTHLY_UNIT_CAP, MONTHLY_UNIT_CAP) &&
-    row.requests + 1 <= quota(env.FLIGHT_MONTHLY_REQUEST_CAP, MONTHLY_REQUEST_CAP)
+    row.units + REQUEST_UNITS <= Math.floor(quota(env.FLIGHT_MONTHLY_UNIT_CAP, MONTHLY_UNIT_CAP) * share) &&
+    row.requests + 1 <= Math.floor(quota(env.FLIGHT_MONTHLY_REQUEST_CAP, MONTHLY_REQUEST_CAP) * share)
   );
 }
 
@@ -260,26 +274,67 @@ async function reserveBudget(env: FlightEnv, units: number): Promise<boolean> {
   return Boolean(inserted.meta.changes);
 }
 
+const CACHE_COLUMNS = "cache_key, payload, fetched_at, expires_at, attempted_at";
+
 async function readCache(env: FlightEnv, key: string): Promise<CacheRow | null> {
-  return await env.DB.prepare(
-    "SELECT cache_key, payload, fetched_at, expires_at FROM flight_cache WHERE cache_key = ?",
-  )
+  return await env.DB.prepare(`SELECT ${CACHE_COLUMNS} FROM flight_cache WHERE cache_key = ?`)
     .bind(key)
     .first<CacheRow>();
+}
+
+/** Cache rows for many flights in as few queries as D1's bind limit allows. */
+export async function readCaches(env: { DB: D1Database }, keys: string[]): Promise<Map<string, CacheRow>> {
+  const rows = new Map<string, CacheRow>();
+  const unique = [...new Set(keys)];
+  for (let index = 0; index < unique.length; index += 80) {
+    const chunk = unique.slice(index, index + 80);
+    const result = await env.DB.prepare(
+      `SELECT ${CACHE_COLUMNS} FROM flight_cache WHERE cache_key IN (${chunk.map(() => "?").join(", ")})`,
+    )
+      .bind(...chunk)
+      .all<CacheRow>();
+    for (const row of result.results ?? []) rows.set(row.cache_key, row);
+  }
+  return rows;
 }
 
 async function writeCache(env: FlightEnv, key: string, number: string, date: string, flight: NormalizedFlight): Promise<void> {
   const stamp = nowIso();
   const expires = new Date(Date.now() + cacheSeconds(flight) * 1000).toISOString();
   await env.DB.prepare(
-    `INSERT INTO flight_cache (cache_key, flight_number, flight_date, payload, fetched_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO flight_cache (cache_key, flight_number, flight_date, payload, fetched_at, expires_at, attempted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (cache_key) DO UPDATE SET
        payload = excluded.payload,
        fetched_at = excluded.fetched_at,
-       expires_at = excluded.expires_at`,
+       expires_at = excluded.expires_at,
+       attempted_at = excluded.attempted_at`,
   )
-    .bind(key, number, date, JSON.stringify(flight), stamp, expires)
+    .bind(key, number, date, JSON.stringify(flight), stamp, expires, stamp)
+    .run();
+}
+
+/**
+ * Remembers a failed lookup. A usable cached copy is kept (only the attempt
+ * time moves); otherwise a negative row reads as "no data" until it expires.
+ */
+async function writeFailure(env: FlightEnv, key: string, number: string, date: string, code: string, hasCopy: boolean): Promise<void> {
+  const stamp = nowIso();
+  if (hasCopy) {
+    await env.DB.prepare("UPDATE flight_cache SET attempted_at = ? WHERE cache_key = ?").bind(stamp, key).run();
+    return;
+  }
+  const seconds = code === "flight_not_found" ? NOT_FOUND_SECONDS : FAILURE_SECONDS;
+  await env.DB.prepare(
+    `INSERT INTO flight_cache (cache_key, flight_number, flight_date, payload, fetched_at, expires_at, attempted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (cache_key) DO UPDATE SET
+       payload = excluded.payload,
+       fetched_at = excluded.fetched_at,
+       expires_at = excluded.expires_at,
+       attempted_at = excluded.attempted_at`,
+  )
+    .bind(key, number, date, JSON.stringify({ unavailable: code }), stamp, new Date(Date.now() + seconds * 1000).toISOString(), stamp)
     .run();
 }
 
@@ -332,12 +387,36 @@ async function callAeroDataBox(
   return normalizeFlight(first, number, date);
 }
 
-function parseCached(row: CacheRow): NormalizedFlight | null {
+/** The cached flight, or null for a negative row ({"unavailable": CODE}) or a broken payload. */
+export function parseCached(row: CacheRow): NormalizedFlight | null {
   try {
-    return JSON.parse(row.payload) as NormalizedFlight;
+    const value = JSON.parse(row.payload);
+    return value && typeof value === "object" && typeof value.flight_number === "string" ? (value as NormalizedFlight) : null;
   } catch {
     return null;
   }
+}
+
+function unavailableCode(row: CacheRow): string | null {
+  try {
+    const value = JSON.parse(row.payload);
+    return value && typeof value.unavailable === "string" ? value.unavailable : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a read without an upstream call returns for a cache row (or none). */
+function fromCache(row: CacheRow | null, now = Date.now()): FlightLookup {
+  const fresh = row ? Date.parse(row.expires_at) > now : false;
+  return {
+    flight: row ? parseCached(row) : null,
+    cached: Boolean(row),
+    stale: Boolean(row) && !fresh,
+    fetched_at: row?.fetched_at ?? null,
+    attribution: FLIGHT_ATTRIBUTION,
+    budget_exhausted: false,
+  };
 }
 
 /**
@@ -365,44 +444,30 @@ export async function fetchFlightStatus(
   const cached = row ? parseCached(row) : null;
   const fresh = row ? Date.parse(row.expires_at) > Date.now() : false;
 
-  if (row && cached && fresh && !options.force) {
-    return {
-      flight: cached,
-      cached: true,
-      stale: false,
-      fetched_at: row.fetched_at,
-      attribution: FLIGHT_ATTRIBUTION,
-      budget_exhausted: false,
-    };
+  if (row && fresh && !options.force) {
+    // A remembered "not found" stays an error; other remembered failures read as no data.
+    if (!cached && unavailableCode(row) === "flight_not_found") {
+      throw new ApiError(404, "flight_not_found", "No flight matched that number and date.");
+    }
+    return fromCache(row);
   }
 
   if (options.allowRefresh === false) {
-    return {
-      flight: cached,
-      cached: Boolean(row),
-      stale: Boolean(row),
-      fetched_at: row?.fetched_at ?? null,
-      attribution: FLIGHT_ATTRIBUTION,
-      budget_exhausted: false,
-    };
+    return { ...fromCache(row), stale: Boolean(row) };
   }
 
+  if (!env.RAPIDAPI_KEY) {
+    throw new ApiError(503, "flights_not_configured", "Live flight status is not configured.");
+  }
   if (!(await reserveBudget(env, REQUEST_UNITS))) {
-    return {
-      flight: cached,
-      cached: Boolean(row),
-      stale: Boolean(row),
-      fetched_at: row?.fetched_at ?? null,
-      attribution: FLIGHT_ATTRIBUTION,
-      budget_exhausted: true,
-    };
+    return { ...fromCache(row), stale: Boolean(row), budget_exhausted: true };
   }
 
   try {
     const flight = await callAeroDataBox(env, number, date);
     await writeCache(env, key, number, date, flight);
     // Every refresh (on demand or cron) records what changed for /v1/updates.
-    await recordFlightEvents(env, key, number, date, cached, flight).catch((error) => {
+    await recordFlightEvents(env, key, number, date, cached, flight, cached ? row!.fetched_at : null).catch((error) => {
       console.error("flight_event_failed", error instanceof Error ? error.message : "unknown");
     });
     return {
@@ -414,16 +479,12 @@ export async function fetchFlightStatus(
       budget_exhausted: false,
     };
   } catch (error) {
+    if (error instanceof ApiError && REMEMBERED_FAILURES.has(error.code)) {
+      await writeFailure(env, key, number, date, error.code, Boolean(cached)).catch(() => undefined);
+    }
     // A failed refresh must not throw away usable data.
     if (cached) {
-      return {
-        flight: cached,
-        cached: true,
-        stale: true,
-        fetched_at: row?.fetched_at ?? null,
-        attribution: FLIGHT_ATTRIBUTION,
-        budget_exhausted: false,
-      };
+      return { flight: cached, cached: true, stale: true, fetched_at: row!.fetched_at, attribution: FLIGHT_ATTRIBUTION, budget_exhausted: false };
     }
     throw error;
   }
@@ -473,49 +534,55 @@ export function flightReference(reservation: ReservationLike): FlightReference |
 
 /**
  * Statuses for a trip's flight reservations. Only flights within three days
- * of departure may trigger an upstream refresh, and at most three do per call.
+ * of departure may trigger an upstream refresh, at most three per call, and
+ * bookings of the same flight share one lookup.
  */
 export async function flightsForReservations(
   env: FlightEnv,
   reservations: ReservationLike[],
 ): Promise<{ flights: Record<string, FlightLookup>; refreshed: number }> {
-  const flights: Record<string, FlightLookup> = {};
-  let refreshesLeft = MAX_REFRESHES_PER_REQUEST;
   const now = Date.now();
+  const byKey = new Map<string, { reference: FlightReference; ids: string[] }>();
+  for (const reservation of reservations) {
+    const reference = flightReference(reservation);
+    if (!reference) continue;
+    const key = `${reference.number}:${reference.date}`;
+    const entry = byKey.get(key) ?? { reference, ids: [] };
+    entry.ids.push(reservation.id);
+    byKey.set(key, entry);
+  }
+  const rows = await readCaches(env, [...byKey.keys()]);
+  let refreshesLeft = MAX_REFRESHES_PER_REQUEST;
+  const lookups = new Map<string, FlightLookup>();
 
   await Promise.all(
-    reservations.map(async (reservation) => {
-      const reference = flightReference(reservation);
-      if (!reference) return;
-      const key = `${reference.number}:${reference.date}`;
-      const row = await readCache(env, key);
+    [...byKey].map(async ([key, { reference }]) => {
+      const row = rows.get(key) ?? null;
       const fresh = row ? Date.parse(row.expires_at) > now : false;
       const departure = Date.parse(`${reference.date}T00:00:00Z`);
       const soon =
         Number.isFinite(departure) &&
         departure - now < 72 * 3600 * 1000 &&
         departure - now > -24 * 3600 * 1000;
-      const allowRefresh = !fresh && soon && refreshesLeft > 0;
-      if (allowRefresh) refreshesLeft -= 1;
-
+      if (fresh || !soon || refreshesLeft <= 0) {
+        lookups.set(key, { ...fromCache(row, now), stale: row !== null && (!fresh || !parseCached(row)) });
+        return;
+      }
+      refreshesLeft -= 1;
       try {
-        flights[reservation.id] = await fetchFlightStatus(env, reference.number, reference.date, {
-          allowRefresh,
-        });
+        lookups.set(key, await fetchFlightStatus(env, reference.number, reference.date));
       } catch (error) {
         // A single bad flight should not fail the whole trip view.
-        const cached = row ? parseCached(row) : null;
-        flights[reservation.id] = {
-          flight: cached,
-          cached: Boolean(row),
+        lookups.set(key, {
+          ...fromCache(row, now),
           stale: Boolean(row),
-          fetched_at: row?.fetched_at ?? null,
-          attribution: FLIGHT_ATTRIBUTION,
           budget_exhausted: error instanceof ApiError && error.code === "flight_rate_limited",
-        };
+        });
       }
     }),
   );
 
+  const flights: Record<string, FlightLookup> = {};
+  for (const [key, { ids }] of byKey) for (const id of ids) flights[id] = lookups.get(key)!;
   return { flights, refreshed: MAX_REFRESHES_PER_REQUEST - refreshesLeft };
 }

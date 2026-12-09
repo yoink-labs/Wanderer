@@ -1,0 +1,81 @@
+/** Trip files (attachments) and receipts. */
+import { INLINE_FILE_BYTES } from "../../../../cli/lib/catalog.mjs";
+import {
+  clear,
+  defined,
+  destructive,
+  expenseRef,
+  fileRef,
+  fileView,
+  placeRef,
+  reservationRef,
+  sharedPlaceRef,
+  sharedReservationRef,
+  type Handler,
+  type Row,
+} from "../shared";
+import { bytesToBase64, uploadAll, uploadFile } from "../upload";
+
+export const fileHandlers: Record<string, Handler> = {
+  async files_list(ctx, a) {
+    const b = await ctx.bundle();
+    const reservation = a.reservation ? reservationRef(b, a.reservation).id : undefined;
+    const expense = a.expense ? expenseRef(b, a.expense).id : undefined;
+    const place = a.place ? placeRef(b, a.place).id : undefined;
+    return b.attachments
+      .filter((f) => (!a.kind || f.kind === a.kind) && (!reservation || f.reservation_id === reservation) && (!expense || f.expense_id === expense) && (!place || f.place_id === place))
+      .map((f) => fileView(b, f));
+  },
+  async files_add(ctx, a) {
+    const b = await ctx.bundle();
+    const row = await uploadFile(ctx, b, a.file, {
+      kind: a.kind, name: a.name, note: a.note,
+      reservation_id: a.reservation ? reservationRef(b, a.reservation).id : undefined,
+      expense_id: a.expense ? expenseRef(b, a.expense).id : undefined,
+      place_id: a.place ? sharedPlaceRef(b, a.place).id : undefined,
+    });
+    return row.trip_id ? fileView(b, row) : row;
+  },
+  async files_update(ctx, a) {
+    const b = await ctx.bundle();
+    const f = fileRef(b, a.file);
+    const link = (ref: string | undefined, resolve: (ref: string) => Row) => (ref === undefined ? undefined : ref === "none" ? null : resolve(ref).id);
+    const body = defined({
+      kind: a.kind, name: a.name, note: a.note === undefined ? undefined : clear(a.note),
+      reservation_id: link(a.reservation, (ref) => sharedReservationRef(b, ref)),
+      expense_id: link(a.expense, (ref) => expenseRef(b, ref)),
+      place_id: link(a.place, (ref) => sharedPlaceRef(b, ref)),
+    });
+    const row = await ctx.write("PATCH", `${ctx.base(b)}/attachments/${f.id}`, body);
+    return row.trip_id ? fileView(b, row) : row;
+  },
+  async files_get(ctx, a) {
+    const b = await ctx.bundle();
+    const f = fileRef(b, a.file);
+    const { url } = await ctx.get(`${ctx.base(b)}/attachments/${f.id}/url`);
+    const result: Row = { ...fileView(b, f), url, url_expires_in: 3600 };
+    // Small images come back inline as image content; larger ones only as the link.
+    if (String(f.mime_type ?? "").startsWith("image/") && Number(f.size_bytes ?? 0) <= INLINE_FILE_BYTES) {
+      // Access was checked by the REST call above; read the bytes for image content.
+      const object = await ctx.env.MEDIA.get(f.storage_path);
+      if (object && object.size <= INLINE_FILE_BYTES) result.data_base64 = bytesToBase64(new Uint8Array(await object.arrayBuffer()));
+    }
+    return result;
+  },
+  async files_remove(ctx, a) {
+    const b = await ctx.bundle();
+    const f = fileRef(b, a.file);
+    return destructive(ctx, `Delete the file "${f.name}"`, fileView(b, f), () => ctx.write("DELETE", `${ctx.base(b)}/attachments/${f.id}`));
+  },
+  async receipts_add(ctx, a) {
+    const b = await ctx.bundle();
+    const e = expenseRef(b, a.expense);
+    const rows = await uploadAll(ctx, b, a.files, { kind: "receipt", expense_id: e.id });
+    return { expense: { id: e.id, title: e.title }, attached: rows.map((f) => ({ id: f.id, name: f.name })) };
+  },
+  async receipts_list(ctx, a) {
+    const b = await ctx.bundle();
+    const expense = a.expense ? expenseRef(b, a.expense).id : undefined;
+    return b.attachments.filter((f) => (expense ? f.expense_id === expense : f.kind === "receipt" || f.expense_id)).map((f) => fileView(b, f));
+  },
+};

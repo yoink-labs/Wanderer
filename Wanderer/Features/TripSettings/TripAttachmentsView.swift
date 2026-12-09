@@ -1,25 +1,19 @@
-import PhotosUI
-import QuickLook
-import QuickLookThumbnailing
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct TripAttachmentsView: View {
     let trip: Trip
-    /// The open trip: its bookings and expenses are what files link to, and
-    /// it re-reads its own file list when this sheet closes.
+    /// The open trip: its bookings and expenses are what files link to.
     @ObservedObject var detailStore: TripDetailStore
+    /// The trip's files, owned by `detailStore`.
+    @ObservedObject private var store: AttachmentsStore
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @StateObject private var store = AttachmentsStore()
-    @State private var showImporter = false
+    @State private var source: FilePickSource?
     @State private var errorText: String?
-    @State private var didLoad = false
     @State private var pendingDelete: AttachmentRecord?
-    @State private var photoItem: PhotosPickerItem?
-    @State private var showPhotos = false
     @State private var previewURL: URL?
+    @State private var openingID: UUID?
+    @State private var openTask: Task<Void, Never>?
     @State private var kindFilter: AttachmentKind?
     @AppStorage("wanderer.isGuest") private var isGuest = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -32,11 +26,17 @@ struct TripAttachmentsView: View {
             : [GridItem(.adaptive(minimum: 150), spacing: 12)]
     }
 
+    init(trip: Trip, detailStore: TripDetailStore) {
+        self.trip = trip
+        self.detailStore = detailStore
+        _store = ObservedObject(wrappedValue: detailStore.attachments)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if !didLoad {
+                    if !store.didLoad {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 160)
                     } else if store.attachments.isEmpty {
@@ -46,7 +46,7 @@ struct TripAttachmentsView: View {
                             message: "Keep booking PDFs, tickets and confirmation screenshots with the trip.",
                             actionTitle: "Add a file"
                         ) {
-                            showImporter = true
+                            source = .files
                         }
                     } else {
                         if showsKindFilter {
@@ -59,7 +59,7 @@ struct TripAttachmentsView: View {
                         }
                     }
 
-                    if didLoad {
+                    if store.didLoad {
                         Label(
                             isGuest ? "Saved on this phone. Sign in to share files with your trip." : "Private to trip members",
                             systemImage: isGuest ? "iphone" : "lock"
@@ -73,11 +73,11 @@ struct TripAttachmentsView: View {
                 .padding(.vertical, 12)
             }
             .background(WandererTheme.platinum.ignoresSafeArea())
-            .quickLookPreview($previewURL)
-            .photosPicker(isPresented: $showPhotos, selection: $photoItem, matching: .images)
-            .onChange(of: photoItem) { _, item in
-                guard let item else { return }
-                Task { await uploadPhoto(item) }
+            .attachmentPreview($previewURL)
+            .fileSources($source) { file in
+                upload(file)
+            } onError: { message in
+                errorText = message
             }
             .navigationTitle("Files")
             .navigationBarTitleDisplayMode(.inline)
@@ -87,16 +87,7 @@ struct TripAttachmentsView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button {
-                            showPhotos = true
-                        } label: {
-                            Label("From Photos", systemImage: "photo.on.rectangle")
-                        }
-                        Button {
-                            showImporter = true
-                        } label: {
-                            Label("From Files", systemImage: "folder")
-                        }
+                        FileSourceMenuItems { source = $0 }
                     } label: {
                         Image(systemName: "plus")
                             .fontWeight(.semibold)
@@ -106,27 +97,11 @@ struct TripAttachmentsView: View {
                     .disabled(store.isUploading)
                 }
             }
-            .fileImporter(
-                isPresented: $showImporter,
-                allowedContentTypes: [.pdf, .image, .plainText, .data],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    if let url = urls.first {
-                        Task { await upload(url) }
-                    }
-                case .failure(let error):
-                    errorText = error.localizedDescription
-                }
-            }
             .task {
-                await store.load(tripID: trip.id)
-                didLoad = true
+                // Fresh on open; uploads and edits update the list in place.
+                await detailStore.refreshAttachments(reportingErrors: true)
             }
-            .onDisappear {
-                Task { await detailStore.refreshAttachments() }
-            }
+            .onDisappear { openTask?.cancel() }
             .onChange(of: store.attachments.map(\.kind)) { _, kinds in
                 if let kindFilter, !kinds.contains(kindFilter) { self.kindFilter = nil }
             }
@@ -153,7 +128,7 @@ struct TripAttachmentsView: View {
                 presenting: pendingDelete
             ) { attachment in
                 Button("Delete", role: .destructive) {
-                    Task { await store.delete(attachment) }
+                    run("Couldn't remove that attachment") { try await store.delete(attachment) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { attachment in
@@ -176,10 +151,10 @@ struct TripAttachmentsView: View {
     private func tile(_ attachment: AttachmentRecord) -> some View {
         let url = store.signedURLs[attachment.id]
         return Button {
-            open(attachment, url: url)
+            open(attachment)
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                FileThumbnail(url: url, glyph: glyph(for: attachment), isImage: attachment.icon == "photo")
+                FileThumbnail(url: url, glyph: glyph(for: attachment), isImage: attachment.isImage, cacheKey: attachment.id)
                     .frame(height: dynamicTypeSize.isAccessibilitySize ? 160 : 118)
                     .frame(maxWidth: .infinity)
                     .clipped()
@@ -193,6 +168,12 @@ struct TripAttachmentsView: View {
                             .padding(8)
                             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     }
+                    .overlay {
+                        if openingID == attachment.id {
+                            ProgressView()
+                        }
+                    }
+                    .task(id: attachment.id) { _ = await store.url(for: attachment) }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(attachment.name)
@@ -222,25 +203,28 @@ struct TripAttachmentsView: View {
             .contentShape(RoundedRectangle(cornerRadius: WandererTheme.cardRadius, style: .continuous))
         }
         .buttonStyle(.liggaPressable)
-        .disabled(url == nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel(for: attachment))
-        .accessibilityHint(url == nil ? "Not available right now" : "Opens the file")
+        .accessibilityHint("Opens the file")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Delete") { pendingDelete = attachment }
         .contextMenu {
+            Button {
+                open(attachment)
+            } label: {
+                Label("Open", systemImage: "eye")
+            }
             if let url {
-                Button {
-                    open(attachment, url: url)
-                } label: {
-                    Label("Open", systemImage: "eye")
-                }
                 ShareLink(item: url) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
             }
             if supportsLinks {
-                kindMenu(for: attachment)
+                AttachmentKindMenu(current: attachment.kind) { kind in
+                    run("Couldn't change that file") {
+                        try await store.update(attachment, body: ["kind": .string(kind.rawValue)])
+                    }
+                }
                 linkMenu(for: attachment)
             }
             Button(role: .destructive) {
@@ -254,9 +238,7 @@ struct TripAttachmentsView: View {
     // MARK: - Kinds and links
 
     /// Older servers return no `kind`; then the file is just a file.
-    private var supportsLinks: Bool {
-        detailStore.supportsLinkedFiles || store.attachments.contains { $0.kindRaw != nil }
-    }
+    private var supportsLinks: Bool { detailStore.capabilities.linkedFiles }
 
     private var presentKinds: [AttachmentKind] {
         let kinds = Set(store.attachments.map(\.kind))
@@ -316,45 +298,39 @@ struct TripAttachmentsView: View {
         return parts.joined(separator: ", ")
     }
 
-    private func kindMenu(for attachment: AttachmentRecord) -> some View {
-        Menu {
-            ForEach(AttachmentKind.allCases) { kind in
-                Button {
-                    Task { await store.update(attachment, body: ["kind": .string(kind.rawValue)]) }
-                } label: {
-                    if kind == attachment.kind {
-                        Label(kind.title, systemImage: "checkmark")
-                    } else {
-                        Text(kind.title)
-                    }
-                }
-            }
-        } label: {
-            Label("Kind", systemImage: "tag")
-        }
-    }
-
-    /// Link to one booking or expense, or to nothing. One link at a time.
+    /// Link to a booking and/or an expense. Each choice sends only the field
+    /// it changes, so a link made elsewhere (the CLI, the web) survives.
     private func linkMenu(for attachment: AttachmentRecord) -> some View {
-        let unlinked = attachment.reservationId == nil && attachment.expenseId == nil
+        let reservation = attachment.reservationId.flatMap { id in detailStore.reservations.first { $0.id == id } }
+        let expense = attachment.expenseId.flatMap { id in detailStore.expenses.first { $0.id == id } }
         return Menu {
-            Button {
-                relink(attachment, reservation: nil, expense: nil)
-            } label: {
-                if unlinked {
-                    Label("Not linked", systemImage: "checkmark")
-                } else {
-                    Text("Not linked")
+            if attachment.reservationId != nil || attachment.expenseId != nil {
+                Section {
+                    if attachment.reservationId != nil {
+                        Button {
+                            relink(attachment, ["reservation_id": .null])
+                        } label: {
+                            Label("Unlink from \(reservation?.title ?? "booking")", systemImage: "link.badge.minus")
+                        }
+                    }
+                    if attachment.expenseId != nil {
+                        Button {
+                            relink(attachment, ["expense_id": .null])
+                        } label: {
+                            Label("Unlink from \(expense?.title ?? "expense")", systemImage: "link.badge.minus")
+                        }
+                    }
                 }
             }
             if !detailStore.reservations.isEmpty {
                 Section("Bookings") {
                     ForEach(detailStore.reservations) { reservation in
                         Button {
-                            relink(attachment, reservation: reservation.id, expense: nil)
+                            relink(attachment, ["reservation_id": .string(reservation.id.uuidString.lowercased())])
                         } label: {
                             Label(reservation.title, systemImage: attachment.reservationId == reservation.id ? "checkmark" : reservation.type.icon)
                         }
+                        .disabled(attachment.reservationId == reservation.id)
                     }
                 }
             }
@@ -362,10 +338,15 @@ struct TripAttachmentsView: View {
                 Section("Expenses") {
                     ForEach(detailStore.expenses) { expense in
                         Button {
-                            relink(attachment, reservation: nil, expense: expense.id)
+                            var body: [String: JSONValue] = ["expense_id": .string(expense.id.uuidString.lowercased())]
+                            // A file moved onto an expense is a receipt unless
+                            // it was filed as something more specific.
+                            if attachment.kind == .document { body["kind"] = .string(AttachmentKind.receipt.rawValue) }
+                            relink(attachment, body)
                         } label: {
                             Label(expense.title, systemImage: attachment.expenseId == expense.id ? "checkmark" : expense.category.icon)
                         }
+                        .disabled(attachment.expenseId == expense.id)
                     }
                 }
             }
@@ -374,26 +355,37 @@ struct TripAttachmentsView: View {
         }
     }
 
-    private func relink(_ attachment: AttachmentRecord, reservation: UUID?, expense: UUID?) {
-        var body: [String: JSONValue] = [
-            "reservation_id": .optional(reservation.map { $0.uuidString.lowercased() }),
-            "expense_id": .optional(expense.map { $0.uuidString.lowercased() })
-        ]
-        // A file moved onto an expense is a receipt unless it was filed as
-        // something more specific.
-        if expense != nil, attachment.kind == .document { body["kind"] = .string(AttachmentKind.receipt.rawValue) }
-        Task { await store.update(attachment, body: body) }
+    private func relink(_ attachment: AttachmentRecord, _ body: [String: JSONValue]) {
+        run("Couldn't change that file") { try await store.update(attachment, body: body) }
     }
 
-    /// Device files open in Quick Look in place; account files open their
-    /// short-lived signed link.
-    private func open(_ attachment: AttachmentRecord, url: URL?) {
-        guard let url else { return }
+    private func run(_ failure: String, _ work: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await work()
+            } catch {
+                errorText = "\(failure): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Opens in Quick Look, the same way as receipts and booking files.
+    private func open(_ attachment: AttachmentRecord) {
+        guard openingID == nil else { return }
         LiggaHaptics.tap()
-        if url.isFileURL {
-            previewURL = url
-        } else {
-            openURL(url)
+        openingID = attachment.id
+        openTask = Task {
+            defer { openingID = nil }
+            do {
+                let local = try await store.previewCopy(of: attachment)
+                guard !Task.isCancelled else {
+                    FilePreviewLoader.discard(local)
+                    return
+                }
+                previewURL = local
+            } catch {
+                if !Task.isCancelled { errorText = "That file couldn't be opened right now." }
+            }
         }
     }
 
@@ -417,101 +409,14 @@ struct TripAttachmentsView: View {
             .joined(separator: " · ")
     }
 
-    private func uploadPhoto(_ item: PhotosPickerItem) async {
-        defer { photoItem = nil }
-        guard let data = try? await item.loadTransferable(type: Data.self) else {
-            errorText = "That photo couldn't be read. Try another one."
-            return
-        }
-        let type = item.supportedContentTypes.first ?? .jpeg
-        let ext = type.preferredFilenameExtension ?? "jpg"
-        let stamp = Date().formatted(.dateTime.year().month().day().hour().minute())
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: ".")
-        await store.upload(
-            tripID: trip.id,
-            data: data,
-            fileName: "Photo \(stamp).\(ext)",
-            mimeType: type.preferredMIMEType ?? "image/jpeg"
-        )
-    }
-
-    private func upload(_ url: URL) async {
-        let access = url.startAccessingSecurityScopedResource()
-        defer {
-            if access { url.stopAccessingSecurityScopedResource() }
-        }
-
-        do {
-            let data = try Data(contentsOf: url)
-            let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            await store.upload(
-                tripID: trip.id,
-                data: data,
-                fileName: url.lastPathComponent,
-                mimeType: mime
-            )
-        } catch {
-            errorText = "Couldn't read that file: \(error.localizedDescription)"
+    private func upload(_ picked: PickedFile) {
+        guard !store.isUploading else { return }
+        run("Couldn't upload that file") {
+            try await store.upload(data: picked.data, fileName: picked.fileName, mimeType: picked.mimeType)
         }
     }
 }
 
 #Preview {
     TripAttachmentsView(trip: Trip.samples[0], detailStore: TripDetailStore(trip: Trip.samples[0]))
-}
-
-/// Thumbnail for a file tile: Quick Look for files on the device, the image
-/// itself for remote photos, and a large glyph otherwise.
-struct FileThumbnail: View {
-    let url: URL?
-    let glyph: String
-    let isImage: Bool
-    var glyphSize: CGFloat = 34
-
-    @State private var image: UIImage?
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        ZStack {
-            WandererTheme.fillMuted
-            if let image {
-                // Documents read from the top, so crop from there.
-                GeometryReader { proxy in
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-                        .clipped()
-                }
-            } else if let url, !url.isFileURL, isImage {
-                AsyncImage(url: url) { phase in
-                    if let loaded = phase.image {
-                        loaded.resizable().scaledToFill()
-                    } else {
-                        placeholder
-                    }
-                }
-            } else {
-                placeholder
-            }
-        }
-        .accessibilityHidden(true)
-        .task(id: url) {
-            guard let url, url.isFileURL else { return }
-            let request = QLThumbnailGenerator.Request(
-                fileAt: url,
-                size: CGSize(width: 360, height: 360),
-                scale: displayScale,
-                representationTypes: .thumbnail
-            )
-            image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
-        }
-    }
-
-    private var placeholder: some View {
-        Image(systemName: glyph)
-            .font(.system(size: glyphSize, weight: .semibold))
-            .foregroundStyle(WandererTheme.muted)
-    }
 }

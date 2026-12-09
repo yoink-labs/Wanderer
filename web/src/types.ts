@@ -205,9 +205,15 @@ export interface AttachmentPatch extends AttachmentLinks {
   name?: string;
 }
 
+/** What changed on a flight, from the flight watcher (worker/src/flightWatch.ts). */
+export type FlightUpdateKind = "status" | "delay" | "gate" | "terminal" | "time" | "cancelled" | "diverted" | "landed";
+
 export interface TripUpdate {
   id: string;
-  type: string;
+  /** "flight" for a flight change; "starts_soon" and "checkout" are reminders. */
+  type: "flight" | "starts_soon" | "checkout" | (string & {});
+  /** Set for flight changes only. */
+  kind?: FlightUpdateKind;
   trip_id: string | null;
   trip_title: string | null;
   reservation_id: string | null;

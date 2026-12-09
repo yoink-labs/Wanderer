@@ -9,9 +9,10 @@ export const INSTALL_HINT = {
   pdftotext: 'Install poppler: `brew install poppler` (macOS) or `sudo apt-get install -y poppler-utils` (Debian/Ubuntu).',
 };
 
+const PASS_JSON_LIMIT = 1_000_000;
 const IMAGE = new Set(['.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.gif', '.tif', '.tiff']);
 
-export function kindOf(path) {
+function kindOf(path) {
   const ext = extname(path).toLowerCase();
   if (ext === '.pdf') return 'pdf';
   if (ext === '.eml') return 'eml';
@@ -25,7 +26,7 @@ export function kindOf(path) {
 // --- HTML ----------------------------------------------------------------------
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', euro: '€', pound: '£', yen: '¥', rarr: '→' };
-export function decodeEntities(text) {
+function decodeEntities(text) {
   return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, entity) => {
     if (entity[0] === '#') {
       const code = entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
@@ -35,7 +36,7 @@ export function decodeEntities(text) {
   });
 }
 
-export function jsonLd(html) {
+function jsonLd(html) {
   const out = [];
   for (const match of html.matchAll(/<script[^>]+type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
@@ -52,7 +53,7 @@ export function jsonLd(html) {
   return out;
 }
 
-export function htmlText(html) {
+function htmlText(html) {
   return decodeEntities(html
     .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -115,7 +116,7 @@ function decodeWords(value = '') {
   });
 }
 
-export function parseEmail(raw) {
+function parseEmail(raw) {
   const html = [];
   const plain = [];
   const walk = (part, depth = 0) => {
@@ -140,7 +141,7 @@ export function parseEmail(raw) {
 
 // --- Calendar ------------------------------------------------------------------------
 
-export function parseIcs(text) {
+function parseIcs(text) {
   const lines = text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
   const events = [];
   let current = null;
@@ -171,7 +172,7 @@ export function icsDate(value) {
 
 // --- Zip (pkpass) without unzip ----------------------------------------------------------
 
-export function unzipEntry(buffer, wanted) {
+function unzipEntry(buffer, wanted) {
   // Find the end-of-central-directory record.
   let end = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65_557); i -= 1) {
@@ -193,7 +194,11 @@ export function unzipEntry(buffer, wanted) {
       const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
       const data = buffer.subarray(start, start + size);
       if (method === 0) return data;
-      if (method === 8) return inflateRawSync(data);
+      // A pass.json is small; refuse a zip bomb instead of inflating it.
+      if (method === 8) {
+        try { return inflateRawSync(data, { maxOutputLength: PASS_JSON_LIMIT }); }
+        catch { throw new WandererError('This .pkpass is damaged or its pass.json is too large.'); }
+      }
       throw new WandererError('This .pkpass uses an unsupported compression method.');
     }
     offset += 46 + nameLength + extra + comment;

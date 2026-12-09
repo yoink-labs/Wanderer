@@ -162,7 +162,7 @@ export function BudgetView({ store }: { store: TripStore }) {
                         type="button"
                         className={`icon-button icon-button--quiet expense-row__receipt ${receiptCount ? "has-receipt" : ""}`}
                         onClick={() => setReceiptsFor(expense)}
-                        aria-label={receiptCount ? `${receiptCount} ${receiptCount === 1 ? "receipt" : "receipts"} for ${expense.title}` : `Add a receipt to ${expense.title}`}
+                        aria-label={receiptCount ? `${plural(receiptCount, "receipt")} for ${expense.title}` : `Add a receipt to ${expense.title}`}
                         title={receiptCount ? "Receipts" : "Add receipt"}
                       >
                         <ReceiptText size={15} />

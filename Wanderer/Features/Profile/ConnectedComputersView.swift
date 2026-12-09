@@ -21,10 +21,12 @@ final class ConnectedComputersStore: ObservableObject {
 
     private var api: WandererAPI? { apiOverride ?? CloudSession.shared.api }
 
-    func load() async {
+    /// `quietly` keeps background re-reads from flashing "Loading…" or
+    /// raising an alert.
+    func load(quietly: Bool = false) async {
         guard let api, !LocalTrips.isActive else { return }
-        isLoading = true
-        defer { isLoading = false }
+        if !quietly { isLoading = true }
+        defer { if !quietly { isLoading = false } }
         do {
             tokens = try await api.deviceTokens()
             isAvailable = true
@@ -32,6 +34,8 @@ final class ConnectedComputersStore: ObservableObject {
         } catch let error as APIError where error.isNotFound {
             isAvailable = false
             tokens = []
+        } catch _ where quietly {
+            // A background re-read; keep what is on screen.
         } catch let error as APIError where error.isOffline {
             // Keep the entry if it was there; the screen retries.
             errorMessage = error.message
@@ -40,20 +44,33 @@ final class ConnectedComputersStore: ObservableObject {
         }
     }
 
+    /// The approved computer appears once its terminal next polls (every
+    /// 5 seconds), which creates its token. Re-read a few times over about
+    /// 12 seconds and stop as soon as the list changes. Cancel the calling
+    /// task to stop early.
+    func watchForNewComputer(knownCount: Int) async {
+        for _ in 0..<4 {
+            if tokens.count != knownCount || Task.isCancelled { return }
+            try? await Task.sleep(for: .seconds(3))
+            if Task.isCancelled { return }
+            await load(quietly: true)
+        }
+    }
+
     func review(code: String) async throws -> DeviceReviewRecord {
-        guard let api else { throw Self.notConfigured }
+        guard let api else { throw APIError.notConfigured }
         return try await api.reviewDevice(code: code)
     }
 
     func approve(code: String) async throws -> DeviceReviewRecord {
-        guard let api else { throw Self.notConfigured }
+        guard let api else { throw APIError.notConfigured }
         let approved = try await api.approveDevice(code: code)
         await load()
         return approved
     }
 
     func createBot(name: String, readOnly: Bool) async throws -> CreatedBotToken {
-        guard let api else { throw Self.notConfigured }
+        guard let api else { throw APIError.notConfigured }
         let created = try await api.createBotToken(name: name, readOnly: readOnly)
         await load()
         return created
@@ -79,12 +96,6 @@ final class ConnectedComputersStore: ObservableObject {
     nonisolated static func isCompleteCode(_ raw: String) -> Bool {
         raw.uppercased().filter { $0.isLetter || $0.isNumber }.count == 8
     }
-
-    private static let notConfigured = APIError(
-        status: 503,
-        code: "api_not_configured",
-        message: "The Wanderer server is not configured for this build."
-    )
 }
 
 enum ConnectLinks {
@@ -105,6 +116,8 @@ struct ConnectedComputersView: View {
     @State private var pendingRevoke: DeviceTokenRecord?
     @State private var showCreateBot = false
     @State private var copiedMCP = false
+    /// Re-reads the list after an approval until the new computer shows.
+    @State private var watchTask: Task<Void, Never>?
     @FocusState private var codeFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -159,6 +172,7 @@ struct ConnectedComputersView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.load() }
         .task { await store.load() }
+        .onDisappear { watchTask?.cancel() }
         .disabled(isWorking)
         .sheet(isPresented: $showCreateBot) {
             CreateBotTokenSheet(store: store)
@@ -223,10 +237,11 @@ struct ConnectedComputersView: View {
                 .background(WandererTheme.platinum, in: RoundedRectangle(cornerRadius: WandererTheme.controlRadius, style: .continuous))
                 .accessibilityLabel("Code from your terminal")
                 .accessibilityIdentifier("device-code")
-                .onChange(of: code) { _, _ in
+                .onChange(of: code) { _, newCode in
                     reviewed = nil
                     reviewedCode = nil
-                    notice = nil
+                    // Approving clears the field; keep its success notice.
+                    if !newCode.isEmpty { notice = nil }
                 }
                 .onSubmit { review() }
 
@@ -300,12 +315,15 @@ struct ConnectedComputersView: View {
         Task {
             defer { isWorking = false }
             do {
+                let knownCount = store.tokens.count
                 let approved = try await store.approve(code: reviewedCode)
                 LiggaHaptics.success()
                 reviewed = nil
                 self.reviewedCode = nil
                 code = ""
                 notice = "\(approved.name) is connected. Go back to your terminal."
+                watchTask?.cancel()
+                watchTask = Task { await store.watchForNewComputer(knownCount: knownCount) }
             } catch {
                 errorText = Self.codeError(error)
             }

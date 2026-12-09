@@ -8,6 +8,8 @@ import { homedir } from 'node:os';
 
 export const PRODUCTION = 'https://wanderer-api.yoinklabs.dev';
 export const CONNECT_URL = 'https://wanderer.yoinklabs.dev/ai';
+/** A Wanderer token: wnd_ and two UUIDs. */
+export const TOKEN_PATTERN = /^wnd_[0-9a-f-]{72}$/;
 
 export class WandererError extends Error {
   constructor(message, { status, code, exit, details } = {}) {
@@ -130,7 +132,7 @@ export async function client(env = process.env) {
   }
 
   async function save(newToken) {
-    if (typeof newToken !== 'string' || !/^wnd_[0-9a-f-]{72}$/.test(newToken)) throw new WandererError('That is not a Wanderer token (wnd_…).', { exit: 2 });
+    if (typeof newToken !== 'string' || !TOKEN_PATTERN.test(newToken)) throw new WandererError('That is not a Wanderer token (wnd_…).', { exit: 2 });
     await writePrivate(credentialsFile, { origin, token: newToken });
   }
 

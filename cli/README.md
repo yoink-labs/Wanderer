@@ -105,7 +105,8 @@ or an offset is used as is. Results show both `start_at` (UTC) and
 Flags: repeat list flags (`--with maya --with alex`, `--file a.jpg --file b.pdf`)
 or pass JSON (`--with '["maya","alex"]'`). `--json-input FILE` (or `-` for
 stdin) passes all arguments as one JSON object. `--file -` reads a file from
-stdin.
+stdin. Local files must be documents or images: `.pdf .jpg .jpeg .png .heic
+.heif .webp .gif .txt .md .html .htm .ics .eml .pkpass`.
 
 ### Command groups
 
@@ -162,13 +163,17 @@ wanderer mcp install --client codex --write
 
 The local server adds `documents_read` (parse a file on this computer) and
 accepts `{"path": "..."}` for any file argument; the file is uploaded through
-the API first.
+the API first. Paths an assistant sends are limited: documents and images only
+(the extensions above), nothing hidden or inside a hidden folder (`~/.ssh`,
+`.env`, …), nothing from the CLI's own settings folder, checked after
+following symlinks. Paths you type (`--file`, `documents parse`) only need the
+extension.
 
 ### Remote
 
 Server URL `https://wanderer-api.yoinklabs.dev/mcp`, header
 `Authorization: Bearer wnd_…` (a bot token). Streamable HTTP, stateless, JSON
-responses. Files are passed as `{"content_base64": …, "name": …}` (up to 4 MiB)
+responses. Files are passed as `{"content_base64": …, "name": …}` (up to 1 MiB; a call is at most 2 MiB)
 or `{"url": "https://…"}` (public https only, up to 10 MB, PDF/images/text
 types).
 
@@ -205,8 +210,10 @@ The API checks flights departing in the next two days every 30 minutes (within
 the free AeroDataBox budget) and records changes: delays, gate and terminal
 changes, cancellations, diversions and landings. `wanderer updates` (or the
 `updates` tool) returns them with bookings starting within 24 hours and
-check-outs today. `wanderer updates --watch --notify` polls every five minutes.
-A bot polls `updates` with `since` = the last `cursor`. Server push (APNs) and
+check-outs today. `wanderer updates --watch --notify` polls every five minutes
+(`--interval`, and every `updates` flag such as `--limit` or `--trip`, work
+with it). A bot polls `updates` with `since` = the last `cursor`, and calls
+again straight away while `has_more` is true. Server push (APNs) and
 email alerts are not built yet.
 
 ## Develop

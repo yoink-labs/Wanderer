@@ -1,5 +1,17 @@
+import Combine
 import CoreLocation
 import Foundation
+
+/// What the trip's server can do beyond the original API. Installed builds
+/// can meet an older server, so newer features stay hidden until the server
+/// shows it has them. Everything that decides this lives in
+/// `TripDetailStore.learn(_:)`.
+struct ServerCapabilities: Equatable {
+    /// Files can link to a booking or an expense and carry a kind.
+    var linkedFiles: Bool
+    /// `GET /v1/updates` exists. A 404 turns it off for the app session.
+    var updatesFeed: Bool
+}
 
 /// Everything inside one trip, loaded from the Wanderer API.
 @MainActor
@@ -21,25 +33,40 @@ final class TripDetailStore: ObservableObject {
     @Published private(set) var flightStatuses: [String: FlightLookupEnvelope] = [:]
     @Published private(set) var flightAttribution: String?
     @Published private(set) var flightBudget: FlightBudget?
-    /// Every file on the trip, so expense and booking rows can show theirs.
-    @Published private(set) var attachments: [AttachmentRecord] = []
     /// `GET /v1/updates` for this trip, newest first. Empty hides the list.
     @Published private(set) var updates: [TripUpdateRecord] = []
-    /// True once the server is known to store file links (receipts, booking
-    /// files). Older servers ignore the link headers, so the UI waits.
-    @Published private(set) var serverLinksFiles = false
+    @Published private(set) var capabilities: ServerCapabilities
     @Published private(set) var isLoading = false
     @Published private(set) var cloudUserId: UUID?
     @Published private(set) var isChangingDays = false
     @Published var selectedDayHint: UUID?
     @Published var errorMessage: String?
 
+    /// Every file on the trip: the Files screen, receipts and booking files.
+    let attachments: AttachmentsStore
+
     /// Set only by tests, to run the store against an isolated local server.
     private let apiOverride: WandererAPI?
+    private var attachmentsChange: AnyCancellable?
+    /// Remembered for the app session so a server without the feed is not
+    /// asked again on every refresh.
+    private static var updatesFeedMissing = false
 
     init(trip: Trip, api: WandererAPI? = nil) {
         self.trip = trip
         self.apiOverride = api
+        self.attachments = AttachmentsStore(tripID: trip.id, api: api)
+        // Guest trips (and tests) run on the device's local server, which
+        // stores links and has no feed.
+        let onDevice = api != nil || LocalTrips.isActive
+        self.capabilities = ServerCapabilities(
+            linkedFiles: onDevice,
+            updatesFeed: !onDevice && !Self.updatesFeedMissing
+        )
+        // Expense and booking rows show file counts: re-render with the files.
+        attachmentsChange = attachments.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     // MARK: - Undo / redo
@@ -454,124 +481,81 @@ final class TripDetailStore: ObservableObject {
         if let loaded = await reservationsTask { reservations = loaded }
         if let loaded = await listsTask { lists = loaded }
         if let loaded = await personalTask { personal = loaded }
-        await refreshAttachments()
     }
 
-    /// Pulls live status for this trip's flights. Failure is silent: the
-    /// itinerary still works without it.
+    /// Pulls live status for this trip's flights, and the updates feed
+    /// alongside it. Failure is silent: the itinerary still works without it.
     func refreshFlights() async {
         guard let cloud else { return }
-        // The updates feed rides on the same refreshes as live status.
-        await refreshUpdates()
-        guard reservations.contains(where: { $0.type == .flight })
-            || personal.privateReservations.contains(where: { $0.type == .flight }) else { return }
-        if let envelope = try? await cloud.tripFlights(tripID: trip.id) {
+        async let feed: Void = refreshUpdates()
+        if reservations.contains(where: { $0.type == .flight })
+            || personal.privateReservations.contains(where: { $0.type == .flight }),
+           let envelope = try? await cloud.tripFlights(tripID: trip.id) {
             flightStatuses = envelope.flights
             flightAttribution = envelope.attribution
             flightBudget = envelope.budget
             FlightAlerts.process(tripTitle: trip.title, statuses: envelope.flights)
         }
+        await feed
     }
 
     // MARK: - Linked files and updates
 
-    /// Guest files live on the device, whose local server keeps links.
-    var supportsLinkedFiles: Bool {
-        apiOverride != nil || LocalTrips.isActive || serverLinksFiles
-    }
+    var supportsLinkedFiles: Bool { capabilities.linkedFiles }
 
     func receipts(for expense: ExpenseRecord) -> [AttachmentRecord] {
-        attachments.filter { $0.expenseId == expense.id }
+        attachments.files(forExpense: expense.id)
     }
 
     func files(for reservation: ReservationRecord) -> [AttachmentRecord] {
-        attachments.filter { $0.reservationId == reservation.id }
+        attachments.files(forReservation: reservation.id)
     }
 
-    /// Quietly re-reads the trip's files. Failure keeps what is on screen.
-    func refreshAttachments() async {
-        guard let cloud else { return }
-        guard let loaded = try? await cloud.attachments(tripID: trip.id) else { return }
-        attachments = loaded
-        // Only the new server returns `kind`; that proves links are stored.
-        if loaded.contains(where: { $0.kindRaw != nil }) { serverLinksFiles = true }
+    /// Re-reads the trip's files: on open, and when a files screen opens.
+    /// Mutations update the list in place, so the 30-second collaboration
+    /// refresh leaves files alone.
+    func refreshAttachments(reportingErrors: Bool = false) async {
+        if let loaded = await attachments.refresh(reportingErrors: reportingErrors) {
+            learn(.attachmentsListed(loaded))
+        }
     }
 
-    /// Reads the updates feed for this trip. A 404 means the server does not
-    /// have the feed yet: hide it. Guest trips have no feed.
+    /// Reads the updates feed for this trip. Guest trips have no feed.
     func refreshUpdates() async {
-        guard let cloud, apiOverride == nil, !LocalTrips.isActive else { return }
+        guard capabilities.updatesFeed, let cloud else { return }
         do {
             let envelope = try await cloud.updates(tripID: trip.id)
             updates = envelope.updates.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
-            // The feed ships in the same release as file links.
-            serverLinksFiles = true
+            learn(.updatesFeedAnswered)
         } catch let error as APIError where error.isNotFound {
             updates = []
+            learn(.updatesFeedMissing)
         } catch {
             // Offline or a blip: keep the last list.
         }
     }
 
-    /// Uploads a file linked to an expense or booking.
-    @discardableResult
-    func uploadFile(
-        data: Data,
-        fileName: String,
-        mimeType: String,
-        reservationID: UUID? = nil,
-        expenseID: UUID? = nil,
-        kind: AttachmentKind
-    ) async throws -> AttachmentRecord {
-        guard let cloud else { throw Self.notConfigured }
-        let created = try await cloud.uploadAttachment(
-            tripID: trip.id,
-            data: data,
-            fileName: fileName,
-            mimeType: mimeType,
-            reservationID: reservationID,
-            expenseID: expenseID,
-            kind: kind
-        )
-        attachments.removeAll { $0.id == created.id }
-        attachments.insert(created, at: 0)
-        return created
+    private enum CapabilityEvidence {
+        case attachmentsListed([AttachmentRecord])
+        case updatesFeedAnswered
+        case updatesFeedMissing
     }
 
-    func deleteFile(_ file: AttachmentRecord) async throws {
-        guard let cloud else { throw Self.notConfigured }
-        try await cloud.deleteAttachment(tripID: trip.id, attachmentID: file.id)
-        attachments.removeAll { $0.id == file.id }
-        signedFileURLs[file.id] = nil
-    }
-
-    /// Relinks a file or changes its kind (`PATCH .../attachments/:id`).
-    func updateFile(_ file: AttachmentRecord, body: [String: JSONValue]) async throws {
-        guard let cloud else { throw Self.notConfigured }
-        let updated = try await cloud.updateAttachment(tripID: trip.id, attachmentID: file.id, body: body)
-        if let index = attachments.firstIndex(where: { $0.id == file.id }) {
-            attachments[index] = updated
+    /// The one place that infers what the server supports.
+    private func learn(_ evidence: CapabilityEvidence) {
+        var next = capabilities
+        switch evidence {
+        case .attachmentsListed(let files):
+            // Only servers that store links return `kind`.
+            if files.contains(where: { $0.kindRaw != nil }) { next.linkedFiles = true }
+        case .updatesFeedAnswered:
+            // The feed shipped in the same release as file links.
+            next.linkedFiles = true
+        case .updatesFeedMissing:
+            Self.updatesFeedMissing = true
+            next.updatesFeed = false
         }
-    }
-
-    private static let notConfigured = APIError(
-        status: 503,
-        code: "api_not_configured",
-        message: "The Wanderer server is not configured for this build."
-    )
-
-    /// Short-lived links, reused for a few minutes so thumbnails in a list do
-    /// not each ask the server again.
-    private var signedFileURLs: [UUID: (url: URL, fetched: Date)] = [:]
-
-    func fileURL(for file: AttachmentRecord) async -> URL? {
-        if let cached = signedFileURLs[file.id], Date().timeIntervalSince(cached.fetched) < 240 {
-            return cached.url
-        }
-        guard let cloud,
-              let url = try? await cloud.attachmentURL(tripID: trip.id, attachmentID: file.id) else { return nil }
-        signedFileURLs[file.id] = (url, Date())
-        return url
+        if next != capabilities { capabilities = next }
     }
 
     func places(for dayID: UUID?) -> [PlaceRecord] {
@@ -615,7 +599,7 @@ final class TripDetailStore: ObservableObject {
 
     func load() async {
         guard let cloud else {
-            errorMessage = "The Wanderer server is not configured for this build."
+            errorMessage = APIError.notConfigured.message
             return
         }
         isLoading = true
@@ -1226,11 +1210,7 @@ final class TripDetailStore: ObservableObject {
         do {
             try await cloud.deleteReservation(tripID: trip.id, reservationID: reservation.id)
             reservations.removeAll { $0.id == reservation.id }
-            attachments = attachments.map { file in
-                var file = file
-                if file.reservationId == reservation.id { file.reservationId = nil }
-                return file
-            }
+            attachments.unlink(reservationID: reservation.id)
         } catch {
             errorMessage = "Couldn't remove that reservation: \(error.localizedDescription)"
         }
@@ -1325,11 +1305,7 @@ final class TripDetailStore: ObservableObject {
             expenses.removeAll { $0.id == expense.id }
             expenseSplits.removeAll { $0.expenseId == expense.id }
             // Receipts stay on the trip, unlinked, like the server.
-            attachments = attachments.map { file in
-                var file = file
-                if file.expenseId == expense.id { file.expenseId = nil }
-                return file
-            }
+            attachments.unlink(expenseID: expense.id)
         } catch {
             errorMessage = "Couldn't remove that expense: \(error.localizedDescription)"
         }

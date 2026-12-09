@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -82,6 +82,50 @@ test('help, version, guide and exit codes work offline', async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+test('session commands have their own help and flags; tokens sub-words are checked', async () => {
+  const login = (await run(['login', '--help'])).stdout;
+  assert.match(login, /^wanderer login \[--name NAME\]/);
+  assert.match(login, /--token-stdin/);
+  assert.doesNotMatch(login, /Tools \(wanderer COMMAND/);
+  const updates = (await run(['updates', '--help'])).stdout;
+  assert.match(updates, /^wanderer updates \[--since VALUE\]/);
+  assert.match(updates, /--limit VALUE +Most updates to return/);
+  assert.match(updates, /--interval MINUTES/);
+  assert.match((await run(['updates', '--watch', '--help'])).stdout, /^wanderer updates --watch/);
+  assert.match((await run(['help', 'mcp', 'install'])).stdout, /^wanderer mcp install --client/);
+  assert.match((await run(['visited', 'add', '--help'])).stdout, /--year VALUE +Year of the visit/);
+  assert.equal(JSON.parse((await run(['tokens', 'create', '--no-open', '--json'])).stdout).action, 'create');
+  assert.equal((await run(['tokens', 'mint'])).status, 2);
+  assert.equal((await run(['login', '--bogus'])).status, 2);
+  assert.equal((await run(['mcp', 'extra'])).status, 2);
+});
+
+test('updates --watch takes the updates flags and pages through has_more at once', async t => {
+  const { requests, env } = await fakeServer(t, ({ json }) => {
+    const first = !json.arguments.since;
+    return [200, {
+      updates: [{ id: first ? 'u1' : 'u2', created_at: '2026-12-08T10:00:00.000Z', summary: first ? 'one' : 'two\u001b[2J' }],
+      cursor: first ? 'c1' : 'c2',
+      has_more: first,
+    }];
+  });
+  const child = spawn(launcher, ['updates', '--watch', '--limit', '5', '--trip', 'Kyoto'], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } });
+  let stdout = '';
+  child.stdout.on('data', d => { stdout += d; });
+  t.after(() => child.kill());
+  for (let i = 0; i < 100 && stdout.split('\n').length < 3; i += 1) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(requests.map(r => r.json.arguments), [{ limit: 5, trip: 'Kyoto' }, { limit: 5, trip: 'Kyoto', since: 'c1' }]);
+  assert.match(stdout, /one/);
+  assert.doesNotMatch(stdout, /\u001b/);
+});
+
+test('terminal output drops control characters from server values', async () => {
+  const { human } = await import('../lib/format.mjs');
+  const text = human({ title: 'Trip\u001b]0;pwned\u0007', items: [{ name: 'a\u001b[31mb', note: 'x\u202ey' }] });
+  assert.doesNotMatch(text, /[\u001b\u0007\u202e]/);
+  assert.match(text, /Trip\]0;pwned/);
+});
+
 test('tool calls fill the default trip, upload local files first and send an Idempotency-Key on writes', async t => {
   const { requests, env } = await fakeServer(t, ({ url, json }) => {
     if (url === '/v1/cli' && json.name === 'trips_show') return [200, { id: 'trip-1', title: 'Kyoto' }];
@@ -146,26 +190,46 @@ test('login --token-stdin saves a verified token without it touching argv', asyn
 });
 
 test('the stdio bridge adds documents_read, answers it locally and uploads {path} files', async t => {
-  const { requests, env } = await fakeServer(t, ({ url, json }) => {
+  const { requests, env, dir } = await fakeServer(t, ({ url, json }) => {
     if (url === '/v1/cli') return [200, { id: 'trip-5' }];
     if (url.endsWith('/attachments')) return [201, { id: 'att-5' }];
     if (json.method === 'tools/list') return [200, { jsonrpc: '2.0', id: json.id, result: { tools: [{ name: 'trips_list' }] } }];
     if (json.method === 'notifications/initialized') return [202, undefined];
     return [200, { jsonrpc: '2.0', id: json.id, result: { content: [{ type: 'text', text: JSON.stringify(json.params.arguments) }] } }];
   });
+  // Paths from an assistant: an ordinary folder works; hidden folders, the
+  // CLI's own settings folder and non-document files are refused.
+  const files = join(dir, 'Documents');
+  await mkdir(join(files, '.secret'), { recursive: true });
+  await mkdir(join(dir, 'wanderer'), { recursive: true });
+  const hotel = join(files, 'hotel-confirmation.txt');
+  await copyFile(fixture('hotel-confirmation.txt'), hotel);
+  await copyFile(fixture('hotel-confirmation.txt'), join(files, '.secret', 'hotel.txt'));
+  await copyFile(fixture('hotel-confirmation.txt'), join(dir, 'wanderer', 'notes.txt'));
+  await writeFile(join(files, 'credentials.json'), '{}');
+  const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
   const lines = [
     { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     { jsonrpc: '2.0', method: 'notifications/initialized' },
-    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'documents_read', arguments: { path: fixture('hotel-confirmation.txt') } } },
-    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'files_add', arguments: { trip: 'Lisbon', file: { path: fixture('hotel-confirmation.txt') } } } },
+    call(2, 'documents_read', { path: hotel }),
+    call(3, 'files_add', { trip: 'Lisbon', file: { path: hotel } }),
+    call(4, 'documents_read', { path: join(files, '.secret', 'hotel.txt') }),
+    call(5, 'documents_read', { path: join(dir, 'wanderer', 'notes.txt') }),
+    call(6, 'files_add', { trip: 'Lisbon', file: { path: join(files, 'credentials.json') } }),
+    call(7, 'files_add', { trip: 'Lisbon', file: { path: '-' } }),
   ].map(line => JSON.stringify(line)).join('\n') + '\n';
   const result = await run(['mcp'], { env, input: lines });
   const replies = result.stdout.trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(replies.length, 3, result.stderr);
+  assert.equal(replies.length, 7, result.stderr);
   assert.deepEqual(replies[0].result.tools.map(t => t.name), ['trips_list', 'documents_read']);
   assert.equal(replies[1].result.structuredContent.candidates[0].confirmation_code, 'HS48213');
   assert.deepEqual(JSON.parse(replies[2].result.content[0].text), { trip: 'Lisbon', file: { attachment_id: 'att-5' } });
   assert.ok(requests.find(r => r.url === '/mcp' && r.json.params?.name === 'files_add').headers['idempotency-key']);
+  for (const [reply, pattern] of [[replies[3], /Hidden/], [replies[4], /settings folder/], [replies[5], /Only documents and images/], [replies[6], /Only a person/]]) {
+    assert.equal(reply.result.isError, true);
+    assert.match(reply.result.content[0].text, pattern);
+  }
+  assert.equal(requests.filter(r => r.url.endsWith('/attachments')).length, 1);
 });
 
 test('mcp install prints configs with absolute paths', async () => {

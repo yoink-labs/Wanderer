@@ -4,8 +4,8 @@
  * see: shared rows on trips they own or belong to, and their own private
  * bookings and stops. Hidden items in their personal layer are left out.
  */
-import { flightReference, type NormalizedFlight } from "./flights";
-import { ApiError } from "./http";
+import { flightReference, parseCached, readCaches } from "./flights";
+import { ApiError, normalizeId } from "./http";
 import { toLocal, validTimeZone, localDate, fromLocal } from "./time";
 
 interface FeedEnv {
@@ -29,11 +29,10 @@ interface VisibleReservation {
 }
 
 const MEMBER = `(t.owner_id = ?1 OR EXISTS (SELECT 1 FROM trip_members m WHERE m.trip_id = t.id AND m.user_id = ?1))`;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function tripFilter(env: FeedEnv, userId: string, raw: string | null): Promise<string | null> {
   if (!raw) return null;
-  const id = UUID.test(raw) ? raw.toLowerCase() : raw;
+  const id = normalizeId(raw);
   const row = await env.DB.prepare(`SELECT t.id FROM trips t WHERE t.id = ?2 AND ${MEMBER}`).bind(userId, id).first();
   if (!row) throw new ApiError(404, "trip_not_found", "That trip was not found.");
   return id;
@@ -80,16 +79,37 @@ export interface Update {
   created_at: string;
 }
 
-export async function updatesFor(env: FeedEnv, userId: string, url: URL): Promise<{ updates: Update[]; cursor: string | null }> {
+/** A cursor is `created_at|id` of the last update returned; a plain ISO time also works. */
+function parseSince(raw: string | null, fallback: number): { time: string; id: string | null } {
+  const [timePart, id] = (raw ?? "").split("|");
+  const time = raw ? Date.parse(timePart) : fallback;
+  if (!Number.isFinite(time)) throw new ApiError(400, "invalid_since", '"since" must be the cursor from the last call or an ISO time.');
+  return { time: new Date(time).toISOString(), id: raw && id !== undefined ? id : null };
+}
+
+const byTime = (a: Update, b: Update) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+
+/**
+ * Updates after `since`, oldest first, at most `limit` of them; returned
+ * newest first. `cursor` is the newest one returned, so passing it back as
+ * `since` resumes exactly after it, and `has_more` says another page is
+ * already waiting.
+ */
+export async function updatesFor(
+  env: FeedEnv,
+  userId: string,
+  url: URL,
+): Promise<{ updates: Update[]; cursor: string | null; has_more: boolean }> {
   const sinceRaw = url.searchParams.get("since");
-  const sinceTime = sinceRaw ? Date.parse(sinceRaw) : Date.now() - 7 * 86_400_000;
-  if (!Number.isFinite(sinceTime)) throw new ApiError(400, "invalid_since", '"since" must be an ISO time.');
-  const since = new Date(sinceTime).toISOString();
+  const since = parseSince(sinceRaw, Date.now() - 7 * 86_400_000);
+  const after = (update: Update) =>
+    update.created_at > since.time || (since.id !== null && update.created_at === since.time && update.id > since.id);
   const limit = clampInt(url.searchParams.get("limit"), 50, 1, 200);
   const trip = await tripFilter(env, userId, url.searchParams.get("trip"));
   const now = Date.now();
   const reservations = await visibleReservations(env, userId, trip);
   const updates: Update[] = [];
+  let truncated = false;
 
   // Flight changes recorded by the cron or an on-demand refresh.
   const byFlight = new Map<string, VisibleReservation[]>();
@@ -104,11 +124,12 @@ export async function updatesFor(env: FeedEnv, userId: string, url: URL): Promis
     const chunk = keys.slice(index, index + 80);
     const events = await env.DB.prepare(
       `SELECT id, cache_key, kind, summary, changes, created_at FROM flight_events
-        WHERE cache_key IN (${chunk.map(() => "?").join(", ")}) AND created_at > ?
-        ORDER BY created_at DESC LIMIT ?`,
+        WHERE cache_key IN (${chunk.map(() => "?").join(", ")}) AND created_at >= ?
+        ORDER BY created_at ASC, id ASC LIMIT ?`,
     )
-      .bind(...chunk, since, limit)
+      .bind(...chunk, since.time, limit + 1)
       .all<{ id: string; cache_key: string; kind: string; summary: string; changes: string; created_at: string }>();
+    if ((events.results ?? []).length > limit) truncated = true;
     for (const event of events.results ?? []) {
       for (const row of byFlight.get(event.cache_key) ?? []) {
         let changes: Update["changes"] = null;
@@ -137,47 +158,46 @@ export async function updatesFor(env: FeedEnv, userId: string, url: URL): Promis
   for (const row of reservations) {
     const start = row.start_at ? Date.parse(row.start_at) : NaN;
     if (Number.isFinite(start) && start > now && start - now <= 86_400_000) {
-      const created = new Date(Math.max(start - 86_400_000, Date.parse(row.created_at) || 0)).toISOString();
-      if (created > since) {
-        updates.push({
-          id: `starts:${row.id}:${row.start_at}`,
-          type: "starts_soon",
-          trip_id: row.trip_id,
-          trip_title: row.trip_title,
-          reservation_id: row.id,
-          title: row.title,
-          summary: `${row.title} starts ${toLocal(row.start_at, row.timezone)?.replace("T", " ")} (${validTimeZone(row.timezone)})`,
-          changes: null,
-          created_at: created,
-        });
-      }
+      updates.push({
+        id: `starts:${row.id}:${row.start_at}`,
+        type: "starts_soon",
+        trip_id: row.trip_id,
+        trip_title: row.trip_title,
+        reservation_id: row.id,
+        title: row.title,
+        summary: `${row.title} starts ${toLocal(row.start_at, row.timezone)?.replace("T", " ")} (${validTimeZone(row.timezone)})`,
+        changes: null,
+        created_at: new Date(Math.max(start - 86_400_000, Date.parse(row.created_at) || 0)).toISOString(),
+      });
     }
     if (row.type === "lodging" && row.end_at) {
       const zone = validTimeZone(row.timezone);
       const today = localDate(now, zone);
       if (toLocal(row.end_at, zone)?.slice(0, 10) === today && Date.parse(row.end_at) > now) {
         const dayStart = fromLocal(`${today}T00:00`, zone) ?? new Date(now).toISOString();
-        const created = new Date(Math.max(Date.parse(dayStart), Date.parse(row.created_at) || 0)).toISOString();
-        if (created > since) {
-          updates.push({
-            id: `checkout:${row.id}:${today}`,
-            type: "checkout",
-            trip_id: row.trip_id,
-            trip_title: row.trip_title,
-            reservation_id: row.id,
-            title: row.title,
-            summary: `Check out of ${row.title} today by ${toLocal(row.end_at, zone)?.slice(11, 16)}`,
-            changes: null,
-            created_at: created,
-          });
-        }
+        updates.push({
+          id: `checkout:${row.id}:${today}`,
+          type: "checkout",
+          trip_id: row.trip_id,
+          trip_title: row.trip_title,
+          reservation_id: row.id,
+          title: row.title,
+          summary: `Check out of ${row.title} today by ${toLocal(row.end_at, zone)?.slice(11, 16)}`,
+          changes: null,
+          created_at: new Date(Math.max(Date.parse(dayStart), Date.parse(row.created_at) || 0)).toISOString(),
+        });
       }
     }
   }
 
-  updates.sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const page = updates.slice(0, limit);
-  return { updates: page, cursor: page[0]?.created_at ?? (sinceRaw ? since : null) };
+  const pending = updates.filter(after).sort(byTime);
+  const page = pending.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    updates: page.reverse(),
+    cursor: last ? `${last.created_at}|${last.id}` : sinceRaw,
+    has_more: page.length > 0 && (pending.length > limit || truncated),
+  };
 }
 
 export interface AgendaItem {
@@ -208,6 +228,13 @@ export async function agendaFor(env: FeedEnv, userId: string, url: URL): Promise
   };
   const items: AgendaItem[] = [];
   const reservations = await visibleReservations(env, userId, trip);
+  const cache = await readCaches(
+    env,
+    reservations.flatMap((row) => {
+      const reference = row.type === "flight" ? flightReference(row) : null;
+      return reference ? [`${reference.number}:${reference.date}`] : [];
+    }),
+  );
   const base = (row: VisibleReservation) => ({
     trip_id: row.trip_id,
     trip_title: row.trip_title,
@@ -224,15 +251,8 @@ export async function agendaFor(env: FeedEnv, userId: string, url: URL): Promise
       if (!inWindow(at)) continue;
       let flight: AgendaItem["flight"] = null;
       if (reference) {
-        const cached = await env.DB.prepare("SELECT payload, fetched_at FROM flight_cache WHERE cache_key = ?")
-          .bind(`${reference.number}:${reference.date}`)
-          .first<{ payload: string; fetched_at: string }>();
-        let status: NormalizedFlight | null = null;
-        try {
-          status = cached ? (JSON.parse(cached.payload) as NormalizedFlight) : null;
-        } catch {
-          status = null;
-        }
+        const cached = cache.get(`${reference.number}:${reference.date}`);
+        const status = cached ? parseCached(cached) : null;
         flight = {
           number: reference.number,
           date: reference.date,
@@ -241,7 +261,7 @@ export async function agendaFor(env: FeedEnv, userId: string, url: URL): Promise
           departure_gate: status?.departure.gate ?? null,
           departure_terminal: status?.departure.terminal ?? null,
           delay_minutes: status?.departure.delay_minutes ?? null,
-          fetched_at: cached?.fetched_at ?? null,
+          fetched_at: status ? cached!.fetched_at : null,
         };
       }
       items.push({ ...base(row), kind: "flight", at: at!, local: toLocal(at, row.timezone), title: row.title, location: row.start_location, flight });

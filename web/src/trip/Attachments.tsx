@@ -2,6 +2,7 @@ import { ExternalLink, FileText, Image as ImageIcon, LoaderCircle, Paperclip, Tr
 import { useRef, useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
+import { shortInstant } from "../lib/dates";
 import type { Attachment, AttachmentKind, AttachmentLinks } from "../types";
 import type { TripStore } from "./useTripStore";
 
@@ -28,15 +29,14 @@ export function formatBytes(size: number | null | undefined): string {
   return `${(size / 1_000_000).toFixed(1)} MB`;
 }
 
-/** "Dec 8" for an ISO instant, in the viewer's own timezone. */
-export function shortDate(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
-}
-
-export const FILE_ACCEPT = "image/*,application/pdf,.pdf,.eml,.html,.ics,.pkpass,.txt,.md";
+/**
+ * Photos, PDFs and booking documents. Not `image/*` (that admits SVG) and no
+ * HTML: files the browser would run as a page don't belong in the picker.
+ */
+export const FILE_ACCEPT = [
+  "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif", ".heic", ".heif",
+  "application/pdf", ".pdf", ".eml", ".ics", ".pkpass", ".txt", ".md",
+].join(",");
 
 /** A button that opens the system file picker. Keyboard reachable, unlike a bare label. */
 export function FilePickerButton({
@@ -120,7 +120,7 @@ export function FileRows({
           <span className="file-row__copy">
             <strong>{file.name}</strong>
             <small>
-              {[showKind ? kindLabel(file.kind) : null, formatBytes(file.size_bytes), shortDate(file.created_at)]
+              {[showKind ? kindLabel(file.kind) : null, formatBytes(file.size_bytes), shortInstant(file.created_at)]
                 .filter(Boolean)
                 .join(" · ")}
             </small>
