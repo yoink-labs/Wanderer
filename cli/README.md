@@ -1,0 +1,223 @@
+# Wanderer CLI and MCP
+
+Run a whole Wanderer trip from a terminal or an AI assistant: itinerary,
+bookings and their files, receipts and expenses, flights and updates. The same
+tools are available three ways:
+
+- `wanderer …` commands (people and scripts)
+- `wanderer mcp`, a local stdio MCP server (Claude Desktop, Claude Code, Cursor, Codex)
+- the remote MCP endpoint `https://wanderer-api.yoinklabs.dev/mcp` (any MCP client
+  that can send a bearer token, including a Grok bot)
+
+The CLI has zero npm dependencies and needs Node 22.18+ on macOS or Linux.
+Documents are parsed on your computer; nothing is sent to an AI service by
+Wanderer.
+
+## Install
+
+```sh
+brew install yoink-labs/tap/wanderer
+# or, anywhere with Node:
+npm install -g https://github.com/yoink-labs/Wanderer/releases/latest/download/wanderer-cli.tgz
+# or, without sudo (installs to ~/.local, verifies the SHA-256):
+curl -fsSL https://raw.githubusercontent.com/yoink-labs/Wanderer/main/cli/install.sh | sh
+```
+
+`WANDERER_VERSION=0.1.0` pins a version for `install.sh`. Optional tools:
+`pdftotext` (PDF documents: `brew install poppler` or
+`apt-get install -y poppler-utils`); on macOS `sips` converts HEIC photos and
+`osascript` shows notifications. `wanderer doctor` reports what is missing.
+
+## Sign in
+
+```sh
+wanderer login                # shows a code; approve it at wanderer.yoinklabs.dev/ai or in the iPhone app
+wanderer login --read-only    # this computer can only read
+wanderer login --no-open      # do not open a browser (SSH, servers)
+wanderer auth status
+wanderer logout --yes         # revokes the token on the server too
+```
+
+Bots use a **bot token** made in the app (web `/ai` or iPhone → Profile →
+Connected computers & AI → Create bot token). It is shown once. Pass it as
+`WANDERER_TOKEN=wnd_…` (nothing is written to disk) or save it with
+`wanderer login --token-stdin` (it is read from stdin, never from a flag, so it
+stays out of shell history and process lists). A token can be read-only or
+read/write. No token can approve computers, create or revoke tokens, or delete
+the account; `wanderer tokens` opens the web page for that.
+
+Credentials live in `~/.config/wanderer/credentials.json` (mode 0600, bound to
+the server that issued them). `WANDERER_API_URL` points at another server
+(default `https://wanderer-api.yoinklabs.dev`).
+
+## Run it from a bot's VM
+
+Headless, no browser, no Homebrew, no prompts:
+
+```sh
+# 1. Node 22.18+ (example for Debian/Ubuntu; any method works)
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs
+# optional: PDFs
+sudo apt-get install -y poppler-utils
+
+# 2. Install the CLI for this user
+curl -fsSL https://raw.githubusercontent.com/yoink-labs/Wanderer/main/cli/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+
+# 3. Give it the bot token the owner created at wanderer.yoinklabs.dev/ai
+export WANDERER_TOKEN=wnd_...            # or: printf %s "$TOKEN" | wanderer login --token-stdin
+
+# 4. Check and learn
+wanderer doctor --json
+wanderer guide
+wanderer trips list --json
+```
+
+Every command prints JSON when stdout is not a terminal (or with `--json`),
+writes errors to stderr and exits 0 ok, 1 error, 2 usage, 3 not signed in.
+Destructive commands return a preview and need `--yes`; any write accepts
+`--dry_run`. An ambiguous name exits 1 with `candidates` in the JSON error.
+
+## Everyday use
+
+```sh
+wanderer trips list --when upcoming
+wanderer use "Japan"                       # default trip (WANDERER_TRIP overrides)
+wanderer trips context                     # days, stops, bookings, money, checklist in one call
+wanderer places add --name "Senso-ji" --day 2 --time 09:30 --lookup
+wanderer places move --place "Senso-ji" --day 3 --position 1
+wanderer reservations add --type lodging --title "Hotel Gion" --start 2026-12-01T15:00 --end 2026-12-04T11:00 --file booking.pdf
+wanderer flights track --number JL123 --date 2026-12-01
+wanderer expenses add --title Dinner --amount 84.20 --with me --with maya --file receipt.heic
+wanderer balances
+wanderer settle up --from maya --to me --amount 42.10
+wanderer trips export --format ics --out japan.ics
+wanderer places remove --place "Senso-ji" --yes
+```
+
+References take names: trips (title, id prefix or `next`), days (`2`, `day 2`,
+`2026-12-02` or the day title), stops, bookings (title, confirmation code or
+flight number), expenses, files, lists, and members (`me`, a name or an email).
+Times like `2026-12-20T14:30` are in the trip's timezone; an ISO time with `Z`
+or an offset is used as is. Results show both `start_at` (UTC) and
+`start_local`.
+
+Flags: repeat list flags (`--with maya --with alex`, `--file a.jpg --file b.pdf`)
+or pass JSON (`--with '["maya","alex"]'`). `--json-input FILE` (or `-` for
+stdin) passes all arguments as one JSON object. `--file -` reads a file from
+stdin.
+
+### Command groups
+
+Run `wanderer --help` for the full list and `wanderer COMMAND --help` for flags.
+
+| Group | Commands |
+| --- | --- |
+| Session | `whoami`, `profile show`, `profile update` |
+| Trips | `trips list/show/context/create/update/delete/export` |
+| Days | `days list/add/update/remove` |
+| Stops | `places search/list/add/update/move/visit/remove`, `lists list/create/delete` |
+| Bookings | `reservations list/show/add/update/remove/import` |
+| Flights | `flights status/list/track` |
+| Money | `expenses list/show/add/update/remove`, `balances`, `settle up`, `settlements list`, `budget show/set`, `spend summary` |
+| Files | `files list/add/update/get/remove`, `receipts add/list` |
+| Checklist, notes | `checklist list/add/check/remove`, `notes show/set` |
+| People | `members list`, `invites list/create/revoke`, `share link` |
+| Only you | `personal list/hide/override/restore` |
+| Guides, history | `guides search/show/copy`, `visited list/add/remove` |
+| Feed | `updates`, `updates --watch [--notify]`, `agenda` |
+| Batch | `apply` (up to 25 steps; `"$1.id"` refers to step 1's result) |
+| Local | `documents parse`, `documents import`, `documents read` |
+
+## Booking documents
+
+```sh
+wanderer documents parse confirmation.eml           # text + candidate bookings with confidence and evidence
+wanderer documents parse booking.pdf --text         # only the text, to pipe to a model
+wanderer documents import confirmation.eml          # preview: what would be created, what is a duplicate
+wanderer documents import confirmation.eml --yes    # upload the file and create the bookings
+wanderer documents import scan.jpg --items '[{"type":"lodging","title":"Hotel Gion","start":"2026-12-01T15:00"}]' --yes
+```
+
+Parsing is local and offline. Supported: PDF (`pdftotext`), `.eml` (JSON-LD
+first, then text), `.html`, `.ics`, Apple Wallet `.pkpass`, `.txt`/`.md`.
+schema.org reservations (flight, lodging, car, train, restaurant, event) are
+read exactly; otherwise heuristics find flight numbers near airport codes and
+dates, confirmation codes, check-in/out and pick-up/drop-off pairs, and
+totals. Low-confidence candidates are shown but only imported with
+`--include-low`. Images are not OCRed: an assistant that can see the photo
+fills in `--items`. Duplicates (same confirmation code, same flight and date,
+or same title and start) are skipped.
+
+## MCP
+
+### Local (stdio)
+
+```sh
+wanderer mcp install --client claude        # prints the Claude Desktop config; --write merges it
+wanderer mcp install --client claude-code   # prints the `claude mcp add` command
+wanderer mcp install --client cursor --write
+wanderer mcp install --client codex --write
+```
+
+The local server adds `documents_read` (parse a file on this computer) and
+accepts `{"path": "..."}` for any file argument; the file is uploaded through
+the API first.
+
+### Remote
+
+Server URL `https://wanderer-api.yoinklabs.dev/mcp`, header
+`Authorization: Bearer wnd_…` (a bot token). Streamable HTTP, stateless, JSON
+responses. Files are passed as `{"content_base64": …, "name": …}` (up to 4 MiB)
+or `{"url": "https://…"}` (public https only, up to 10 MB, PDF/images/text
+types).
+
+Grok (xAI API, remote MCP tool; field names per
+[docs.grok.com → Remote MCP tools](https://docs.grok.com/docs/guides/tools/remote-mcp-tools),
+checked December 2026). `authorization` becomes the Authorization header;
+Wanderer accepts the token with or without `Bearer `:
+
+```json
+{
+  "type": "mcp",
+  "server_url": "https://wanderer-api.yoinklabs.dev/mcp",
+  "server_label": "wanderer",
+  "server_description": "The user's Wanderer trips: itinerary, bookings, files, expenses, flights and updates",
+  "authorization": "wnd_…"
+}
+```
+
+A JSON-config client:
+
+```json
+{ "mcpServers": { "wanderer": { "url": "https://wanderer-api.yoinklabs.dev/mcp", "headers": { "Authorization": "Bearer wnd_…" } } } }
+```
+
+The server's `initialize` result carries short instructions, so a model knows
+the workflow: start with `trips_list` / `trips_context`, use names, use
+`apply` for multi-step edits, confirm destructive previews with `yes` +
+`revision`, file booking documents with `reservations_import`, and poll
+`updates` with the returned cursor.
+
+## Keeping someone up to date
+
+The API checks flights departing in the next two days every 30 minutes (within
+the free AeroDataBox budget) and records changes: delays, gate and terminal
+changes, cancellations, diversions and landings. `wanderer updates` (or the
+`updates` tool) returns them with bookings starting within 24 hours and
+check-outs today. `wanderer updates --watch --notify` polls every five minutes.
+A bot polls `updates` with `since` = the last `cursor`. Server push (APNs) and
+email alerts are not built yet.
+
+## Develop
+
+```sh
+node --test cli/test/*.test.mjs
+WANDERER_API_URL=http://127.0.0.1:8787 cli/bin/wanderer --help
+```
+
+Releases: bump `cli/release/version.json` and `cli/package.json` together and
+merge to `main`; `.github/workflows/wanderer-cli-release.yml` tags
+`wanderer-cli-vX.Y.Z`, publishes `wanderer-cli-X.Y.Z.tgz`, `wanderer-cli.tgz`
+and their `.sha256` files on the Wanderer release, and updates the
+`yoink-labs/tap/wanderer` formula (needs the `HOMEBREW_TAP_TOKEN` repo secret).

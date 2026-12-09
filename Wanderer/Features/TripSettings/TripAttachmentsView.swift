@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 
 struct TripAttachmentsView: View {
     let trip: Trip
+    /// The open trip: its bookings and expenses are what files link to, and
+    /// it re-reads its own file list when this sheet closes.
+    @ObservedObject var detailStore: TripDetailStore
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -17,6 +20,7 @@ struct TripAttachmentsView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var showPhotos = false
     @State private var previewURL: URL?
+    @State private var kindFilter: AttachmentKind?
     @AppStorage("wanderer.isGuest") private var isGuest = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -45,8 +49,11 @@ struct TripAttachmentsView: View {
                             showImporter = true
                         }
                     } else {
+                        if showsKindFilter {
+                            kindFilterRow
+                        }
                         LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(store.attachments) { attachment in
+                            ForEach(filteredAttachments) { attachment in
                                 tile(attachment)
                             }
                         }
@@ -116,6 +123,12 @@ struct TripAttachmentsView: View {
             .task {
                 await store.load(tripID: trip.id)
                 didLoad = true
+            }
+            .onDisappear {
+                Task { await detailStore.refreshAttachments() }
+            }
+            .onChange(of: store.attachments.map(\.kind)) { _, kinds in
+                if let kindFilter, !kinds.contains(kindFilter) { self.kindFilter = nil }
             }
             .overlay {
                 if store.isUploading {
@@ -188,7 +201,15 @@ struct TripAttachmentsView: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2, reservesSpace: !dynamicTypeSize.isAccessibilitySize)
                         .truncationMode(.middle)
                         .multilineTextAlignment(.leading)
-                    Text(attachment.sizeLabel)
+                    if supportsLinks, let linked = linkedLabel(for: attachment) {
+                        Label(linked.text, systemImage: linked.icon)
+                            .font(.ligga(.caption, weight: .medium))
+                            .foregroundStyle(WandererTheme.ink)
+                            .lineLimit(2)
+                    }
+                    Text(supportsLinks
+                         ? [attachment.kind.title, attachment.sizeLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+                         : attachment.sizeLabel)
                         .font(.ligga(.caption))
                         .monospacedDigit()
                         .foregroundStyle(WandererTheme.muted)
@@ -203,7 +224,7 @@ struct TripAttachmentsView: View {
         .buttonStyle(.liggaPressable)
         .disabled(url == nil)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(attachment.name), \(metaLine(for: attachment))")
+        .accessibilityLabel(accessibilityLabel(for: attachment))
         .accessibilityHint(url == nil ? "Not available right now" : "Opens the file")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Delete") { pendingDelete = attachment }
@@ -218,12 +239,150 @@ struct TripAttachmentsView: View {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
             }
+            if supportsLinks {
+                kindMenu(for: attachment)
+                linkMenu(for: attachment)
+            }
             Button(role: .destructive) {
                 pendingDelete = attachment
             } label: {
                 Label("Delete", systemImage: "trash")
             }
         }
+    }
+
+    // MARK: - Kinds and links
+
+    /// Older servers return no `kind`; then the file is just a file.
+    private var supportsLinks: Bool {
+        detailStore.supportsLinkedFiles || store.attachments.contains { $0.kindRaw != nil }
+    }
+
+    private var presentKinds: [AttachmentKind] {
+        let kinds = Set(store.attachments.map(\.kind))
+        return AttachmentKind.allCases.filter { kinds.contains($0) }
+    }
+
+    private var showsKindFilter: Bool {
+        supportsLinks && presentKinds.count > 1
+    }
+
+    private var filteredAttachments: [AttachmentRecord] {
+        guard let kindFilter, showsKindFilter else { return store.attachments }
+        return store.attachments.filter { $0.kind == kindFilter }
+    }
+
+    private var kindFilterRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                TripToolFilterChip(title: "All", isSelected: kindFilter == nil) {
+                    kindFilter = nil
+                }
+                ForEach(presentKinds) { kind in
+                    TripToolFilterChip(
+                        title: "\(kind.title) · \(store.attachments.filter { $0.kind == kind }.count)",
+                        icon: kind.icon,
+                        isSelected: kindFilter == kind
+                    ) {
+                        kindFilter = kindFilter == kind ? nil : kind
+                    }
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: kindFilter)
+    }
+
+    /// What the file belongs to: a booking or an expense.
+    private func linkedLabel(for attachment: AttachmentRecord) -> (text: String, icon: String)? {
+        if let id = attachment.reservationId {
+            let reservation = detailStore.reservations.first { $0.id == id }
+            return (reservation?.title ?? "A booking", reservation?.type.icon ?? "ticket")
+        }
+        if let id = attachment.expenseId {
+            let expense = detailStore.expenses.first { $0.id == id }
+            return (expense?.title ?? "An expense", "creditcard")
+        }
+        return nil
+    }
+
+    private func accessibilityLabel(for attachment: AttachmentRecord) -> String {
+        var parts = [attachment.name]
+        if supportsLinks {
+            parts.append(attachment.kind.title)
+            if let linked = linkedLabel(for: attachment) { parts.append("linked to \(linked.text)") }
+        }
+        let meta = metaLine(for: attachment)
+        if !meta.isEmpty { parts.append(meta) }
+        return parts.joined(separator: ", ")
+    }
+
+    private func kindMenu(for attachment: AttachmentRecord) -> some View {
+        Menu {
+            ForEach(AttachmentKind.allCases) { kind in
+                Button {
+                    Task { await store.update(attachment, body: ["kind": .string(kind.rawValue)]) }
+                } label: {
+                    if kind == attachment.kind {
+                        Label(kind.title, systemImage: "checkmark")
+                    } else {
+                        Text(kind.title)
+                    }
+                }
+            }
+        } label: {
+            Label("Kind", systemImage: "tag")
+        }
+    }
+
+    /// Link to one booking or expense, or to nothing. One link at a time.
+    private func linkMenu(for attachment: AttachmentRecord) -> some View {
+        let unlinked = attachment.reservationId == nil && attachment.expenseId == nil
+        return Menu {
+            Button {
+                relink(attachment, reservation: nil, expense: nil)
+            } label: {
+                if unlinked {
+                    Label("Not linked", systemImage: "checkmark")
+                } else {
+                    Text("Not linked")
+                }
+            }
+            if !detailStore.reservations.isEmpty {
+                Section("Bookings") {
+                    ForEach(detailStore.reservations) { reservation in
+                        Button {
+                            relink(attachment, reservation: reservation.id, expense: nil)
+                        } label: {
+                            Label(reservation.title, systemImage: attachment.reservationId == reservation.id ? "checkmark" : reservation.type.icon)
+                        }
+                    }
+                }
+            }
+            if !detailStore.expenses.isEmpty {
+                Section("Expenses") {
+                    ForEach(detailStore.expenses) { expense in
+                        Button {
+                            relink(attachment, reservation: nil, expense: expense.id)
+                        } label: {
+                            Label(expense.title, systemImage: attachment.expenseId == expense.id ? "checkmark" : expense.category.icon)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label("Link to", systemImage: "link")
+        }
+    }
+
+    private func relink(_ attachment: AttachmentRecord, reservation: UUID?, expense: UUID?) {
+        var body: [String: JSONValue] = [
+            "reservation_id": .optional(reservation.map { $0.uuidString.lowercased() }),
+            "expense_id": .optional(expense.map { $0.uuidString.lowercased() })
+        ]
+        // A file moved onto an expense is a receipt unless it was filed as
+        // something more specific.
+        if expense != nil, attachment.kind == .document { body["kind"] = .string(AttachmentKind.receipt.rawValue) }
+        Task { await store.update(attachment, body: body) }
     }
 
     /// Device files open in Quick Look in place; account files open their
@@ -299,15 +458,16 @@ struct TripAttachmentsView: View {
 }
 
 #Preview {
-    TripAttachmentsView(trip: Trip.samples[0])
+    TripAttachmentsView(trip: Trip.samples[0], detailStore: TripDetailStore(trip: Trip.samples[0]))
 }
 
 /// Thumbnail for a file tile: Quick Look for files on the device, the image
 /// itself for remote photos, and a large glyph otherwise.
-private struct FileThumbnail: View {
+struct FileThumbnail: View {
     let url: URL?
     let glyph: String
     let isImage: Bool
+    var glyphSize: CGFloat = 34
 
     @State private var image: UIImage?
     @Environment(\.displayScale) private var displayScale
@@ -351,7 +511,7 @@ private struct FileThumbnail: View {
 
     private var placeholder: some View {
         Image(systemName: glyph)
-            .font(.system(size: 34, weight: .semibold))
+            .font(.system(size: glyphSize, weight: .semibold))
             .foregroundStyle(WandererTheme.muted)
     }
 }

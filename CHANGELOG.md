@@ -11,6 +11,29 @@ is noted next to each release.
 
 ### Added
 
+- CLI and MCP: the `wanderer` command line (`cli/`, zero dependencies, macOS
+  and Linux) and MCP access, local (`wanderer mcp`) and remote
+  (`https://wanderer-api.yoinklabs.dev/mcp`). 76 tools cover trips, days,
+  stops, bookings, flights, expenses, receipts, files, checklist, notes,
+  people, the private layer, guides, history, updates and an `apply` batch.
+  References accept names, destructive changes preview first, writes accept
+  `dry_run` and every write carries an Idempotency-Key. Install with
+  Homebrew, `npm install -g` from the release tarball, or `cli/install.sh`.
+- API: device-code login and bot tokens (`wnd_`, read or write scope;
+  tokens can never manage tokens or delete the account), `/v1/cli`, `/mcp`,
+  file links on attachments (booking, expense, stop, kind, note) with
+  `PATCH /v1/trips/:id/attachments/:id` and filters, attachments in the
+  bundle, `POST /v1/trips/:id/reservations/import` with duplicate detection,
+  `GET /v1/updates`, `GET /v1/agenda`, a trip `budget`, and expense split
+  replacement on PATCH. Needs D1 migration `0007_cli_and_trip_records.sql`.
+- Flight watch: a 30-minute Cron Trigger refreshes flights departing in the
+  next two days within the free AeroDataBox budget and records delays, gate
+  and terminal changes, cancellations, diversions and landings.
+- Booking documents are parsed on your computer (PDF, email, HTML, ICS,
+  Apple Wallet passes, text); nothing goes to a cloud AI.
+- The API answers on `wanderer-api.yoinklabs.dev` as well as
+  `api.yoinklabs.dev` (live after the next Worker deploy).
+
 - iOS: a pink heart "Tip the devs" button in the Home top bar, for guests and
   signed-in users on every screen size. It opens the optional tip jar, now
   titled "Tip the devs" (the Profile row too). Tips unlock nothing.

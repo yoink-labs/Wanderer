@@ -10,6 +10,7 @@ import {
   MapPin,
   MoreHorizontal,
   NotebookPen,
+  Paperclip,
   Pencil,
   Plus,
   Printer,
@@ -46,6 +47,7 @@ import { money, plural, summaryName } from "../lib/format";
 import { BookingsView } from "../trip/BookingsView";
 import { BudgetView } from "../trip/BudgetView";
 import { ChecklistView } from "../trip/ChecklistView";
+import { FilesView } from "../trip/FilesView";
 import { OverviewPane } from "../trip/OverviewPane";
 import { PlaceDetail } from "../trip/PlaceDetail";
 import { ItineraryPane } from "../trip/ItineraryPane";
@@ -65,6 +67,7 @@ const TOOLS = new Set([
   "budget",
   "checklist",
   "notes",
+  "files",
   "share",
 ]);
 
@@ -75,6 +78,8 @@ const TABS = [
   { id: "budget", label: "Budget", icon: Wallet },
   { id: "checklist", label: "Checklist", icon: ListChecks },
   { id: "notes", label: "Notes", icon: NotebookPen },
+  // Shown only when the trip can hold files (signed in, Worker supports it).
+  { id: "files", label: "Files", icon: Paperclip },
 ];
 
 const CURRENCIES = [
@@ -349,7 +354,7 @@ export default function TripWorkspace() {
 
         <nav className="trip-tabs page-shell" aria-label="Trip sections">
           <div className="trip-tabs__scroll">
-            {TABS.map((tab) => {
+            {TABS.filter((tab) => tab.id !== "files" || store.filesAvailable || tool === "files").map((tab) => {
               const Icon = tab.icon;
               const to =
                 tab.id === "overview"
@@ -538,6 +543,7 @@ export default function TripWorkspace() {
           {tool === "budget" && <BudgetView store={store} />}
           {tool === "checklist" && <ChecklistView store={store} />}
           {tool === "notes" && <NotesView store={store} />}
+          {tool === "files" && <FilesView store={store} />}
           {tool === "share" && <ShareView store={store} />}
         </div>
         <div className="planner-map">

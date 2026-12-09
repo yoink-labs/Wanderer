@@ -113,6 +113,10 @@ struct APIError: LocalizedError, Equatable {
     }
 
     var isOffline: Bool { code == "offline" }
+
+    /// A route this server does not have yet (or a record that is gone).
+    /// New features hide themselves quietly on this.
+    var isNotFound: Bool { status == 404 }
 }
 
 protocol URLSessioning: Sendable {
@@ -502,18 +506,32 @@ struct WandererAPI: Sendable {
         try await send("GET", "/v1/trips/\(tripID.uuidString)/attachments")
     }
 
+    /// Uploads a trip file. Links and kind travel as headers; servers older
+    /// than the CLI release ignore them and store an unlinked document.
     func uploadAttachment(
         tripID: UUID,
         data: Data,
         fileName: String,
-        mimeType: String
+        mimeType: String,
+        reservationID: UUID? = nil,
+        expenseID: UUID? = nil,
+        kind: AttachmentKind? = nil
     ) async throws -> AttachmentRecord {
-        try await upload(
+        var headers = ["x-file-name": fileName]
+        if let reservationID { headers["x-reservation-id"] = reservationID.uuidString.lowercased() }
+        if let expenseID { headers["x-expense-id"] = expenseID.uuidString.lowercased() }
+        if let kind { headers["x-kind"] = kind.rawValue }
+        return try await upload(
             "/v1/trips/\(tripID.uuidString)/attachments",
             data: data,
             contentType: mimeType,
-            extraHeaders: ["x-file-name": fileName]
+            extraHeaders: headers
         )
+    }
+
+    /// Relinks a file or changes its kind. Send `.null` to clear a link.
+    func updateAttachment(tripID: UUID, attachmentID: UUID, body: [String: JSONValue]) async throws -> AttachmentRecord {
+        try await send("PATCH", "/v1/trips/\(tripID.uuidString)/attachments/\(attachmentID.uuidString)", body: body)
     }
 
     func attachmentURL(tripID: UUID, attachmentID: UUID) async throws -> URL {
@@ -530,6 +548,43 @@ struct WandererAPI: Sendable {
 
     func deleteAttachment(tripID: UUID, attachmentID: UUID) async throws {
         try await sendEmpty("DELETE", "/v1/trips/\(tripID.uuidString)/attachments/\(attachmentID.uuidString)")
+    }
+
+    // MARK: - Updates feed
+
+    /// Flight changes and upcoming items the caller can see. A 404 means the
+    /// server predates the feed.
+    func updates(tripID: UUID?, since: String? = nil, limit: Int = 50) async throws -> TripUpdatesEnvelope {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let tripID { query.append(URLQueryItem(name: "trip", value: tripID.uuidString.lowercased())) }
+        if let since { query.append(URLQueryItem(name: "since", value: since)) }
+        return try await send("GET", "/v1/updates", query: query)
+    }
+
+    // MARK: - Connected computers (Clerk session only)
+
+    func reviewDevice(code: String) async throws -> DeviceReviewRecord {
+        try await send("POST", "/v1/device/review", body: ["code": .string(code)])
+    }
+
+    func approveDevice(code: String) async throws -> DeviceReviewRecord {
+        try await send("POST", "/v1/device/approve", body: ["code": .string(code)], idempotent: true)
+    }
+
+    func deviceTokens() async throws -> [DeviceTokenRecord] {
+        try await send("GET", "/v1/device/tokens")
+    }
+
+    func createBotToken(name: String, readOnly: Bool) async throws -> CreatedBotToken {
+        try await send("POST", "/v1/device/tokens", body: [
+            "name": .string(name),
+            "scope": .string(readOnly ? "read" : "write")
+        ], idempotent: true)
+    }
+
+    func revokeDeviceToken(id: String) async throws {
+        struct Payload: Decodable { let revoked: Bool? }
+        let _: Payload = try await send("POST", "/v1/device/revoke", body: ["id": .string(id)], idempotent: true)
     }
 
     // MARK: - Guides / visited

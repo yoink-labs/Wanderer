@@ -1,4 +1,4 @@
-import { Check, LoaderCircle } from "lucide-react";
+import { Check, FileText, LoaderCircle, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
@@ -6,7 +6,8 @@ import { categoryLabels, money, summaryName } from "../lib/format";
 import { equalShares, roundMoney } from "../lib/money";
 import { todayKey } from "../lib/dates";
 import type { ExpenseCategory, SplitMode } from "../types";
-import type { TripStore } from "./useTripStore";
+import { FilePickerButton, formatBytes, uploadAll } from "./Attachments";
+import { UPLOAD_LIMIT_BYTES, type TripStore } from "./useTripStore";
 
 const CATEGORIES: ExpenseCategory[] = ["food", "lodging", "transport", "activities", "shopping", "other"];
 
@@ -24,6 +25,7 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
   const [exactAmounts, setExactAmounts] = useState<Record<string, string>>({});
   const [spentAt, setSpentAt] = useState(todayKey());
   const [notes, setNotes] = useState("");
+  const [receipts, setReceipts] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +40,7 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
     setExactAmounts({});
     setSpentAt(todayKey());
     setNotes("");
+    setReceipts([]);
     setError(null);
   }, [open, currentUserId, members.map((member) => member.user_id).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -85,9 +88,14 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
     } else {
       splits = equalShares(total, participants);
     }
+    const tooLarge = receipts.find((file) => file.size > UPLOAD_LIMIT_BYTES);
+    if (tooLarge) {
+      setError(`${tooLarge.name} is larger than 10 MB.`);
+      return;
+    }
     setSaving(true);
     try {
-      await store.addExpense({
+      const created = await store.addExpense({
         title: title.trim(),
         amount: roundMoney(total),
         currency,
@@ -99,7 +107,16 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
         notes: notes.trim() || null,
         splits,
       });
-      toast("Expense added", "success");
+      if (created && receipts.length) {
+        const result = await uploadAll(store, receipts, { expense_id: created.id, kind: "receipt" });
+        if (result.failed.length) {
+          toast(`Expense added, but a receipt didn't upload. ${result.failed.join(" ")}`, "error");
+        } else {
+          toast(receipts.length === 1 ? "Expense added with its receipt" : `Expense added with ${receipts.length} receipts`, "success");
+        }
+      } else {
+        toast("Expense added", "success");
+      }
       onClose();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Couldn't add this expense.");
@@ -219,6 +236,42 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
           <span className="field__label">Notes <span className="field__optional">optional</span></span>
           <input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Cash, shared taxi, who had the extra glass…" />
         </label>
+
+        {store.filesAvailable && (
+          <div className="field">
+            <span className="field__label">Receipt <span className="field__optional">optional</span></span>
+            {receipts.length > 0 && (
+              <ul className="file-rows file-rows--pending">
+                {receipts.map((file, index) => (
+                  <li className="file-row" key={`${file.name}-${index}`}>
+                    <span className="file-row__icon" aria-hidden="true"><FileText size={16} /></span>
+                    <span className="file-row__copy">
+                      <strong>{file.name}</strong>
+                      <small>{formatBytes(file.size)}</small>
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-button icon-button--quiet"
+                      onClick={() => setReceipts((current) => current.filter((_, position) => position !== index))}
+                      aria-label={`Don't attach ${file.name}`}
+                      title="Remove"
+                    >
+                      <X size={15} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div>
+              <FilePickerButton
+                onPick={(picked) => setReceipts((current) => [...current, ...picked])}
+                label={receipts.length ? "Add another" : "Attach receipt"}
+                disabled={saving || !store.canWrite}
+              />
+            </div>
+            <span className="field__hint">A photo or PDF of the bill, up to 10 MB. It uploads when you add the expense.</span>
+          </div>
+        )}
 
         {error && <p className="form-error" role="alert">{error}</p>}
         {store.offline && <p className="form-error">You're offline. Reconnect to add an expense.</p>}

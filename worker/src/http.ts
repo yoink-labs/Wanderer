@@ -3,11 +3,14 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Extra fields merged into the error body, e.g. `candidates` for an ambiguous name. */
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 

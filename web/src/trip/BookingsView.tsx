@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarDays, EyeOff, Pencil, Plane, Plus, RotateCcw, Ticket, UserRound } from "lucide-react";
+import { AlertTriangle, CalendarDays, EyeOff, Paperclip, Pencil, Plane, Plus, RotateCcw, Ticket, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "../components/Dialog";
 import { Menu, type MenuEntry } from "../components/Menu";
@@ -7,6 +7,7 @@ import { OnlyYouBadge, ReservationTypeIcon } from "../components/TripBits";
 import { dateKeyInZone, fmtDate, fmtDateLong, formatDuration, fmtDateRange, timeRangeInZone } from "../lib/dates";
 import { money } from "../lib/format";
 import type { Reservation } from "../types";
+import { LinkedFilesDialog } from "./Attachments";
 import { flightsForReservation, type TripStore } from "./useTripStore";
 
 export function BookingsView({
@@ -23,6 +24,7 @@ export function BookingsView({
   const [pendingDelete, setPendingDelete] = useState<Reservation | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshTried, setRefreshTried] = useState(false);
+  const [filesFor, setFilesFor] = useState<Reservation | null>(null);
 
   useEffect(() => {
     if (refreshTried || store.flights || store.isGuest) return;
@@ -116,6 +118,7 @@ export function BookingsView({
                     timezone={timezone}
                     onEdit={onEdit}
                     onDelete={() => setPendingDelete(reservation)}
+                    onFiles={() => setFilesFor(reservation)}
                     onRun={async (action, success) => {
                       try {
                         await action();
@@ -144,6 +147,7 @@ export function BookingsView({
                     timezone={timezone}
                     onEdit={onEdit}
                     onDelete={() => setPendingDelete(reservation)}
+                    onFiles={() => setFilesFor(reservation)}
                     onRun={async (action, success) => {
                       try {
                         await action();
@@ -158,6 +162,20 @@ export function BookingsView({
             </section>
           )}
         </>
+      )}
+
+      {filesFor && (
+        <LinkedFilesDialog
+          open
+          onClose={() => setFilesFor(null)}
+          store={store}
+          title={`Files for ${filesFor.title}`}
+          description="Confirmations, tickets and boarding passes for this booking."
+          files={store.files.filter((file) => file.reservation_id === filesFor.id)}
+          links={{ reservation_id: filesFor.id, kind: filesFor.type === "flight" || filesFor.type === "train" ? "ticket" : "confirmation" }}
+          addLabel="Attach file"
+          emptyLabel="No files on this booking yet."
+        />
       )}
 
       <ConfirmDialog
@@ -185,6 +203,7 @@ function BookingTicket({
   timezone,
   onEdit,
   onDelete,
+  onFiles,
   onRun,
 }: {
   reservation: Reservation;
@@ -192,6 +211,7 @@ function BookingTicket({
   timezone: string;
   onEdit: (reservation: Reservation, personal: boolean) => void;
   onDelete: () => void;
+  onFiles: () => void;
   onRun: (action: () => Promise<void>, success?: string) => Promise<void>;
 }) {
   const lookup = flightsForReservation(store.flights, reservation.id);
@@ -215,9 +235,13 @@ function BookingTicket({
   const overridden = Boolean(reservation._overridden);
   const trouble = flight && ["Delayed", "Canceled", "CanceledUncertain", "Diverted", "GateClosed"].includes(flight.status);
   const done = flight && ["Arrived", "Canceled", "Diverted"].includes(flight.status);
+  // Files link to shared bookings only; private bookings live in another table.
+  const filesEnabled = store.filesAvailable && !privateItem;
+  const fileCount = filesEnabled ? store.files.filter((file) => file.reservation_id === reservation.id).length : 0;
 
   const entries: MenuEntry[] = [
     { label: "Edit booking", icon: <Pencil size={15} />, onSelect: () => onEdit(reservation, false), disabled: !store.canWrite },
+    ...(filesEnabled ? [{ label: "Files", icon: <Paperclip size={15} />, detail: fileCount ? `${fileCount} attached` : "Attach a confirmation or ticket", onSelect: onFiles } as MenuEntry] : []),
     ...(!store.isGuest && !privateItem ? [
       {
         label: "Save my version",
@@ -307,6 +331,17 @@ function BookingTicket({
           <span className="ticket__cost">{money(reservation.cost, reservation.currency ?? store.bundle?.trip.currency)}</span>
         )}
         {reservation.notes && <p className="ticket__notes">{reservation.notes}</p>}
+        {filesEnabled && (
+          <button
+            type="button"
+            className={`ticket__files ${fileCount ? "has-files" : ""}`}
+            onClick={onFiles}
+            aria-label={fileCount ? `${fileCount} ${fileCount === 1 ? "file" : "files"} on ${reservation.title}` : `Attach files to ${reservation.title}`}
+          >
+            <Paperclip size={13} aria-hidden="true" />
+            {fileCount ? `${fileCount} ${fileCount === 1 ? "file" : "files"}` : "Attach file"}
+          </button>
+        )}
       </div>
     </article>
   );

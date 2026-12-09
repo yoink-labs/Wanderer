@@ -1548,7 +1548,7 @@ struct PlannerView: View {
         case .notes:
             TripNotesView(trip: trip)
         case .attachments:
-            TripAttachmentsView(trip: trip)
+            TripAttachmentsView(trip: trip, detailStore: store)
         case .nearby:
             NearbyIdeasView(trip: trip, store: store, dayID: currentDayID)
                 .presentationDetents([.medium, .large])

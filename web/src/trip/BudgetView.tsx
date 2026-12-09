@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, CreditCard, Plus, ReceiptText, Trash2, Users } from "lucide-react";
+import { CheckCircle2, CreditCard, Plus, ReceiptText, Trash2, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ConfirmDialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
@@ -6,6 +6,7 @@ import { fmtDate } from "../lib/dates";
 import { categoryLabels, money, plural, summaryName } from "../lib/format";
 import { categoryTotals, memberNets, roundMoney, sharesForExpense, simplifyDebts, splitLabel, totalExpenses } from "../lib/money";
 import type { Expense } from "../types";
+import { LinkedFilesDialog } from "./Attachments";
 import { ExpenseDialog } from "./ExpenseDialog";
 import type { TripStore } from "./useTripStore";
 
@@ -24,6 +25,7 @@ export function BudgetView({ store }: { store: TripStore }) {
   const [pendingDelete, setPendingDelete] = useState<Expense | null>(null);
   const [pendingSettlement, setPendingSettlement] = useState<{ from: string; to: string; amount: number; currency: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [receiptsFor, setReceiptsFor] = useState<Expense | null>(null);
   const bundle = store.bundle;
   const members = bundle?.members ?? [];
   const expenses = bundle?.expenses ?? [];
@@ -139,6 +141,7 @@ export function BudgetView({ store }: { store: TripStore }) {
             <div className="expense-list">
               {[...expenses].sort((a, b) => b.spent_at.localeCompare(a.spent_at)).map((expense) => {
                 const shares = sharesForExpense(expense, bundle?.expense_splits ?? []);
+                const receiptCount = store.filesAvailable ? store.files.filter((file) => file.expense_id === expense.id).length : 0;
                 return (
                   <div className="expense-row" key={expense.id}>
                     <span className={`expense-row__icon expense-row__icon--${CATEGORY_TONE[expense.category] ?? "other"}`}>
@@ -154,6 +157,18 @@ export function BudgetView({ store }: { store: TripStore }) {
                       <Users size={12} /> {expense.split_with.length}
                     </span>
                     <span className="expense-row__amount">{money(expense.amount, expense.currency || currency)}</span>
+                    {store.filesAvailable && (
+                      <button
+                        type="button"
+                        className={`icon-button icon-button--quiet expense-row__receipt ${receiptCount ? "has-receipt" : ""}`}
+                        onClick={() => setReceiptsFor(expense)}
+                        aria-label={receiptCount ? `${receiptCount} ${receiptCount === 1 ? "receipt" : "receipts"} for ${expense.title}` : `Add a receipt to ${expense.title}`}
+                        title={receiptCount ? "Receipts" : "Add receipt"}
+                      >
+                        <ReceiptText size={15} />
+                        {receiptCount > 1 && <span className="expense-row__receipt-count" aria-hidden="true">{receiptCount}</span>}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="icon-button icon-button--quiet is-danger"
@@ -224,6 +239,19 @@ export function BudgetView({ store }: { store: TripStore }) {
       </div>
 
       <ExpenseDialog open={addOpen} onClose={() => setAddOpen(false)} store={store} />
+      {receiptsFor && (
+        <LinkedFilesDialog
+          open
+          onClose={() => setReceiptsFor(null)}
+          store={store}
+          title={`Receipts for ${receiptsFor.title}`}
+          description={`${money(receiptsFor.amount, receiptsFor.currency || currency)} on ${fmtDate(receiptsFor.spent_at.slice(0, 10), { month: "short", day: "numeric" })}. Photos or PDFs of the bill.`}
+          files={store.files.filter((file) => file.expense_id === receiptsFor.id)}
+          links={{ expense_id: receiptsFor.id, kind: "receipt" }}
+          addLabel="Add receipt"
+          emptyLabel="No receipt on this expense yet."
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

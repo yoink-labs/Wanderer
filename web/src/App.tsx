@@ -1,9 +1,10 @@
 import { useEffect } from "react";
-import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { SessionHost } from "./auth/session";
 import { AppHeader } from "./components/AppHeader";
 import { ToastProvider } from "./components/Toast";
 import { ThemeProvider } from "./lib/theme";
+import ConnectAI from "./pages/ConnectAI";
 import Explore from "./pages/Explore";
 import GuideDetail from "./pages/GuideDetail";
 import Home from "./pages/Home";
@@ -20,6 +21,12 @@ function ScrollToTop() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [pathname]);
   return null;
+}
+
+/** Older links and the first spec used /connect; the page lives at /ai. Keeps ?code=. */
+function ConnectRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/ai${search}`} replace />;
 }
 
 function Shell() {
@@ -39,6 +46,8 @@ function Shell() {
           <Route path="/trips/:tripId" element={<TripWorkspace />} />
           <Route path="/trips/:tripId/:tool" element={<TripWorkspace />} />
           <Route path="/profile" element={<Profile />} />
+          <Route path="/ai" element={<ConnectAI />} />
+          <Route path="/connect" element={<ConnectRedirect />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

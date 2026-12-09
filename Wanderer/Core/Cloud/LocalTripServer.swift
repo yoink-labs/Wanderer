@@ -33,7 +33,15 @@ struct LocalTripServer: URLSessioning {
                 parts: parts,
                 data: request.httpBody ?? Data(),
                 fileName: request.value(forHTTPHeaderField: "x-file-name"),
-                mimeType: request.value(forHTTPHeaderField: "content-type")
+                mimeType: request.value(forHTTPHeaderField: "content-type"),
+                links: [
+                    "reservation_id": request.value(forHTTPHeaderField: "x-reservation-id"),
+                    "expense_id": request.value(forHTTPHeaderField: "x-expense-id"),
+                    "place_id": request.value(forHTTPHeaderField: "x-place-id"),
+                    "kind": request.value(forHTTPHeaderField: "x-kind"),
+                    "note": request.value(forHTTPHeaderField: "x-note")
+                ],
+                body: body as? [String: Any]
             )
         } else {
             (status, payload) = await store.handle(method: method, parts: parts, body: body)
@@ -128,7 +136,15 @@ actor LocalTripStore {
 
     /// Guest trip files live on the device. `storage_path` is relative to the
     /// files folder, and `/url` returns a file URL that Quick Look can open.
-    func handleAttachment(method: String, parts: [String], data: Data, fileName: String?, mimeType: String?) -> (Int, Any) {
+    func handleAttachment(
+        method: String,
+        parts: [String],
+        data: Data,
+        fileName: String?,
+        mimeType: String?,
+        links: [String: String?] = [:],
+        body: Row? = nil
+    ) -> (Int, Any) {
         let tripID = parts[2].lowercased()
         switch (method, parts.count) {
         case ("GET", 4):
@@ -152,12 +168,17 @@ actor LocalTripStore {
             } catch {
                 return (500, ["error": ["code": "write_failed", "message": "Couldn't save that file on this phone."]])
             }
-            let row: Row = [
+            var row: Row = [
                 "id": id, "trip_id": tripID, "reservation_id": NSNull(), "place_id": NSNull(),
+                "expense_id": NSNull(), "kind": AttachmentKind.document.rawValue, "note": NSNull(),
                 "name": fileName ?? name, "storage_path": relative,
                 "mime_type": mimeType ?? "application/octet-stream", "size_bytes": data.count,
                 "created_by": Self.localUserID, "created_at": Self.now()
             ]
+            for (key, value) in links {
+                guard let value, !value.isEmpty else { continue }
+                row[key] = Self.normalized(value)
+            }
             var doc = document(tripID)
             doc["attachments", default: []].append(row)
             save(tripID, doc)
@@ -167,6 +188,20 @@ actor LocalTripStore {
                 return notFound()
             }
             return (200, ["url": filesDirectory.appendingPathComponent(path).absoluteString])
+        case ("PATCH", 5):
+            // Relink or change kind, like the Worker's PATCH.
+            let editable: Set<String> = ["reservation_id", "place_id", "expense_id", "kind", "note", "name"]
+            var doc = document(tripID)
+            guard var list = doc["attachments"],
+                  let index = list.firstIndex(where: { ($0["id"] as? String)?.lowercased() == parts[4].lowercased() }) else {
+                return notFound()
+            }
+            for (key, value) in body ?? [:] where editable.contains(key) {
+                list[index][key] = Self.normalized(value)
+            }
+            doc["attachments"] = list
+            save(tripID, doc)
+            return (200, list[index])
         case ("DELETE", 5):
             if let row = attachmentRow(tripID, id: parts[4]), let path = row["storage_path"] as? String {
                 try? FileManager.default.removeItem(at: filesDirectory.appendingPathComponent(path))
@@ -269,6 +304,9 @@ actor LocalTripStore {
             }
         case "expenses":
             doc["expense-splits"]?.removeAll { ($0["expense_id"] as? String)?.lowercased() == key }
+            doc["attachments"] = Self.unlinking(doc["attachments"], field: "expense_id", id: key)
+        case "reservations":
+            doc["attachments"] = Self.unlinking(doc["attachments"], field: "reservation_id", id: key)
         default:
             break
         }
@@ -409,6 +447,15 @@ actor LocalTripStore {
     }
 
     // MARK: Helpers
+
+    /// Files outlive the row they were linked to (ON DELETE SET NULL).
+    private static func unlinking(_ files: [Row]?, field: String, id: String) -> [Row]? {
+        files?.map { file in
+            var file = file
+            if (file[field] as? String)?.lowercased() == id { file[field] = NSNull() }
+            return file
+        }
+    }
 
     /// UUID strings are stored lowercased so lookups never depend on casing.
     private static func normalized(_ value: Any) -> Any {

@@ -12,6 +12,7 @@ import { AvatarStack } from "../components/Avatar";
 import { fmtDateRange } from "../lib/dates";
 import { useToast } from "../components/Toast";
 import { BookingsView } from "./BookingsView";
+import { UpdatesList } from "./UpdatesList";
 import type { TripStore } from "./useTripStore";
 import type { Place, Reservation } from "../types";
 
@@ -123,6 +124,7 @@ export function OverviewPane({
           places
         </a>
       </div>
+      <UpdatesList store={store} />
       <section className="overview-section" id="overview-notes">
         <div className="section-heading">
           <h2>Trip notes</h2>

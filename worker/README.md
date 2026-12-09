@@ -32,17 +32,19 @@ JSON it always did.
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/days` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/places` | bulk POST supported |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/reservations` | |
-| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/expenses` | body may include `splits` |
+| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/expenses` | body may include `splits`; on PATCH, `splits` replaces the split rows |
 | GET | `/v1/trips/:tripId/expense-splits` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/settlements` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/checklist` | `is_checked` is a JSON boolean |
 | GET | `/v1/trips/:tripId/members` | includes a small `profiles` object |
 | GET/POST/DELETE | `/v1/trips/:tripId/invites` | POST sends resend email when configured |
 | POST | `/v1/invites/:token/accept` | invite email must match the profile email |
-| GET/POST/DELETE | `/v1/trips/:tripId/attachments` | raw bytes, `x-file-name` header |
+| GET/POST/DELETE | `/v1/trips/:tripId/attachments` | raw bytes, `x-file-name` header; optional `x-reservation-id`, `x-place-id`, `x-expense-id`, `x-kind`, `x-note` (links must be in the trip); GET filters `?reservation_id=&expense_id=&place_id=&kind=` |
+| PATCH | `/v1/trips/:tripId/attachments/:id` | `{reservation_id?, place_id?, expense_id?, kind?, note?, name?}`; `null` unlinks |
+| POST | `/v1/trips/:tripId/reservations/import` | `{items, attachment_id?, dry_run?}` -> `{created, skipped:[{item, reason:"duplicate", existing_id}]}` |
 | GET | `/v1/trips/:tripId/attachments/:id/url` | signed, 1 hour |
 | GET | `/v1/guides`, `/v1/guides/:id`, `/v1/guides/:id/places` | public |
-| GET | `/v1/trips/:tripId/bundle` | one read for the whole trip + the caller's personal layer |
+| GET | `/v1/trips/:tripId/bundle` | one read for the whole trip + the caller's personal layer + `attachments` |
 | GET | `/v1/trips/:tripId/personal` | overrides, private places and private bookings for the caller |
 | PUT/DELETE | `/v1/trips/:tripId/personal/overrides/:itemType/:itemId` | hide or replace a shared row for one member |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/personal/places` | places only the caller sees |
@@ -50,7 +52,42 @@ JSON it always did.
 | GET | `/v1/trips/:tripId/flights` | live status for the trip's flight reservations |
 | GET | `/v1/flights/:flightNumber/:date` | one flight, shared-cached |
 | GET/POST/DELETE | `/v1/visited` | |
+| GET | `/v1/updates?since=&trip=&limit=` | flight change events + bookings starting within 24h + check-outs today, for rows the caller can see; `{updates, cursor}` |
+| GET | `/v1/agenda?days=&trip=` | upcoming flights (cached status), check-ins/outs, bookings and timed stops across the caller's trips |
+| GET | `/device` | public page: where to enter a terminal code |
+| POST | `/v1/device/start`, `/v1/device/poll` | public, rate-limited per IP hash; device-code login |
+| GET | `/v1/device/status` | any caller |
+| POST | `/v1/device/logout` | `wnd_` token revokes itself |
+| POST | `/v1/device/review`, `/v1/device/approve` | Clerk session only |
+| GET/POST | `/v1/device/tokens` | Clerk only; POST mints a bot token `{name, scope}` shown once (max 10) |
+| POST | `/v1/device/revoke` | Clerk only |
+| POST | `/v1/cli` | `{name, arguments}` -> tool result (the CLI) |
+| POST | `/mcp` | MCP Streamable HTTP, stateless, JSON responses; foreign `Origin` refused |
 | GET | `/media/*` | public objects, or signed private objects |
+
+## CLI, MCP and bot tokens
+
+`wnd_` tokens (device login or bot tokens) are accepted anywhere a Clerk JWT
+is, with two limits: a `read` token can only `GET` (and call read-only tools),
+and no token can approve computers, list/create/revoke tokens or delete the
+account. Tokens are stored as SHA-256 hashes, checked for revocation on every
+request, and `last_used` is updated at most once a minute.
+
+Tools (`src/cli/operations.ts`, catalog in `../cli/lib/catalog.mjs`) never
+touch D1 directly for writes: each one dispatches the matching REST route
+in-process as the caller (`dispatcher` in `src/index.ts`), so `requireTrip`,
+validation and token scope apply exactly as for REST. Names resolve
+server-side (`src/cli/resolve.ts`); an ambiguous name is a 409 with
+`candidates`.
+
+## Flight watch (cron)
+
+`triggers.crons` runs `scheduled()` every 30 minutes (free). It refreshes at
+most five flights departing between now−6h and now+48h whose cache expired,
+through `fetchFlightStatus`, so the cache TTL tiers and the monthly budget
+still apply; with no budget left it does nothing. Every refresh (cron or on
+demand) diffs the old and new payload and writes `flight_events`; events older
+than 30 days are deleted.
 
 ## Local development
 
@@ -78,6 +115,10 @@ Set these as Worker secrets/vars; never commit values:
 | `RESEND_FROM_EMAIL` | verified sender on the Yoink domain |
 | `RAPIDAPI_KEY` | AeroDataBox key from the RapidAPI marketplace |
 | `RAPIDAPI_HOST` | optional; defaults to `aerodatabox.p.rapidapi.com` |
+
+The Worker serves both `api.yoinklabs.dev` (apps, web, share links) and
+`wanderer-api.yoinklabs.dev` (CLI and MCP); the second custom domain is
+created on the next deploy.
 | `WEB_ORIGINS` | optional comma list of browser origins allowed by CORS |
 | `FLIGHT_MONTHLY_UNIT_CAP` | optional; defaults to 380 (Basic plan is 400 units) |
 

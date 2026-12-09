@@ -175,6 +175,77 @@ export interface PersonalLayer {
   private_reservations: Reservation[];
 }
 
+export type AttachmentKind = "receipt" | "confirmation" | "ticket" | "boarding_pass" | "insurance" | "id" | "document";
+
+/** A file stored with a trip. `kind`, `expense_id` and `note` arrive with the CLI/MCP migration. */
+export interface Attachment {
+  id: string;
+  trip_id: string;
+  reservation_id: string | null;
+  place_id: string | null;
+  expense_id?: string | null;
+  kind?: AttachmentKind | string | null;
+  note?: string | null;
+  name: string;
+  mime_type: string | null;
+  size_bytes: number | null;
+  created_by?: string | null;
+  created_at?: string;
+}
+
+export interface AttachmentLinks {
+  reservation_id?: string | null;
+  place_id?: string | null;
+  expense_id?: string | null;
+  kind?: AttachmentKind;
+  note?: string | null;
+}
+
+export interface AttachmentPatch extends AttachmentLinks {
+  name?: string;
+}
+
+export interface TripUpdate {
+  id: string;
+  type: string;
+  trip_id: string | null;
+  trip_title: string | null;
+  reservation_id: string | null;
+  title: string;
+  summary: string | null;
+  changes?: Array<{ field: string; from: unknown; to: unknown }> | null;
+  created_at: string;
+}
+
+export interface UpdatesEnvelope {
+  updates: TripUpdate[];
+  cursor: string | null;
+}
+
+export type TokenScope = "read" | "write";
+
+export interface DeviceToken {
+  id: string;
+  name: string;
+  kind: "device" | "bot";
+  scope: TokenScope;
+  created_at: number | string;
+  last_used: number | string | null;
+}
+
+export interface DeviceReview {
+  name: string;
+  scope: TokenScope;
+}
+
+export interface CreatedBotToken {
+  id: string;
+  name: string;
+  kind: "bot";
+  scope: TokenScope;
+  token: string;
+}
+
 export interface Bundle {
   trip: Trip;
   days: TripDay[];
@@ -187,6 +258,8 @@ export interface Bundle {
   checklist: ChecklistItem[];
   members: Member[];
   personal: PersonalLayer;
+  /** Present once the Worker ships attachment links; absent on older Workers. */
+  attachments?: Attachment[];
 }
 
 export interface Invite {

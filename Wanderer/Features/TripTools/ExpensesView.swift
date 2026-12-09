@@ -16,6 +16,8 @@ struct ExpensesView: View {
     @State private var convertedTotal: Double?
     /// Money rows confirm before deleting: there is no undo for an expense.
     @State private var expensePendingDelete: ExpenseRecord?
+    /// The expense whose receipts are open.
+    @State private var receiptsFor: ExpenseRecord?
 
     init(store: TripDetailStore, tripID: UUID) {
         self.store = store
@@ -68,6 +70,13 @@ struct ExpensesView: View {
                             .tint(WandererTheme.coralDeep)
                         }
                         .contextMenu {
+                            if store.supportsLinkedFiles {
+                                Button {
+                                    receiptsFor = expense
+                                } label: {
+                                    Label(store.receipts(for: expense).isEmpty ? "Add receipt" : "Receipts", systemImage: "receipt")
+                                }
+                            }
                             Button(role: .destructive) {
                                 Task { await store.deleteExpense(expense) }
                             } label: {
@@ -104,6 +113,11 @@ struct ExpensesView: View {
                     .accessibilityIdentifier("expenses-add")
                 }
             }
+        }
+        .sheet(item: $receiptsFor) { expense in
+            LinkedFilesSheet(store: store, target: .expense(expense))
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showAdd) {
             AddExpenseSheet(store: store)
@@ -519,7 +533,8 @@ struct ExpensesView: View {
     /// Expenses read as one grouped list: rows share a surface, the first
     /// and last round the corners, hairlines sit between them.
     private func row(for expense: ExpenseRecord, isFirst: Bool, isLast: Bool) -> some View {
-        HStack(spacing: 12) {
+        let receipts = store.supportsLinkedFiles ? store.receipts(for: expense) : []
+        return HStack(spacing: 12) {
             Image(systemName: expense.category.icon)
                 .font(.ligga(.subheadline, weight: .semibold))
                 .foregroundStyle(tint(for: expense.category))
@@ -541,6 +556,10 @@ struct ExpensesView: View {
 
             Spacer(minLength: 6)
 
+            if let first = receipts.first {
+                receiptBadge(first, count: receipts.count)
+            }
+
             Text(TripToolsFormat.money(expense.amount, code: currencyCode(for: expense)))
                 .font(.ligga(.subheadline, weight: .bold))
                 .monospacedDigit()
@@ -548,12 +567,22 @@ struct ExpensesView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard store.supportsLinkedFiles else { return }
+            LiggaHaptics.tap()
+            receiptsFor = expense
+        }
         .overlay(alignment: .bottom) {
             if !isLast {
                 Rectangle().fill(WandererTheme.line).frame(height: 1).padding(.leading, 62)
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(receipts.isEmpty ? "" : receipts.count.liggaCounted("receipt"))
+        .accessibilityAction(named: receipts.isEmpty ? "Add receipt" : "Show receipts") {
+            if store.supportsLinkedFiles { receiptsFor = expense }
+        }
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .listRowBackground(
@@ -566,6 +595,26 @@ struct ExpensesView: View {
             )
             .fill(WandererTheme.card)
         )
+    }
+
+    /// The first receipt as a small thumbnail, with a count when there are
+    /// more.
+    private func receiptBadge(_ file: AttachmentRecord, count: Int) -> some View {
+        AttachmentThumbnail(store: store, file: file, side: 34)
+            .overlay(alignment: .topTrailing) {
+                if count > 1 {
+                    Text("\(count)")
+                        .font(.ligga(.caption2, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(WandererTheme.onPrimary)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(WandererTheme.primaryFill, in: Capsule())
+                        .offset(x: 6, y: -6)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                }
+            }
+            .accessibilityHidden(true)
     }
 
     private func rowSubtitle(for expense: ExpenseRecord) -> String {
@@ -840,6 +889,10 @@ private struct AddExpenseSheet: View {
     /// can follow amount and participant changes without losing user edits.
     @State private var inputsAutoFilled = true
     @State private var isSaving = false
+    /// A receipt picked before saving; uploaded once the expense exists.
+    @State private var receipt: PickedFile?
+    @State private var receiptSource: FilePickSource?
+    @State private var receiptError: String?
 
     // MARK: Derived values
 
@@ -1127,6 +1180,10 @@ private struct AddExpenseSheet: View {
                         }
                     }
 
+                    if store.supportsLinkedFiles {
+                        receiptCard
+                    }
+
                     VStack(spacing: 8) {
                         TripToolPrimaryButton(title: "Save expense", icon: "checkmark", isEnabled: canSave) {
                             save()
@@ -1180,8 +1237,65 @@ private struct AddExpenseSheet: View {
                     prepareSplitInputs(for: .exact)
                 }
             }
+            .fileSources($receiptSource) { file in
+                receipt = file
+            } onError: { message in
+                receiptError = message
+            }
+            .alert("Something went wrong", isPresented: Binding(
+                get: { receiptError != nil },
+                set: { if !$0 { receiptError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(receiptError ?? "")
+            }
         }
         .tint(WandererTheme.controlTint)
+    }
+
+    private var receiptCard: some View {
+        TripToolFormCard {
+            Text("Receipt")
+                .font(.ligga(.subheadline, weight: .semibold))
+                .foregroundStyle(WandererTheme.muted)
+            if let receipt {
+                HStack(spacing: 12) {
+                    Image(systemName: receipt.mimeType.hasPrefix("image/") ? "photo" : "doc.text")
+                        .font(.ligga(.subheadline, weight: .semibold))
+                        .foregroundStyle(WandererTheme.muted)
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                    Text(receipt.fileName)
+                        .font(.ligga(.body, weight: .medium))
+                        .foregroundStyle(WandererTheme.ink)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    Button {
+                        self.receipt = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.ligga(.title3))
+                            .foregroundStyle(WandererTheme.muted)
+                            .frame(minWidth: WandererTheme.minimumTarget, minHeight: WandererTheme.minimumTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove receipt")
+                }
+            } else {
+                Menu {
+                    FileSourceMenuItems { receiptSource = $0 }
+                } label: {
+                    TripToolSecondaryLabel(title: "Add receipt", icon: "receipt")
+                }
+                .accessibilityIdentifier("expense-add-receipt")
+                Text("A photo or PDF. Everyone on the trip can see it.")
+                    .font(.ligga(.caption))
+                    .foregroundStyle(WandererTheme.muted)
+            }
+        }
     }
 
     private var splitCard: some View {
@@ -1322,8 +1436,9 @@ private struct AddExpenseSheet: View {
         guard !splitAmounts.isEmpty else { return }
         isSaving = true
 
+        let pendingReceipt = receipt
         Task {
-            await store.addExpense(
+            let created = await store.addExpense(
                 title: trimmedTitle,
                 amount: amount,
                 currency: resolvedCurrency,
@@ -1334,6 +1449,20 @@ private struct AddExpenseSheet: View {
                 spentAt: spentAt,
                 notes: resolvedNotes
             )
+            if let created, let pendingReceipt {
+                do {
+                    try await store.uploadFile(
+                        data: pendingReceipt.data,
+                        fileName: pendingReceipt.fileName,
+                        mimeType: pendingReceipt.mimeType,
+                        expenseID: created.id,
+                        kind: .receipt
+                    )
+                } catch {
+                    // The expense saved; say so plainly and let them retry from the row.
+                    store.errorMessage = "The expense was saved, but the receipt didn't upload: \(error.localizedDescription)"
+                }
+            }
             isSaving = false
             dismiss()
         }

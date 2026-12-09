@@ -21,6 +21,13 @@ final class TripDetailStore: ObservableObject {
     @Published private(set) var flightStatuses: [String: FlightLookupEnvelope] = [:]
     @Published private(set) var flightAttribution: String?
     @Published private(set) var flightBudget: FlightBudget?
+    /// Every file on the trip, so expense and booking rows can show theirs.
+    @Published private(set) var attachments: [AttachmentRecord] = []
+    /// `GET /v1/updates` for this trip, newest first. Empty hides the list.
+    @Published private(set) var updates: [TripUpdateRecord] = []
+    /// True once the server is known to store file links (receipts, booking
+    /// files). Older servers ignore the link headers, so the UI waits.
+    @Published private(set) var serverLinksFiles = false
     @Published private(set) var isLoading = false
     @Published private(set) var cloudUserId: UUID?
     @Published private(set) var isChangingDays = false
@@ -447,12 +454,15 @@ final class TripDetailStore: ObservableObject {
         if let loaded = await reservationsTask { reservations = loaded }
         if let loaded = await listsTask { lists = loaded }
         if let loaded = await personalTask { personal = loaded }
+        await refreshAttachments()
     }
 
     /// Pulls live status for this trip's flights. Failure is silent: the
     /// itinerary still works without it.
     func refreshFlights() async {
         guard let cloud else { return }
+        // The updates feed rides on the same refreshes as live status.
+        await refreshUpdates()
         guard reservations.contains(where: { $0.type == .flight })
             || personal.privateReservations.contains(where: { $0.type == .flight }) else { return }
         if let envelope = try? await cloud.tripFlights(tripID: trip.id) {
@@ -461,6 +471,107 @@ final class TripDetailStore: ObservableObject {
             flightBudget = envelope.budget
             FlightAlerts.process(tripTitle: trip.title, statuses: envelope.flights)
         }
+    }
+
+    // MARK: - Linked files and updates
+
+    /// Guest files live on the device, whose local server keeps links.
+    var supportsLinkedFiles: Bool {
+        apiOverride != nil || LocalTrips.isActive || serverLinksFiles
+    }
+
+    func receipts(for expense: ExpenseRecord) -> [AttachmentRecord] {
+        attachments.filter { $0.expenseId == expense.id }
+    }
+
+    func files(for reservation: ReservationRecord) -> [AttachmentRecord] {
+        attachments.filter { $0.reservationId == reservation.id }
+    }
+
+    /// Quietly re-reads the trip's files. Failure keeps what is on screen.
+    func refreshAttachments() async {
+        guard let cloud else { return }
+        guard let loaded = try? await cloud.attachments(tripID: trip.id) else { return }
+        attachments = loaded
+        // Only the new server returns `kind`; that proves links are stored.
+        if loaded.contains(where: { $0.kindRaw != nil }) { serverLinksFiles = true }
+    }
+
+    /// Reads the updates feed for this trip. A 404 means the server does not
+    /// have the feed yet: hide it. Guest trips have no feed.
+    func refreshUpdates() async {
+        guard let cloud, apiOverride == nil, !LocalTrips.isActive else { return }
+        do {
+            let envelope = try await cloud.updates(tripID: trip.id)
+            updates = envelope.updates.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+            // The feed ships in the same release as file links.
+            serverLinksFiles = true
+        } catch let error as APIError where error.isNotFound {
+            updates = []
+        } catch {
+            // Offline or a blip: keep the last list.
+        }
+    }
+
+    /// Uploads a file linked to an expense or booking.
+    @discardableResult
+    func uploadFile(
+        data: Data,
+        fileName: String,
+        mimeType: String,
+        reservationID: UUID? = nil,
+        expenseID: UUID? = nil,
+        kind: AttachmentKind
+    ) async throws -> AttachmentRecord {
+        guard let cloud else { throw Self.notConfigured }
+        let created = try await cloud.uploadAttachment(
+            tripID: trip.id,
+            data: data,
+            fileName: fileName,
+            mimeType: mimeType,
+            reservationID: reservationID,
+            expenseID: expenseID,
+            kind: kind
+        )
+        attachments.removeAll { $0.id == created.id }
+        attachments.insert(created, at: 0)
+        return created
+    }
+
+    func deleteFile(_ file: AttachmentRecord) async throws {
+        guard let cloud else { throw Self.notConfigured }
+        try await cloud.deleteAttachment(tripID: trip.id, attachmentID: file.id)
+        attachments.removeAll { $0.id == file.id }
+        signedFileURLs[file.id] = nil
+    }
+
+    /// Relinks a file or changes its kind (`PATCH .../attachments/:id`).
+    func updateFile(_ file: AttachmentRecord, body: [String: JSONValue]) async throws {
+        guard let cloud else { throw Self.notConfigured }
+        let updated = try await cloud.updateAttachment(tripID: trip.id, attachmentID: file.id, body: body)
+        if let index = attachments.firstIndex(where: { $0.id == file.id }) {
+            attachments[index] = updated
+        }
+    }
+
+    private static let notConfigured = APIError(
+        status: 503,
+        code: "api_not_configured",
+        message: "The Wanderer server is not configured for this build."
+    )
+
+    /// Short-lived links, reused for a few minutes so thumbnails in a list do
+    /// not each ask the server again.
+    private var signedFileURLs: [UUID: (url: URL, fetched: Date)] = [:]
+
+    func fileURL(for file: AttachmentRecord) async -> URL? {
+        if let cached = signedFileURLs[file.id], Date().timeIntervalSince(cached.fetched) < 240 {
+            return cached.url
+        }
+        guard let cloud,
+              let url = try? await cloud.attachmentURL(tripID: trip.id, attachmentID: file.id) else { return nil }
+        signedFileURLs[file.id] = (url, Date())
+        return url
     }
 
     func places(for dayID: UUID?) -> [PlaceRecord] {
@@ -550,8 +661,9 @@ final class TripDetailStore: ObservableObject {
             }
 
             // Live flight status is a background nicety; never block opening
-            // a trip on a paid lookup.
+            // a trip on a paid lookup. Files load the same way.
             Task { await refreshFlights() }
+            Task { await refreshAttachments() }
         } catch {
             errorMessage = "Couldn't load this trip: \(error.localizedDescription)"
         }
@@ -1114,6 +1226,11 @@ final class TripDetailStore: ObservableObject {
         do {
             try await cloud.deleteReservation(tripID: trip.id, reservationID: reservation.id)
             reservations.removeAll { $0.id == reservation.id }
+            attachments = attachments.map { file in
+                var file = file
+                if file.reservationId == reservation.id { file.reservationId = nil }
+                return file
+            }
         } catch {
             errorMessage = "Couldn't remove that reservation: \(error.localizedDescription)"
         }
@@ -1146,7 +1263,7 @@ final class TripDetailStore: ObservableObject {
         for participant in participants {
             splitAmounts[participant] = share
         }
-        await addExpense(
+        _ = await addExpense(
             title: title,
             amount: amount,
             currency: currency,
@@ -1159,6 +1276,7 @@ final class TripDetailStore: ObservableObject {
         )
     }
 
+    @discardableResult
     func addExpense(
         title: String,
         amount: Double,
@@ -1169,8 +1287,8 @@ final class TripDetailStore: ObservableObject {
         splitAmounts: [UUID: Double],
         spentAt: Date,
         notes: String?
-    ) async {
-        guard let cloud else { return }
+    ) async -> ExpenseRecord? {
+        guard let cloud else { return nil }
         do {
             let participants = splitAmounts.keys.map { $0.uuidString }
             let splitRows: [JSONValue] = splitAmounts.map { userId, share in
@@ -1179,7 +1297,7 @@ final class TripDetailStore: ObservableObject {
                     "amount": .number(share)
                 ])
             }
-            _ = try await cloud.addExpense(tripID: trip.id, body: [
+            let created = try await cloud.addExpense(tripID: trip.id, body: [
                 "title": .string(title),
                 "amount": .number(amount),
                 "currency": .string(currency),
@@ -1193,8 +1311,10 @@ final class TripDetailStore: ObservableObject {
             ])
             await reloadExpenses()
             await reloadSplits()
+            return created
         } catch {
             errorMessage = "Couldn't add that expense: \(error.localizedDescription)"
+            return nil
         }
     }
 
@@ -1204,6 +1324,12 @@ final class TripDetailStore: ObservableObject {
             try await cloud.deleteExpense(tripID: trip.id, expenseID: expense.id)
             expenses.removeAll { $0.id == expense.id }
             expenseSplits.removeAll { $0.expenseId == expense.id }
+            // Receipts stay on the trip, unlinked, like the server.
+            attachments = attachments.map { file in
+                var file = file
+                if file.expenseId == expense.id { file.expenseId = nil }
+                return file
+            }
         } catch {
             errorMessage = "Couldn't remove that expense: \(error.localizedDescription)"
         }

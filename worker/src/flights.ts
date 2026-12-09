@@ -16,6 +16,7 @@
  */
 
 import { ApiError } from "./http";
+import { recordFlightEvents } from "./flightWatch";
 
 export const FLIGHT_ATTRIBUTION = "Flight data by AeroDataBox";
 
@@ -213,6 +214,18 @@ function quota(name: string | undefined, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
+/** True while at least one more lookup fits this month's unit and request caps. */
+export async function budgetLeft(env: FlightEnv): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT units, requests FROM flight_usage WHERE month = ?")
+    .bind(monthKey())
+    .first<{ units: number; requests: number }>();
+  if (!row) return true;
+  return (
+    row.units + REQUEST_UNITS <= quota(env.FLIGHT_MONTHLY_UNIT_CAP, MONTHLY_UNIT_CAP) &&
+    row.requests + 1 <= quota(env.FLIGHT_MONTHLY_REQUEST_CAP, MONTHLY_REQUEST_CAP)
+  );
+}
+
 /** Reserve units before an upstream call. Returns false when the budget is spent. */
 async function reserveBudget(env: FlightEnv, units: number): Promise<boolean> {
   const month = monthKey();
@@ -388,6 +401,10 @@ export async function fetchFlightStatus(
   try {
     const flight = await callAeroDataBox(env, number, date);
     await writeCache(env, key, number, date, flight);
+    // Every refresh (on demand or cron) records what changed for /v1/updates.
+    await recordFlightEvents(env, key, number, date, cached, flight).catch((error) => {
+      console.error("flight_event_failed", error instanceof Error ? error.message : "unknown");
+    });
     return {
       flight,
       cached: false,

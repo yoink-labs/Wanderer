@@ -1,0 +1,125 @@
+name: Wanderer CLI
+on:
+  pull_request:
+    paths: ['cli/**', '.github/workflows/wanderer-cli-release.yml']
+  push:
+    tags: ['wanderer-cli-v*']
+    # A merged CLI version bump releases itself: the tag job creates wanderer-cli-vX.Y.Z, then publish runs.
+    branches: [main]
+    paths: ['cli/**']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing CLI version tag (wanderer-cli-vX.Y.Z)
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: wanderer-cli-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    # Checks only: no secrets. The CLI must work on Linux (bots) and macOS.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Optional document tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends poppler-utils
+      - name: CLI tests
+        run: node --test cli/test/*.test.mjs
+      - name: Pack, install globally and run the installed binary
+        shell: bash
+        run: |
+          version=$(node -p "require('./cli/release/version.json')")
+          out=$(mktemp -d)
+          cli/release/package.sh "wanderer-cli-v$version" "$out/dist"
+          npm install -g --prefix "$out/npm" "$out/dist/wanderer-cli.tgz"
+          test "$("$out/npm/bin/wanderer" --version)" = "wanderer $version"
+          WANDERER_PREFIX="$out/local" WANDERER_DOWNLOAD_URL="file://$out/dist/wanderer-cli.tgz" sh cli/install.sh
+          test "$("$out/local/bin/wanderer" --version)" = "wanderer $version"
+
+  tag:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        name: Tag a new CLI version on main
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [[ -n "$INPUT_TAG" ]]; then echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"; exit 0; fi
+          tag="wanderer-cli-v$(node -p "require('./cli/release/version.json')")"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to release."
+            exit 0
+          fi
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+      TAP: yoink-labs/homebrew-tap
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the release commit and build the npm tarball
+        run: |
+          [[ "$TAG" =~ ^wanderer-cli-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 "refs/tags/$TAG")"
+          git merge-base --is-ancestor HEAD origin/main
+          node --test cli/test/*.test.mjs
+          cli/release/package.sh "$TAG" dist
+      - name: Publish the release assets on this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${TAG#wanderer-cli-v}
+          cli/release/publish-asset.sh "$GITHUB_REPOSITORY" "$TAG" \
+            "dist/wanderer-cli-$version.tgz" "dist/wanderer-cli-$version.tgz.sha256" \
+            dist/wanderer-cli.tgz dist/wanderer-cli.tgz.sha256
+      - uses: actions/checkout@v4
+        with:
+          repository: yoink-labs/homebrew-tap
+          path: tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - name: Update the Homebrew formula
+        run: |
+          mkdir -p tap/Formula
+          cp dist/wanderer.rb tap/Formula/wanderer.rb
+          git -C tap add Formula/wanderer.rb
+          if ! git -C tap diff --cached --quiet; then
+            git -C tap -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Publish $TAG"
+            git -C tap push origin HEAD:main
+          fi

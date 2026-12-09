@@ -9,12 +9,19 @@ struct ReservationsView: View {
     @State private var showAdd = false
     @State private var filter: ReservationType?
     @State private var pendingDelete: ReservationRecord?
+    /// The booking whose files are open.
+    @State private var filesFor: ReservationRecord?
 
     /// Filter chips only earn their space once the list gets long.
     private static let filterThreshold = 6
 
     var body: some View {
         List {
+            if !store.updates.isEmpty {
+                TripUpdatesCard(updates: store.updates)
+                    .tripToolListRow()
+            }
+
             if store.visibleReservations.isEmpty {
                 TripToolEmptyState(
                     icon: "ticket",
@@ -57,6 +64,13 @@ struct ReservationsView: View {
                                 .tint(WandererTheme.coralDeep)
                             }
                             .contextMenu {
+                                if canAttachFiles(to: reservation) {
+                                    Button {
+                                        filesFor = reservation
+                                    } label: {
+                                        Label(store.files(for: reservation).isEmpty ? "Attach file" : "Files", systemImage: "paperclip")
+                                    }
+                                }
                                 if let code = reservation.confirmationCode?.tripToolsNilIfEmpty {
                                     Button {
                                         UIPasteboard.general.string = code
@@ -99,6 +113,11 @@ struct ReservationsView: View {
                     .accessibilityIdentifier("reservations-add")
                 }
             }
+        }
+        .sheet(item: $filesFor) { reservation in
+            LinkedFilesSheet(store: store, target: .reservation(reservation))
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showAdd) {
             AddReservationSheet(store: store)
@@ -217,15 +236,34 @@ struct ReservationsView: View {
 
     // MARK: - Rows
 
+    /// Files link to shared bookings only; a private booking has no shared
+    /// row for the server to link to.
+    private func canAttachFiles(to reservation: ReservationRecord) -> Bool {
+        store.supportsLinkedFiles && !store.isPrivate(reservation)
+    }
+
     private func row(for reservation: ReservationRecord) -> some View {
-        BookingTicket(
+        let canAttach = canAttachFiles(to: reservation)
+        let fileCount = canAttach ? store.files(for: reservation).count : 0
+        return BookingTicket(
             reservation: reservation,
             timeZone: tripTimeZone,
             currency: defaultCurrency,
             flightStatus: store.flightStatus(for: reservation.id),
-            isPrivate: store.isPrivate(reservation)
+            isPrivate: store.isPrivate(reservation),
+            fileCount: fileCount
         )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard canAttach else { return }
+            LiggaHaptics.tap()
+            filesFor = reservation
+        }
         .accessibilityLabel(accessibilityLabel(for: reservation))
+        .accessibilityValue(fileCount > 0 ? fileCount.liggaCounted("file") : "")
+        .accessibilityAction(named: fileCount > 0 ? "Show files" : "Attach file") {
+            if canAttach { filesFor = reservation }
+        }
         .tripToolListRow()
     }
 

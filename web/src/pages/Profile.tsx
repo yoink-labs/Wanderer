@@ -1,4 +1,4 @@
-import { Check, ChevronRight, LogOut, Monitor, Moon, Save, Sun, Trash2, UserRound } from "lucide-react";
+import { Check, ChevronRight, LogOut, Monitor, Moon, Save, Sun, Terminal, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useSession } from "../auth/session";
@@ -251,6 +251,17 @@ export default function Profile() {
           <div className="preference-note">
             <p><strong>Currency</strong> sets the default for new trips.</p>
             <p><strong>Units</strong> applies to distances shown around the app.</p>
+          </div>
+
+          <div className="connect-link">
+            <span className="connect-link__icon" aria-hidden="true"><Terminal size={17} /></span>
+            <div>
+              <strong>Connect AI & CLI</strong>
+              <p>Plan from your terminal or let an assistant use your trips. Manage connected computers and bot tokens.</p>
+            </div>
+            <Link to="/ai" className="button button--secondary button--small">
+              Open <ChevronRight size={14} />
+            </Link>
           </div>
 
           <div className="account-actions">

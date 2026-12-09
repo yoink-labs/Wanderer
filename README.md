@@ -79,7 +79,21 @@ account.
 - **Share** — links, copy, share sheet, invites stored in D1 and emailed with
   Resend, with a Mail fallback when email is unconfigured.
 - **Nearby ideas** — MapKit local search around the selected day.
-- **Files** — private R2 attachments with short-lived signed links.
+- **Files** — private R2 attachments with short-lived signed links. A file
+  can be linked to a booking, an expense (receipts) or a stop, and has a kind
+  (receipt, confirmation, ticket, boarding pass, insurance, ID, document).
+- **CLI and MCP** — `cli/`: the `wanderer` command line and an MCP server
+  (local `wanderer mcp`, remote `https://wanderer-api.yoinklabs.dev/mcp`) so a
+  person, a script or their own assistant (Claude, Codex, Cursor, a Grok bot)
+  can run a whole trip: itinerary, bookings and their files, receipts and
+  expenses, flights and an updates feed. Sign-in is a device code approved in
+  the app, or a named read-only / read-write bot token. Booking documents
+  (PDF, email, HTML, ICS, Wallet passes) are parsed locally and offline. See
+  [cli/README.md](cli/README.md).
+- **Flight updates** — a free 30-minute Cron Trigger refreshes flights
+  departing in the next two days inside the AeroDataBox budget and records
+  delays, gate/terminal changes, cancellations, diversions and landings for
+  `/v1/updates`.
 - **Guides** — searchable public guides and one-tap copy into a trip.
 - **Profile** — avatar, stats, language, currency, units, appearance
   (System/Light/Dark), visited countries/cities, sign out, delete account.
@@ -129,10 +143,15 @@ and the manual planner is never blocked.
 - Paywalls, a Pro tier or subscriptions. Wanderer is free; the only
   monetization is the optional tip jar.
 
-- Cloud or third-party AI: no chat assistant, no trip generation from a blank
-  prompt, no email import. The on-device features above are the only AI.
-- Server push notifications — flight alerts are local notifications raised when
-  the app refreshes a tracked flight.
+- Cloud or third-party AI on our side: no chat assistant, no trip generation
+  from a blank prompt, no server-side email or document reading. The
+  on-device features above are the only AI Wanderer runs. The CLI parses
+  booking documents with local rules on the user's computer; when an assistant
+  reads a document or photo through MCP, it is the user's own assistant on
+  their own account.
+- Server push notifications and email alerts — flight alerts are local
+  notifications raised when the app refreshes a tracked flight; the app and
+  bots read `/v1/updates`. APNs push and email alerts are follow-ups.
 - Hotel/flight price feeds — the AeroDataBox free plan has no commercial-use
   licence; hotel search remains a Booking.com deep link.
 - Google Maps / Google Places — MapKit and OpenStreetMap are free; Google Maps
@@ -152,6 +171,8 @@ Wanderer/                     SwiftUI app (Cloudflare + Clerk only)
                               TripSettings, Explore, Profile
   Resources/                  asset catalog, app icon
 worker/                       Cloudflare Worker + D1 migrations + tests
+  src/cli/                    device login, tokens, /v1/cli, /mcp, tool handlers
+cli/                          `wanderer` CLI + stdio MCP bridge (zero dependencies)
 web/                          Vite + React web app (see web/README.md)
 supabase/                     legacy schema and edge function (reference only)
 Archive/Supabase/             frozen pre-migration Swift stores (not compiled)

@@ -1,5 +1,13 @@
 import type {
+  Attachment,
+  AttachmentLinks,
+  AttachmentPatch,
   Bundle,
+  CreatedBotToken,
+  DeviceReview,
+  DeviceToken,
+  TokenScope,
+  UpdatesEnvelope,
   ChecklistItem,
   Expense,
   ExpenseInput,
@@ -26,6 +34,9 @@ export const API_URL = (
   (import.meta.env.VITE_API_URL as string | undefined) ||
   (USE_TEST_AUTH ? "http://127.0.0.1:8787" : "https://api.yoinklabs.dev")
 ).replace(/\/$/, "");
+
+/** Shown in setup snippets for the CLI and MCP clients (spec §12). The web app itself keeps API_URL. */
+export const MCP_HOST = "https://wanderer-api.yoinklabs.dev";
 
 export class ApiRequestError extends Error {
   status: number;
@@ -303,6 +314,71 @@ export class WandererApi {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/invites/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
+  // Files
+  attachments(tripId: string, filters: { reservation_id?: string; expense_id?: string; place_id?: string; kind?: string } = {}): Promise<Attachment[]> {
+    const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => Boolean(value)) as Array<[string, string]>).toString();
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/attachments${query ? `?${query}` : ""}`);
+  }
+
+  uploadAttachment(tripId: string, file: File, links: AttachmentLinks = {}): Promise<Attachment> {
+    const headers: Record<string, string> = {
+      "Content-Type": file.type || "application/octet-stream",
+      "x-file-name": headerSafeFileName(file.name),
+    };
+    if (links.reservation_id) headers["x-reservation-id"] = links.reservation_id;
+    if (links.place_id) headers["x-place-id"] = links.place_id;
+    if (links.expense_id) headers["x-expense-id"] = links.expense_id;
+    if (links.kind) headers["x-kind"] = links.kind;
+    if (links.note) headers["x-note"] = headerSafeFileName(links.note);
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/attachments`, { method: "POST", body: file, headers });
+  }
+
+  updateAttachment(tripId: string, id: string, patch: AttachmentPatch): Promise<Attachment> {
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/attachments/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  attachmentUrl(tripId: string, id: string): Promise<{ url: string }> {
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/attachments/${encodeURIComponent(id)}/url`);
+  }
+
+  deleteAttachment(tripId: string, id: string): Promise<{ deleted: boolean }> {
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/attachments/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  // Updates feed
+  updates(options: { trip?: string; since?: string; limit?: number } = {}): Promise<UpdatesEnvelope> {
+    const query = new URLSearchParams();
+    if (options.trip) query.set("trip", options.trip);
+    if (options.since) query.set("since", options.since);
+    if (options.limit) query.set("limit", String(options.limit));
+    const text = query.toString();
+    return this.request(`/v1/updates${text ? `?${text}` : ""}`);
+  }
+
+  // Connected computers and bot tokens
+  reviewDevice(code: string): Promise<DeviceReview> {
+    return this.request("/v1/device/review", { method: "POST", body: JSON.stringify({ code }) });
+  }
+
+  approveDevice(code: string): Promise<DeviceReview> {
+    return this.request("/v1/device/approve", { method: "POST", body: JSON.stringify({ code }) });
+  }
+
+  deviceTokens(): Promise<DeviceToken[]> {
+    return this.request("/v1/device/tokens");
+  }
+
+  createBotToken(name: string, scope: TokenScope): Promise<CreatedBotToken> {
+    return this.request("/v1/device/tokens", { method: "POST", body: JSON.stringify({ name, scope }) });
+  }
+
+  revokeToken(id: string): Promise<{ revoked: boolean }> {
+    return this.request("/v1/device/revoke", { method: "POST", body: JSON.stringify({ id }) });
+  }
+
   // Public guides
   guides(query = ""): Promise<Guide[]> {
     const q = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
@@ -316,6 +392,28 @@ export class WandererApi {
   guidePlaces(id: string): Promise<GuidePlace[]> {
     return this.request(`/v1/guides/${encodeURIComponent(id)}/places`, {}, false);
   }
+}
+
+/**
+ * True when the Worker has no such route yet (it answers "No such route." for
+ * unmatched paths), so callers can hide the feature quietly. A 404 for a
+ * missing record (a bad device code, a deleted file) is not this.
+ */
+export function isMissingRoute(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 404 && error.message === "No such route.";
+}
+
+/**
+ * Header values must be ISO-8859-1. Keep accents readable by stripping marks,
+ * then replace anything still outside printable ASCII.
+ */
+export function headerSafeFileName(name: string): string {
+  const cleaned = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, "_")
+    .trim();
+  return cleaned || "file";
 }
 
 export function shareUrl(token: string | null): string | null {

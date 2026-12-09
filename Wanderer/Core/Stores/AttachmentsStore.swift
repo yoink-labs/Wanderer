@@ -44,6 +44,19 @@ final class AttachmentsStore: ObservableObject {
         }
     }
 
+    /// Relinks a file or changes its kind.
+    func update(_ attachment: AttachmentRecord, body: [String: JSONValue]) async {
+        guard let api else { return }
+        do {
+            let updated = try await api.updateAttachment(tripID: attachment.tripId, attachmentID: attachment.id, body: body)
+            if let index = attachments.firstIndex(where: { $0.id == attachment.id }) {
+                attachments[index] = updated
+            }
+        } catch {
+            errorMessage = "Couldn't change that file: \(error.localizedDescription)"
+        }
+    }
+
     func delete(_ attachment: AttachmentRecord) async {
         guard let api else { return }
         do {

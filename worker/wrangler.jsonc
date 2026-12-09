@@ -25,6 +25,9 @@
   ],
   "kv_namespaces": [],
   "routes": [
-    { "pattern": "api.yoinklabs.dev", "custom_domain": true }
-  ]
+    { "pattern": "api.yoinklabs.dev", "custom_domain": true },
+    { "pattern": "wanderer-api.yoinklabs.dev", "custom_domain": true }
+  ],
+  // Flight watch: refresh flights departing soon and record changes (free Cron Trigger).
+  "triggers": { "crons": ["*/30 * * * *"] }
 }

@@ -1,0 +1,2 @@
+#!/usr/bin/env node
+import('../wanderer.mjs').then(({ main }) => main());
