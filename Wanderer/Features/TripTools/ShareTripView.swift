@@ -110,7 +110,7 @@ struct ShareTripView: View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "person.2.fill")
                 .font(.ligga(.title2, weight: .bold))
-                .foregroundStyle(Color(hex: 0xF2A922))
+                .foregroundStyle(WandererTheme.route)
                 .accessibilityHidden(true)
             Text("Plan this trip together")
                 .wandererHeading(.section)
@@ -125,10 +125,10 @@ struct ShareTripView: View {
             } label: {
                 Text("Create a free account")
                     .font(.ligga(.headline, weight: .bold))
-                    .foregroundStyle(Color(hex: 0x10283A))
+                    .foregroundStyle(WandererTheme.charcoal)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 50)
-                    .background(Color(hex: 0xF2A922), in: RoundedRectangle(cornerRadius: WandererTheme.controlRadius, style: .continuous))
+                    .background(WandererTheme.route, in: RoundedRectangle(cornerRadius: WandererTheme.controlRadius, style: .continuous))
             }
             .buttonStyle(.liggaPressable)
             .accessibilityIdentifier("share-guest-create-account")
@@ -139,7 +139,7 @@ struct ShareTripView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(hex: 0x10283A), in: RoundedRectangle(cornerRadius: WandererTheme.postcardRadius, style: .continuous))
+        .background(WandererTheme.charcoal, in: RoundedRectangle(cornerRadius: WandererTheme.postcardRadius, style: .continuous))
     }
 
     // MARK: - People

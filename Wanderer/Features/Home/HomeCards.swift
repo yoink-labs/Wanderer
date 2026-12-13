@@ -57,8 +57,8 @@ struct HomeFeaturedTripCard: View {
 
                 LinearGradient(
                     stops: [
-                        .init(color: WandererTheme.charcoal.opacity(0.35), location: 0),
-                        .init(color: WandererTheme.charcoal.opacity(0.4), location: 0.3),
+                        .init(color: WandererTheme.charcoal.opacity(0.12), location: 0),
+                        .init(color: WandererTheme.charcoal.opacity(0.22), location: 0.3),
                         .init(color: WandererTheme.charcoal.opacity(0.92), location: 1)
                     ],
                     startPoint: .top,
@@ -66,13 +66,21 @@ struct HomeFeaturedTripCard: View {
                 )
 
                 VStack(alignment: .leading, spacing: 0) {
-                    if !overline.isEmpty {
-                        Text(overline)
-                            .font(.ligga(.footnote, weight: .bold))
-                            .foregroundStyle(WandererTheme.onAccent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color(hex: 0xF2A922), in: Capsule())
+                    HStack(alignment: .top) {
+                        if !overline.isEmpty {
+                            Text(overline)
+                                .font(.ligga(.footnote, weight: .bold))
+                                .foregroundStyle(WandererTheme.onAccent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(WandererTheme.route, in: Capsule())
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.body.bold())
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(WandererTheme.charcoal.opacity(0.72), in: Circle())
                     }
 
                     Spacer(minLength: LiggaSpace.l)
@@ -82,7 +90,7 @@ struct HomeFeaturedTripCard: View {
                         .foregroundStyle(.white)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                         .multilineTextAlignment(.leading)
-                    Text(trip.destination)
+                    Label(trip.destination, systemImage: "mappin.and.ellipse")
                         .font(.ligga(.subheadline, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
@@ -138,7 +146,7 @@ struct HomeFeaturedTripCard: View {
 /// Long trips draw a continuous progress bar instead of beads.
 struct TripRouteSpine: View {
     let progress: TripRouteProgress
-    var lineColor: Color = Color(hex: 0xF2A922)
+    var lineColor: Color = WandererTheme.route
     var restColor: Color = .white.opacity(0.35)
 
     var body: some View {

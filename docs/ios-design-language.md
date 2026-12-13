@@ -1,7 +1,12 @@
 # Wanderer iOS design language
 
-Atlas uses cool paper, deep-sea ink, and a marigold route accent. Type and
+Atlas uses warm paper, evergreen ink, and a marigold route accent. Type and
 spacing carry the hierarchy; color is reserved for actions and travel state.
+
+The trail W and sunrise appear on evergreen in both apps. The source is
+`web/public/wanderer.svg`. For iOS, export the square artwork without rounded
+corners at 1024px (opaque AppIcon) and 192px (WandererMark). The system and
+SwiftUI apply their respective corner masks.
 
 ## Type
 
@@ -18,8 +23,8 @@ and SF Symbols. Never apply header traits to icons, amounts, or action labels.
 | card | headline | 17 | semibold | Card and itinerary row titles |
 | group | subheadline | 15 | semibold | Date and list group headings |
 
-These are native text styles, not fixed point sizes. SF provides optical
-spacing and line metrics. Screen/hero text has modest tracking (-0.4/-0.2pt);
+These are native text styles, not fixed point sizes. Screen, hero, title and section headings use the native serif design.
+Card headings, group headings, controls and data retain SF. Screen/hero text has modest tracking (-0.4/-0.2pt);
 other roles use native tracking. Accessibility sizes drop the tightening.
 Headings add 2pt of scaled leading without imposing a fixed line height.
 Native navigation and form sheet titles retain the system's scaling and

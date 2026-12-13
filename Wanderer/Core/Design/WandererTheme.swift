@@ -1,38 +1,38 @@
 import SwiftUI
 
-/// "Atlas": cool map paper, deep-sea ink and a marigold route line. The route
+/// "Atlas": warm paper, evergreen ink and a marigold route line. The route
 /// colour is the one loud thing in the app; everything else stays quiet so the
 /// itinerary line and map pins carry the identity.
 enum WandererTheme {
     // MARK: Atlas palette (fixed identity colours)
 
-    /// Deep-sea ink. Fixed: used for the mark, map pins and photo scrims.
-    static let charcoal = Color(hex: 0x10283A)
+    /// Evergreen ink. Fixed: used for the mark, map pins and photo scrims.
+    static let charcoal = Color(hex: 0x103F35)
     /// Marigold route. Fixed hue for pins and the itinerary line.
-    static let route = Color(light: 0xF2A922, dark: 0xFFC14D)
+    static let route = Color(light: 0xFFBA46, dark: 0xFFC14D)
     static let routeSoft = Color(light: 0xFCEBC8, dark: 0x3A2E14)
-    static let sea = Color(light: 0x2C6E8F, dark: 0x7FC0DF)
+    static let sea = Color(light: 0x196858, dark: 0x86D6BC)
     static let lagoon = Color(light: 0x1E8A6E, dark: 0x5FD0AE)
     static let signal = Color(light: 0xC8402F, dark: 0xFF8A78)
 
     // MARK: Surfaces (follow the system appearance)
 
-    static let platinum = Color(light: 0xEEF2F3, dark: 0x070D12)
-    static let dust = Color(light: 0xD3DBD8, dark: 0x22323C)
+    static let platinum = Color(light: 0xF8F6EF, dark: 0x0C1916)
+    static let dust = Color(light: 0xD9DED5, dark: 0x263D36)
     static let sand = platinum
-    static let sandDeep = Color(light: 0xDDE4E3, dark: 0x0F1A22)
-    static let card = Color(light: 0xFFFFFF, dark: 0x101B23)
-    static let cardElevated = Color(light: 0xFFFFFF, dark: 0x16242E)
-    static let ink = Color(light: 0x10283A, dark: 0xE8EEF1)
-    static let muted = Color(light: 0x56697A, dark: 0x93A6B3)
-    static let line = Color(light: 0xD3DBD8, dark: 0x24343F)
+    static let sandDeep = Color(light: 0xECEBE1, dark: 0x132520)
+    static let card = Color(light: 0xFFFFFF, dark: 0x172C26)
+    static let cardElevated = Color(light: 0xFFFFFF, dark: 0x203931)
+    static let ink = Color(light: 0x103F35, dark: 0xF7F5EC)
+    static let muted = Color(light: 0x536961, dark: 0xA4B9B0)
+    static let line = Color(light: 0xD9DED5, dark: 0x314A42)
     static let shadow = Color.black
 
     /// Chrome that floats over the map. Materials do the blur; this stroke
     /// and shadow keep the card's edge legible on a busy map.
     static let glassStroke = Color(light: 0xFFFFFF, dark: 0xFFFFFF).opacity(0.55)
-    static let glassEdge = Color(light: 0x10283A, dark: 0x000000).opacity(0.10)
-    static let glassTint = Color(light: 0xFFFFFF, dark: 0x0B151C)
+    static let glassEdge = Color(light: 0x103F35, dark: 0x000000).opacity(0.10)
+    static let glassTint = Color(light: 0xFFFFFF, dark: 0x10231E)
 
     // MARK: Semantic aliases kept for existing screens
 
@@ -50,12 +50,12 @@ enum WandererTheme {
     static let plum = ink
 
     /// Quiet fill for skeletons, segmented tracks and input wells.
-    static let fillMuted = Color(light: 0xE2E8E8, dark: 0x1D2D38)
+    static let fillMuted = Color(light: 0xEBEDE5, dark: 0x263E36)
     /// Primary action: ink on paper in light, marigold in dark.
-    static let primaryFill = Color(light: 0x10283A, dark: 0xFFC14D)
-    static let controlTint = Color(light: 0x10283A, dark: 0xFFC14D)
-    static let onPrimary = Color(light: 0xFFFFFF, dark: 0x0B151C)
-    static let onAccent = Color(hex: 0x10283A)
+    static let primaryFill = Color(light: 0x103F35, dark: 0xFFC14D)
+    static let controlTint = Color(light: 0x103F35, dark: 0xFFC14D)
+    static let onPrimary = Color(light: 0xFFFFFF, dark: 0x10231E)
+    static let onAccent = Color(hex: 0x103F35)
 
     /// Radii by hierarchy, not one radius everywhere: photo postcards are the
     /// roundest, grouped lists sit in between, controls are tighter.
@@ -69,7 +69,7 @@ enum WandererTheme {
     static let buttonHeight: CGFloat = 52
 
     static func cardShadow(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.clear : Color(hex: 0x10283A, opacity: 0.07)
+        scheme == .dark ? Color.clear : Color(hex: 0x103F35, opacity: 0.07)
     }
 }
 
@@ -203,6 +203,7 @@ private struct WandererHeadingModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.wanderer(role))
+            .fontDesign(role == .card || role == .group ? .default : .serif)
             .tracking(dynamicTypeSize.isAccessibilitySize ? 0 : role.tracking)
             .lineSpacing(leading)
             .fixedSize(horizontal: false, vertical: true)

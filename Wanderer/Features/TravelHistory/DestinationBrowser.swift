@@ -74,6 +74,7 @@ struct DestinationDetails: View {
     let country: AtlasCountry
     @ObservedObject var store: TravelHistoryStore
     @AppStorage("wanderer.units") private var units = "Metric"
+    @State private var editing: TravelVisit?
     @State private var weather: WeatherService.Snapshot?
     @State private var weatherLoading = false
     @State private var weatherError = false
@@ -88,6 +89,25 @@ struct DestinationDetails: View {
 
     var body: some View {
         List {
+            Section {
+                Button {
+                    let today = TravelVisit.calendar.startOfDay(for: Date())
+                    editing = TravelVisit(countryCode: country.code, start: today, end: today)
+                } label: {
+                    Label("Log a visit", systemImage: "plus.circle.fill")
+                }
+                ForEach(store.history.visits.filter { $0.countryCode == country.code }
+                    .sorted { $0.start > $1.start }) { visit in
+                    Button { editing = visit } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(visit.locationName).font(.headline)
+                            Text(visit.dates).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("Your visits · All time")
+            }
             Section("Country information") {
                 LabeledContent("Region", value: country.region)
                 if let capital = country.capital {
@@ -161,6 +181,7 @@ struct DestinationDetails: View {
         }
         .navigationTitle(country.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editing) { TravelVisitEditor(store: store, visit: $0) }
         .onDisappear { weatherTask?.cancel() }
     }
 

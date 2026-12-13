@@ -110,9 +110,8 @@ struct PlannerMapView: View {
             }
         }
         .mapStyle(.standard(
-            elevation: .flat,
-            emphasis: .muted,
-            pointsOfInterest: .excludingAll,
+            elevation: .realistic,
+            pointsOfInterest: .including([.park, .nationalPark, .airport, .publicTransport, .museum, .beach]),
             showsTraffic: false
         ))
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -149,8 +148,8 @@ private struct PlannerMapPin: View {
     let number: Int
     let isSelected: Bool
 
-    private static let marigold = Color(hex: 0xF2A922)
-    private static let ink = Color(hex: 0x10283A)
+    private static let marigold = WandererTheme.route
+    private static let ink = WandererTheme.charcoal
 
     var body: some View {
         let size: CGFloat = isSelected ? 38 : 30

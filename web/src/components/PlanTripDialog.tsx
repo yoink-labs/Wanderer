@@ -1,5 +1,5 @@
 import { CalendarDays, MapPin, Plus, Sparkles } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSession } from "../auth/session";
 import { createGuestTrip } from "../lib/guest";
@@ -9,12 +9,13 @@ import { useToast } from "./Toast";
 
 const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "SEK", "NOK", "DKK", "CNY", "KRW", "INR", "MXN", "BRL", "NZD", "SGD", "THB", "ISK"];
 
-export function PlanTripDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function PlanTripDialog({ open, onClose, initialDestination = "" }: { open: boolean; onClose: () => void; initialDestination?: string }) {
   const session = useSession();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const timezoneListId = useId();
-  const [destination, setDestination] = useState("");
+  const [destination, setDestination] = useState(initialDestination);
   const [title, setTitle] = useState("");
   const [startDate, setStartDate] = useState(todayKey());
   const [endDate, setEndDate] = useState(dateOnly(new Date(Date.now() + 4 * 86_400_000)));
@@ -48,6 +49,17 @@ export function PlanTripDialog({ open, onClose }: { open: boolean; onClose: () =
       cancelled = true;
     };
   }, [session.api, session.isSignedIn]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+    document.body.classList.add("has-dialog");
+    return () => {
+      dialog.close();
+      document.body.classList.remove("has-dialog");
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -103,80 +115,83 @@ export function PlanTripDialog({ open, onClose }: { open: boolean; onClose: () =
   }
 
   return (
-    <div className="dialog-backdrop-fallback" role="presentation">
-      <div className="plan-dialog" role="dialog" aria-modal="true" aria-labelledby="plan-title">
-        <div className="plan-dialog__intro">
-          <span className="plan-dialog__icon"><Sparkles size={20} /></span>
-          <p className="context-line">A new page in your atlas</p>
-          <h2 id="plan-title">Where are you going?</h2>
-          <p>Name the place, pick the days, and Wanderer will lay out the canvas. You can change everything later.</p>
-          <div className="plan-dialog__guest-note">
-            {session.isSignedIn
-              ? "Your trip is saved to your account and can be shared with the people coming along."
-              : "Planning as a guest saves this trip on this device. Sign in whenever you want to keep it with your account."}
-          </div>
+    <dialog ref={dialogRef} className="plan-dialog" aria-labelledby="plan-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) onClose();
+      }}
+    >
+      <div className="plan-dialog__intro">
+        <span className="plan-dialog__icon"><Sparkles size={20} /></span>
+        <p className="context-line">New trip</p>
+        <h2 id="plan-title">Where are you going?</h2>
+        <p>Choose your dates to start a day-by-day itinerary. You can change them later.</p>
+        <div className="plan-dialog__guest-note">
+          {session.isSignedIn
+            ? "Your trip is saved to your account and can be shared with the people coming along."
+            : "Guest trips stay in this browser. Sign in to sync across devices."}
         </div>
-        <form className="plan-form" onSubmit={submit}>
-          <div className="plan-form__top">
-            <button type="button" className="icon-button icon-button--quiet plan-form__close" onClick={onClose} aria-label="Close">
-              ×
-            </button>
-          </div>
-          <label className="field field--hero">
-            <span className="field__label"><MapPin size={14} /> Destination</span>
-            <input
-              autoFocus
-              value={destination}
-              onChange={(event) => setDestination(event.target.value)}
-              placeholder="Lisbon, Portugal"
-              className="field__input field__input--destination"
-              required
-            />
+      </div>
+      <form className="plan-form" onSubmit={submit}>
+        <div className="plan-form__top">
+          <button type="button" className="icon-button icon-button--quiet plan-form__close" onClick={onClose} disabled={saving} aria-label="Close">
+            ×
+          </button>
+        </div>
+        <label className="field field--hero">
+          <span className="field__label"><MapPin size={14} /> Destination</span>
+          <input
+            autoFocus
+            value={destination}
+            onChange={(event) => setDestination(event.target.value)}
+            placeholder="Lisbon, Portugal"
+            className="field__input field__input--destination"
+            required
+          />
+        </label>
+        <label className="field">
+          <span className="field__label">Trip title <span className="field__optional">optional</span></span>
+          <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={cleanDestination ? `Trip to ${cleanDestination.split(",")[0]}` : "A name for this trip"} />
+        </label>
+        <div className="field-row">
+          <label className="field">
+            <span className="field__label"><CalendarDays size={14} /> Start</span>
+            <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} required />
           </label>
           <label className="field">
-            <span className="field__label">Trip title <span className="field__optional">optional</span></span>
-            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={cleanDestination ? `Trip to ${cleanDestination.split(",")[0]}` : "A name for this trip"} />
+            <span className="field__label">End</span>
+            <input type="date" min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)} required />
           </label>
-          <div className="field-row">
-            <label className="field">
-              <span className="field__label"><CalendarDays size={14} /> Start</span>
-              <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} required />
-            </label>
-            <label className="field">
-              <span className="field__label">End</span>
-              <input type="date" min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)} required />
-            </label>
-          </div>
-          <div className="field-row">
-            <label className="field">
-              <span className="field__label">Currency</span>
-              <select value={currency} onChange={(event) => setCurrency(event.target.value)}>
-                {CURRENCIES.map((code) => <option value={code} key={code}>{code}</option>)}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field__label">Timezone</span>
-              <input
-                list={timezoneListId}
-                value={timezone}
-                onChange={(event) => setTimezone(event.target.value)}
-                spellCheck={false}
-                placeholder="Europe/Lisbon"
-              />
-              <datalist id={timezoneListId}>
-                {timezones.map((zone) => <option value={zone} key={zone} />)}
-              </datalist>
-            </label>
-          </div>
-          {error && <p className="form-error" role="alert">{error}</p>}
-          <div className="plan-form__actions">
-            <button type="button" className="button button--secondary" onClick={onClose} disabled={saving}>Cancel</button>
-            <button type="submit" className="button button--primary" disabled={saving}>
-              <Plus size={17} /> {saving ? "Creating…" : "Create trip"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </div>
+        <div className="field-row">
+          <label className="field">
+            <span className="field__label">Currency</span>
+            <select value={currency} onChange={(event) => setCurrency(event.target.value)}>
+              {CURRENCIES.map((code) => <option value={code} key={code}>{code}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">Timezone</span>
+            <input
+              list={timezoneListId}
+              value={timezone}
+              onChange={(event) => setTimezone(event.target.value)}
+              spellCheck={false}
+              placeholder="Europe/Lisbon"
+            />
+            <datalist id={timezoneListId}>
+              {timezones.map((zone) => <option value={zone} key={zone} />)}
+            </datalist>
+          </label>
+        </div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="plan-form__actions">
+          <button type="button" className="button button--secondary" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="button button--primary" disabled={saving}>
+            <Plus size={17} /> {saving ? "Creating…" : "Create trip"}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }

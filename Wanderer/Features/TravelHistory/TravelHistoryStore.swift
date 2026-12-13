@@ -16,9 +16,24 @@ struct TravelVisit: Codable, Identifiable, Hashable {
 
     var year: Int { Self.calendar.component(.year, from: start) }
 
+    var locationName: String {
+        let parts = [city, region == city ? "" : region, AtlasCountry.name(for: countryCode)]
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    // Format before passing to SwiftUI. Text(date, format:) adopts the device time
+    // zone, which can move midnight UTC back into the preceding month.
+    static func monthTitle(_ date: Date) -> String {
+        var format = Date.FormatStyle.dateTime.month(.wide).year()
+        format.calendar = calendar
+        format.timeZone = calendar.timeZone
+        return date.formatted(format)
+    }
+
     var dates: String {
         let format = Date.FormatStyle.dateTime.year().month(.abbreviated).day()
         var utc = format
+        utc.calendar = Self.calendar
         utc.timeZone = Self.calendar.timeZone
         if start == end { return start.formatted(utc) }
         return "\(start.formatted(utc)) – \(end.formatted(utc))"

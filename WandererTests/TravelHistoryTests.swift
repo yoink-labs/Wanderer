@@ -10,6 +10,17 @@ final class TravelHistoryTests: XCTestCase {
         XCTAssertEqual(CountryAtlas.byCode["JP"]?.capital?.timezone, "Asia/Tokyo")
     }
 
+    func testCityPinsRequireAnUnambiguousLocalMatch() {
+        var entry = visit("US", 2026, 1, 1, days: 1)
+        XCTAssertNil(CountryAtlas.city(for: entry))
+        entry.city = "springfield"
+        XCTAssertNil(CountryAtlas.city(for: entry))
+        entry.region = "Illinois"
+        XCTAssertEqual(CountryAtlas.city(for: entry)?.region, "Illinois")
+        entry.countryCode = "GB"
+        XCTAssertNil(CountryAtlas.city(for: entry))
+    }
+
     func testRecapClipsYearAndDeduplicatesOverlap() {
         let visits = [
             visit("JP", 2025, 12, 30, days: 5),

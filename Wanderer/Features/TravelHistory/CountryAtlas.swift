@@ -25,7 +25,7 @@ struct AtlasCountry: Decodable, Identifiable, Sendable {
 }
 
 enum CountryAtlas {
-    struct City: Decodable, Sendable {
+    struct City: Decodable, Sendable, Hashable {
         let code: String
         let name: String
         let region: String
@@ -39,6 +39,30 @@ enum CountryAtlas {
               let cities = try? JSONDecoder().decode([City].self, from: data) else { return [:] }
         return Dictionary(grouping: cities, by: \.code)
     }()
+
+    static func suggestions(in code: String, matching query: String) -> [City] {
+        let prefix = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prefix.isEmpty else { return [] }
+        return (citiesByCountry[code] ?? []).filter {
+            $0.name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private static let cityIndex = citiesByCountry.mapValues { cities in
+        Dictionary(grouping: cities) { normalized($0.name) }
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    // Resolve only unambiguous matches. A country-only visit is never a visit to its capital.
+    static func city(for visit: TravelVisit) -> City? {
+        guard !visit.city.isEmpty else { return nil }
+        let candidates = cityIndex[visit.countryCode]?[normalized(visit.city)] ?? []
+        let matches = candidates.filter { visit.region.isEmpty || normalized($0.region) == normalized(visit.region) }
+        return matches.count == 1 ? matches.first : nil
+    }
 
     /// Only suggest a city when a mapped community in the same country is
     /// within 10 km. A rural photo can still produce a country-only visit.

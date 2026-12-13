@@ -1,8 +1,15 @@
 import L from "leaflet";
 import { Expand, Layers3, MapPinOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fmtDate } from "../lib/dates";
 import { useTheme } from "../lib/theme";
 import type { Place, TripDay } from "../types";
+
+// Use the same day color in the filter, route and stop markers.
+const routeColors = ["#12695e", "#b44532", "#3757a3", "#87488d", "#92570b", "#09688b"];
+function dayColor(index?: number) {
+  return index == null ? "#55665f" : routeColors[index % routeColors.length];
+}
 
 interface MapPaneProps {
   places: Place[];
@@ -37,6 +44,8 @@ export function MapPane({
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
   const fitRef = useRef<() => void>(() => undefined);
+  const onSelectRef = useRef(onSelectPlace);
+  onSelectRef.current = onSelectPlace;
   const selectedRef = useRef(selectedPlaceId);
   const [dayFilter, setDayFilter] = useState<string | null>(focusDayId);
   selectedRef.current = selectedPlaceId;
@@ -47,7 +56,7 @@ export function MapPane({
 
   const daysWithPlaces = useMemo(() => {
     return days.filter((day) =>
-      places.some((place) => place.day_id === day.id),
+      places.some((place) => place.day_id === day.id && hasCoordinates(place)),
     );
   }, [days, places]);
 
@@ -160,41 +169,47 @@ export function MapPane({
               .findIndex((p) => p.id === place.id) + 1,
         });
       }
-      if (group.length > 1 && key !== "unscheduled" && dayFilter !== null) {
-        L.polyline(
-          group.map((place) => [place.lat, place.lng] as [number, number]),
-          {
-            color: "#F2A922",
-            weight: 3,
-            opacity: 0.9,
-            dashArray: "7 7",
-            lineJoin: "round",
-            lineCap: "round",
-          },
-        ).addTo(layer);
+      if (group.length > 1 && key !== "unscheduled") {
+        const points = group.map((place) => L.latLng(place.lat, place.lng));
+        const stroke = { dashArray: "7 7", interactive: false };
+        L.polyline(points, { ...stroke, color: "white", weight: 5, opacity: 0.85 }).addTo(layer);
+        L.polyline(points, { ...stroke, color: dayColor(dayOrder.get(key)), weight: 3 }).addTo(layer);
       }
     }
 
     for (const { place, number } of allPins) {
       const selected = place.id === selectedRef.current;
+      const day = place.day_id ? dayOrder.get(place.day_id) : undefined;
+      const label = day == null ? place.name : `Day ${day + 1} · ${number}. ${place.name}`;
+      const pin = document.createElement("span");
+      pin.className = "wanderer-marker";
+      pin.classList.toggle("is-selected", selected);
+      pin.dataset.placeId = place.id;
+      pin.style.setProperty("--day-color", dayColor(day));
+      const badge = document.createElement("span");
+      badge.textContent = String(number);
+      pin.append(badge);
       const icon = L.divIcon({
         className: "wanderer-marker-host",
-        html: `<span class="wanderer-marker${selected ? " is-selected" : ""}" data-place-id="${place.id}"><span>${number}</span></span>`,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17],
+        html: pin,
+        iconSize: [30, 30],
+        iconAnchor: [15, 34],
       });
       const marker = L.marker([place.lat, place.lng], {
         icon,
         keyboard: true,
-        title: place.name,
-        alt: place.name,
+        alt: label,
       });
-      marker.on("click", () => onSelectPlace(place.id));
+      const tooltip = document.createElement("span");
+      tooltip.textContent = label;
+      marker.bindTooltip(tooltip, { direction: "top", offset: [0, -34] });
+      marker.on("click", () => onSelectRef.current(place.id));
       marker.addTo(layer);
+      marker.getElement()?.setAttribute("aria-label", label);
     }
 
     fit();
-  }, [dayFilter, days, filtered, fit, onSelectPlace]);
+  }, [days, filtered, fit, places]);
 
   useEffect(() => {
     const layer = layerRef.current;
@@ -236,7 +251,7 @@ export function MapPane({
         </button>
       </div>
 
-      {(daysWithPlaces.length > 1 || places.some((place) => !place.day_id)) && (
+      {(daysWithPlaces.length > 0 || dayFilter !== null || places.some((place) => !place.day_id)) && (
         <div
           className="map-pane__filters"
           role="group"
@@ -244,6 +259,7 @@ export function MapPane({
         >
           <button
             type="button"
+            aria-pressed={dayFilter === null}
             className={dayFilter === null ? "is-active" : ""}
             onClick={() => {
               setDayFilter(null);
@@ -256,22 +272,25 @@ export function MapPane({
             <button
               type="button"
               key={day.id}
+              aria-pressed={dayFilter === day.id}
               className={dayFilter === day.id ? "is-active" : ""}
               onClick={() => {
                 setDayFilter(day.id);
                 onFocusDay(day.id);
               }}
             >
-              Day {day.day_index + 1}
+              <span className="map-day-dot" style={{ background: dayColor(day.day_index) }} />
+              Day {day.day_index + 1}{day.date && ` · ${fmtDate(day.date)}`}
             </button>
           ))}
           {places.some((place) => !place.day_id) && (
             <button
               type="button"
+              aria-pressed={dayFilter === "unscheduled"}
               className={dayFilter === "unscheduled" ? "is-active" : ""}
               onClick={() => {
                 setDayFilter("unscheduled");
-                onFocusDay(null);
+                onFocusDay("unscheduled");
               }}
             >
               Ideas
@@ -313,8 +332,8 @@ export function MapPane({
           {filtered.length} {filtered.length === 1 ? "pin" : "pins"} on the map
         </span>
         <span className="map-pane__osm">
-          {dayFilter && dayFilter !== "unscheduled"
-            ? "Straight-line route · OSM"
+          {filtered.length > 1 && dayFilter !== "unscheduled"
+            ? "Straight lines · OSM"
             : "OpenStreetMap"}
         </span>
       </div>

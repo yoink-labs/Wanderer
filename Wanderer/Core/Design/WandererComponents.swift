@@ -4,15 +4,11 @@ struct WandererMark: View {
     var size: CGFloat = 46
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                .fill(WandererTheme.route)
-            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                .font(.system(size: size * 0.46, weight: .bold))
-                .foregroundStyle(WandererTheme.onAccent)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image("WandererMark")
+            .resizable()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 

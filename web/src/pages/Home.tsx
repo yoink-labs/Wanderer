@@ -177,11 +177,11 @@ function TripHome() {
       <header className="home-heading">
         <div>
           <p className="context-line">{todayLine}</p>
-          <h1>{session.isSignedIn ? `${greeting()}, ${firstName}.` : "Your next chapter."}</h1>
+          <h1>{session.isSignedIn ? `${greeting()}, ${firstName}.` : "Your trips"}</h1>
           <p className="home-heading__sub">
             {session.isSignedIn
-              ? "A quiet place for the trips you're taking and the ones you're still dreaming up."
-              : "Plan a trip in this browser, or sign in to keep your plans with you everywhere."}
+              ? "Your itineraries, bookings and maps in one place."
+              : "Trips are saved in this browser. Sign in to sync across devices."}
           </p>
         </div>
         <button type="button" className="button button--primary button--plan" onClick={() => setPlanOpen(true)}>
@@ -269,7 +269,7 @@ function TripHome() {
                   <div className="section-heading">
                     <div>
                       <p className="context-line">{session.isSignedIn ? "Also in your atlas" : "On this device"}</p>
-                      <h2 id="other-trips">The rest of your trips</h2>
+                      <h2 id="other-trips">More trips</h2>
                     </div>
                     <span className="count-note">{ordered.others.length} {ordered.others.length === 1 ? "trip" : "trips"}</span>
                   </div>

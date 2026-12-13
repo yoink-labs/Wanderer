@@ -25,7 +25,7 @@ struct TravelRecapCalendar: View {
                         .buttonStyle(.borderless)
                         .frame(minWidth: 44, minHeight: 44)
                     Spacer()
-                    Text(month, format: monthFormat)
+                    Text(TravelVisit.monthTitle(month))
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -46,7 +46,7 @@ struct TravelRecapCalendar: View {
                 }
                 ForEach(monthVisits.sorted(by: { $0.start < $1.start })) { visit in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(CountryAtlas.byCode[visit.countryCode]?.displayName ?? CountryOption.name(for: visit.countryCode))
+                        Text(visit.locationName)
                         Text(visit.dates)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -56,12 +56,6 @@ struct TravelRecapCalendar: View {
         }
         .navigationTitle("Travel calendar")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var monthFormat: Date.FormatStyle {
-        var format = Date.FormatStyle.dateTime.month(.wide).year()
-        format.timeZone = calendar.timeZone
-        return format
     }
 
     private var calendarGrid: some View {
