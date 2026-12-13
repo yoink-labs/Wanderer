@@ -4,6 +4,7 @@ struct TravelVisitEditor: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: TravelHistoryStore
     @State var visit: TravelVisit
+    @FocusState private var enteringCity: Bool
     private let today = TravelVisit.calendar.startOfDay(for: Date())
 
     var body: some View {
@@ -16,6 +17,19 @@ struct TravelVisitEditor: View {
                         LabeledContent("Destination", value: visit.countryCode.isEmpty ? "Choose" : AtlasCountry.name(for: visit.countryCode))
                     }
                     TextField("City (optional)", text: $visit.city)
+                        .focused($enteringCity)
+                    if enteringCity && !visit.countryCode.isEmpty {
+                        ForEach(CountryAtlas.suggestions(in: visit.countryCode, matching: visit.city).prefix(5), id: \.self) { city in
+                            Button {
+                                visit.city = city.name
+                                visit.region = city.region
+                                enteringCity = false
+                            } label: {
+                                Label([city.name, city.region].filter { !$0.isEmpty }.joined(separator: ", "),
+                                      systemImage: "mappin.and.ellipse")
+                            }
+                        }
+                    }
                     TextField("State or region (optional)", text: $visit.region)
                 }
                 Section {

@@ -14,9 +14,7 @@ import { PRIVACY_TITLE, privacyArticleHtml } from "./src/content/privacy";
  */
 function prerenderPrivacy(): Plugin {
   const logo =
-    '<span class="logo" aria-label="Wanderer"><svg class="logo__mark" viewBox="0 0 42 32" aria-hidden="true">' +
-    '<path d="M3 23.5c6.8-15 12.8-15.5 19.1-4.2 4.4 8 8.2 4.5 10.1-2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>' +
-    '<circle cx="33.5" cy="15" r="3.4" fill="var(--route)"></circle></svg><span class="logo__word">Wanderer</span></span>';
+    '<span class="logo" aria-label="Wanderer"><img class="logo__mark" src="/wanderer.svg" alt="" /><span class="logo__word">Wanderer</span></span>';
   const header =
     '<header class="site-header"><div class="site-header__inner">' +
     `<a href="/" class="site-header__brand" aria-label="Wanderer home">${logo}</a>` +

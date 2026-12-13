@@ -175,7 +175,7 @@ struct TripAttachmentsView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color(hex: 0x10283A).opacity(0.85), in: Capsule())
+                            .background(WandererTheme.charcoal.opacity(0.85), in: Capsule())
                             .padding(8)
                             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     }

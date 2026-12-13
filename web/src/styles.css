@@ -1,6 +1,6 @@
 /* ==========================================================================
    Wanderer — Atlas field notebook
-   A sibling of the iOS identity: cool map paper, deep-sea ink, marigold route.
+   A sibling of the iOS identity: warm paper, evergreen ink, marigold route.
    ========================================================================== */
 
 :root {
@@ -11,24 +11,24 @@
   --paper-deep: #e2e8e7;
   --card: #ffffff;
   --card-elevated: #ffffff;
-  --ink: #10283a;
-  --ink-soft: #334a5b;
-  --muted: #5f7382;
-  --faint: #5a6d7a;
-  --line: #d5dfde;
-  --line-strong: #b8c7c6;
-  --route: #f2a922;
+  --ink: #103f35;
+  --ink-soft: #31564b;
+  --muted: #536961;
+  --faint: #566e64;
+  --line: #d9ded5;
+  --line-strong: #b6c6bd;
+  --route: #ffba46;
   --route-strong: #d98d0b;
   --route-soft: #fcecc9;
   --route-text: #744900;
-  --sea: #2c6e8f;
-  --sea-soft: #dce9ed;
+  --sea: #196858;
+  --sea-soft: #dfefe9;
   --lagoon: #1e8a6e;
   --lagoon-soft: #d8ece4;
   --signal: #c8402f;
   --signal-soft: #f6e0db;
-  --navy: #10283a;
-  --navy-soft: #17364d;
+  --navy: #103f35;
+  --navy-soft: #195447;
   --navy-text: #f3f6f4;
   --white: #ffffff;
   --scrim: rgba(6, 21, 31, 0.72);
@@ -51,14 +51,14 @@
   --paper-deep: #0e1b23;
   --card: #13212a;
   --card-elevated: #192b36;
-  --ink: #e8eef1;
+  --ink: #f7f5ec;
   --ink-soft: #c3d0d6;
-  --muted: #93a6b3;
-  --faint: #8799a5;
+  --muted: #a4b9b0;
+  --faint: #9eb3a9;
   --line: #22323c;
-  --line-strong: #334854;
+  --line-strong: #456357;
   --route: #ffc14d;
-  --route-strong: #f2a922;
+  --route-strong: #ffba46;
   --route-soft: #3a2e14;
   --route-text: #ffd27f;
   --sea: #7fc0df;
@@ -67,8 +67,8 @@
   --lagoon-soft: #12332a;
   --signal: #ff8a78;
   --signal-soft: #3b211c;
-  --navy: #10283a;
-  --navy-soft: #17364d;
+  --navy: #103f35;
+  --navy-soft: #195447;
   --navy-text: #f3f6f4;
   --white: #ffffff;
   --scrim: rgba(2, 10, 15, 0.78);
@@ -2115,23 +2115,21 @@ main {
 
 /* Plan trip dialog (custom wide editorial form) */
 
-.dialog-backdrop-fallback {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
+.plan-dialog[open] {
+  display: grid;
+  grid-template-columns: 0.88fr 1.12fr;
+}
+
+.plan-dialog::backdrop {
   background: var(--scrim);
   backdrop-filter: blur(2px);
-  overflow-y: auto;
 }
 
 .plan-dialog {
-  display: grid;
-  grid-template-columns: 0.88fr 1.12fr;
-  width: min(940px, 100%);
+  margin: auto;
+  padding: 0;
+  color: var(--ink);
+  width: min(940px, 100% - 24px);
   max-height: calc(100vh - 48px);
   border: 1px solid var(--line);
   border-radius: 24px;
@@ -2146,7 +2144,7 @@ main {
   padding: 38px 34px;
   background:
     radial-gradient(circle at 84% 12%, rgba(44, 110, 143, 0.55) 0, transparent 42%),
-    linear-gradient(145deg, #143345, #10283a 70%);
+    linear-gradient(145deg, #143345, #103f35 70%);
   color: var(--navy-text);
 }
 
@@ -3749,6 +3747,16 @@ main {
   white-space: nowrap;
 }
 
+.map-day-dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 5px;
+  border: 1px solid white;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
 .map-pane__filters button:hover {
   color: var(--ink);
   border-color: var(--line-strong);
@@ -3777,9 +3785,7 @@ main {
 }
 
 .map-canvas--dark .leaflet-tile-pane {
-  /* Inverted OSM reads as slate land over deep water instead of a muddy
-     negative when saturation stays low. */
-  filter: invert(0.92) hue-rotate(180deg) brightness(0.82) contrast(0.9) saturate(0.16);
+  filter: invert(0.92) hue-rotate(180deg) brightness(0.93) contrast(0.92) saturate(1.15);
 }
 
 .map-canvas .leaflet-control-zoom {
@@ -3827,10 +3833,10 @@ main {
   place-items: center;
   width: 30px;
   height: 30px;
-  border: 2px solid var(--card);
+  border: 2px solid white;
   border-radius: 50% 50% 50% 4px;
-  background: var(--route);
-  color: var(--navy);
+  background: var(--day-color);
+  color: white;
   font-family: var(--font);
   font-size: 11px;
   font-weight: 800;
@@ -4272,7 +4278,7 @@ main {
 .category-bar__dot--transport { background: var(--route); }
 .category-bar__dot--activities { background: #e48d7a; }
 .category-bar__dot--shopping { background: #d7b8d0; }
-.category-bar__dot--other { background: #93a6b3; }
+.category-bar__dot--other { background: #a4b9b0; }
 
 .category-bar__label {
   color: rgba(255, 255, 255, 0.72);
@@ -5881,7 +5887,7 @@ main {
   html,
   body {
     background: #fff !important;
-    color: #10283a !important;
+    color: #103f35 !important;
     font-size: 10pt;
   }
 
@@ -5913,12 +5919,12 @@ main {
     display: block !important;
     max-width: 180mm;
     margin: 0 auto;
-    color: #10283a;
+    color: #103f35;
   }
 
   .print-sheet__header {
     padding-bottom: 8mm;
-    border-bottom: 1.5pt solid #10283a;
+    border-bottom: 1.5pt solid #103f35;
     margin-bottom: 7mm;
   }
 
@@ -5998,11 +6004,11 @@ main {
   }
 
   .print-row--booking > span:first-child {
-    color: #2c6e8f;
+    color: #196858;
   }
 
   .print-empty {
-    color: #8799a5;
+    color: #9eb3a9;
     font-size: 8.5pt;
     padding: 1mm 0;
   }
@@ -6013,7 +6019,7 @@ main {
     gap: 10mm;
     margin-top: 9mm;
     padding-top: 3mm;
-    border-top: 1.5pt solid #10283a;
+    border-top: 1.5pt solid #103f35;
     color: #56697a;
     font-size: 8pt;
   }
@@ -6354,16 +6360,12 @@ main {
     -webkit-box-orient: vertical;
   }
 
-  .plan-dialog {
+  .plan-dialog[open] {
     grid-template-columns: 1fr;
     border-radius: 20px;
     max-height: calc(100vh - 32px);
   }
 
-  .dialog-backdrop-fallback {
-    padding: 16px;
-    align-items: flex-start;
-  }
 
   .plan-dialog__intro {
     padding: 26px 24px 24px;

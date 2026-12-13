@@ -57,7 +57,7 @@ export function AppHeader() {
         </nav>
 
         <div className="site-header__actions">
-          <Link to="/about" className="header-about">Made for the journey</Link>
+          <Link to="/about" className="header-about">About</Link>
           <TipPill />
           <button
             type="button"

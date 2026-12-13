@@ -352,9 +352,9 @@ private struct SignInMapHero: View {
     private func pin(number: Int) -> some View {
         Text("\(number)")
             .font(.system(size: 14, weight: .heavy, design: .rounded))
-            .foregroundStyle(Color(hex: 0x10283A))
+            .foregroundStyle(WandererTheme.charcoal)
             .frame(width: 30, height: 30)
-            .background(Color(hex: 0xF2A922), in: Circle())
+            .background(WandererTheme.route, in: Circle())
             .overlay(Circle().stroke(.white, lineWidth: 2))
             .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
     }

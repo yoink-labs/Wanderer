@@ -1,7 +1,6 @@
 import {
-  ArrowDown,
+  ArrowLeft,
   ArrowRight,
-  Compass,
   Globe2,
   Heart,
   MapPin,
@@ -13,84 +12,46 @@ import { Link } from "react-router-dom";
 import { TIP_URL } from "../components/AppHeader";
 import { PlanTripDialog } from "../components/PlanTripDialog";
 
+const landscapes = [
+  ["iceland", "Iceland", "A river winding through a green canyon"],
+  ["kyoto", "Kyoto, Japan", "A hillside street leading to a pagoda"],
+  ["lisbon", "Lisbon, Portugal", "A view across Lisbon"],
+];
+
 export default function Landing() {
-  const [planning, setPlanning] = useState(false);
+  const [planning, setPlanning] = useState<string | null>(null);
+  const [destination, setDestination] = useState("");
+  const [slide, setSlide] = useState(0);
+  const [photo, place, description] = landscapes[slide];
   return (
     <div className="landing-page">
       <section className="journey-hero" aria-labelledby="journey-title">
-        <img
-          className="journey-hero__photo"
-          src="/images/iceland.jpg"
-          alt="A river winding through a lush green canyon in Iceland"
-          fetchPriority="high"
-        />
+        <img className="journey-hero__photo" src={`/images/${photo}.jpg`} alt={description} fetchPriority="high" />
         <div className="journey-hero__shade" />
         <div className="journey-hero__content">
-          <span className="journey-eyebrow">
-            <span /> FOR THE WAY YOU WANDER
-          </span>
-          <h1 id="journey-title">
-            Less planning.
-            <br />
-            More <em>out there.</em>
-          </h1>
-          <p>
-            The little places. The long way round.
-            <br />A home for every part of your next adventure.
-          </p>
-          <div className="journey-actions">
-            <button
-              className="button journey-primary"
-              onClick={() => setPlanning(true)}
-            >
-              Plan your next trip <ArrowRight size={18} />
-            </button>
-            <a className="button journey-secondary" href="#in-your-pocket">
-              <Smartphone size={18} /> Meet the iOS app
-            </a>
-          </div>
-          <span className="journey-hero__note">
-            Free to explore. No account needed.
-          </span>
-        </div>
-        <div className="hero-phone" aria-label="Wanderer iOS app preview">
-          <div className="phone-label">
-            <span className="live-dot" /> THE REAL APP. READY TO ROAM.
-          </div>
-          <Phone
-            screen="ios-planner-light"
-            alt="The current Wanderer iOS planner showing a Kyoto itinerary and map"
-            priority
-          />
-          <div className="hero-phone__tag">
-            <MapPin size={17} />
-            <div>
-              <strong>A little less lost.</strong>
-              <span>A lot more here.</span>
-            </div>
-          </div>
+          <span className="journey-eyebrow"><Globe2 size={17} /> TRIP PLANNER FOR WEB &amp; iOS</span>
+          <h1 id="journey-title">Less planning.<br /><em>More out there.</em></h1>
+          <p>Map your stops, organize each day, and split costs with friends. All in one free trip planner.</p>
+          <form className="trip-start" onSubmit={(event) => {
+            event.preventDefault();
+            setPlanning(destination.trim());
+          }}>
+            <MapPin size={22} aria-hidden="true" />
+            <input aria-label="Destination" placeholder="Where to?" value={destination}
+              onChange={(event) => setDestination(event.target.value)} />
+            <button className="button journey-primary">Plan a trip <ArrowRight size={18} /></button>
+          </form>
+          <span className="journey-hero__note">No account needed</span>
         </div>
         <div className="journey-hero__bottom">
-          <span>
-            <MapPin size={14} /> Somewhere along the way, Iceland
-          </span>
-          <a href="#made-for-the-journey">
-            Keep wandering <ArrowDown size={15} />
-          </a>
+          <a href="#in-your-pocket"><Smartphone size={17} /> Explore the iOS app</a>
+          <div className="landscape-controls">
+            <span aria-live="polite"><MapPin size={15} /> {place}</span>
+            <button aria-label="Previous photo" onClick={() => setSlide((slide + landscapes.length - 1) % landscapes.length)}><ArrowLeft size={18} /></button>
+            <button aria-label="Next photo" onClick={() => setSlide((slide + 1) % landscapes.length)}><ArrowRight size={18} /></button>
+          </div>
         </div>
       </section>
-
-      <div className="journey-values">
-        <span>
-          <Compass size={17} /> A plan with room for a detour
-        </span>
-        <span>
-          <Globe2 size={17} /> Web + iOS, together
-        </span>
-        <span>
-          <Heart size={17} /> Open source. No paywall.
-        </span>
-      </div>
 
       <section
         className="journey-section destination-section"
@@ -98,14 +59,10 @@ export default function Landing() {
       >
         <div className="journey-section__heading">
           <div>
-            <p className="journey-kicker">THE WORLD IS STILL BIG</p>
-            <h2>Start with a little wonder.</h2>
+            <p className="journey-kicker">DESTINATIONS</p>
+            <h2>Where to next?</h2>
           </div>
-          <p>
-            You bring the curiosity.
-            <br />
-            We’ll keep the plans together.
-          </p>
+          <Link className="text-link" to="/guides">Browse guides <ArrowRight size={16} /></Link>
         </div>
         <div className="destination-grid">
           {[
@@ -113,19 +70,19 @@ export default function Landing() {
             ["lisbon", "Lisbon", "Follow the light. Take the next tram."],
             [
               "alps",
-              "Higher ground",
+              "The Alps",
               "A fresh perspective, a little further up.",
             ],
           ].map(([image, title, copy]) => (
             <button
               className="destination-card"
               key={image}
-              onClick={() => setPlanning(true)}
+              onClick={() => setPlanning(title)}
             >
               <img
                 src={`/images/${image}.jpg`}
                 alt={
-                  title === "Higher ground"
+                  title === "The Alps"
                     ? "Dramatic mountain peaks beneath an open sky"
                     : `A view of ${title}`
                 }
@@ -135,7 +92,7 @@ export default function Landing() {
                 <ArrowRight size={19} />
               </span>
               <span className="destination-card__copy">
-                <span>YOUR NEXT CHAPTER</span>
+                <span>PLAN A TRIP</span>
                 <strong>{title}</strong>
                 <small>{copy}</small>
               </span>
@@ -181,7 +138,7 @@ export default function Landing() {
           <div className="journey-actions">
             <button
               className="button button--primary button--large"
-              onClick={() => setPlanning(true)}
+              onClick={() => setPlanning(destination.trim())}
             >
               Start on the web <ArrowRight size={17} />
             </button>
@@ -216,7 +173,7 @@ export default function Landing() {
           <div className="journey-actions">
             <button
               className="button journey-primary"
-              onClick={() => setPlanning(true)}
+              onClick={() => setPlanning(destination.trim())}
             >
               Let’s make a plan <ArrowRight size={18} />
             </button>
@@ -254,19 +211,19 @@ export default function Landing() {
           </a>
         </div>
       </footer>
-      <PlanTripDialog open={planning} onClose={() => setPlanning(false)} />
+      {planning !== null && (
+        <PlanTripDialog open initialDestination={planning} onClose={() => setPlanning(null)} />
+      )}
     </div>
   );
 }
 
-export function Phone({
+function Phone({
   screen,
   alt,
-  priority = false,
 }: {
   screen: string;
   alt: string;
-  priority?: boolean;
 }) {
   return (
     <div className="device-frame">
@@ -275,7 +232,7 @@ export function Phone({
         alt={alt}
         width={604}
         height={1312}
-        loading={priority ? "eager" : "lazy"}
+        loading="lazy"
       />
       <span className="device-frame__island" aria-hidden="true" />
     </div>

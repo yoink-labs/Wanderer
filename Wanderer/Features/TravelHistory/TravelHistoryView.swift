@@ -16,6 +16,7 @@ private struct TravelHistoryView: View {
     @State private var filterYear: Int?
     @State private var editing: TravelVisit?
     @State private var deleting: TravelVisit?
+    @State private var showMap = false
     @State private var showPhotoImport = false
     @State private var selection: AtlasCountry?
     @State private var shareImage: Image?
@@ -34,6 +35,10 @@ private struct TravelHistoryView: View {
             guard let filterYear else { return true }
             return visit.year <= filterYear && TravelVisit.calendar.component(.year, from: visit.end) >= filterYear
         }
+    }
+
+    private var cities: Set<CountryAtlas.City> {
+        Set(datedVisits.compactMap(CountryAtlas.city(for:)))
     }
 
     private var totals: [String: Int] {
@@ -72,6 +77,9 @@ private struct TravelHistoryView: View {
                     historySection
                     if !countries.isEmpty { countrySection }
                     planningSection
+                    Text("World map boundaries from Natural Earth")
+                        .font(.ligga(.caption))
+                        .foregroundStyle(WandererTheme.muted)
                     if let error = store.error ?? savedPlaces.errorMessage {
                         Text(error)
                             .font(.ligga(.footnote))
@@ -90,17 +98,13 @@ private struct TravelHistoryView: View {
             .onChange(of: filterYear) { shareImage = nil }
             .onChange(of: countries) { shareImage = nil }
             .onChange(of: datedVisits) { shareImage = nil }
+            .fullScreenCover(isPresented: $showMap) {
+                HistoryDetailMap(countries: countries, visits: datedVisits, year: filterYear, store: store)
+            }
             .sheet(item: $editing) { TravelVisitEditor(store: store, visit: $0) }
             .sheet(isPresented: $showPhotoImport) { PhotoTravelImportView(store: store) }
             .sheet(item: $selection) { country in
-                NavigationStack {
-                    DestinationDetails(country: country, store: store)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { selection = nil }
-                            }
-                        }
-                }
+                DestinationDetailsSheet(country: country, store: store)
             }
             .confirmationDialog("Delete this visit?", isPresented: Binding(
                 get: { deleting != nil },
@@ -122,7 +126,7 @@ private struct TravelHistoryView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: LiggaSpace.s))
             : AnyLayout(HStackLayout(alignment: .center, spacing: LiggaSpace.s))
         return layout {
-            Text("Travel history")
+            Text("History")
                 .wandererHeading(.screen)
                 .foregroundStyle(WandererTheme.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,7 +144,7 @@ private struct TravelHistoryView: View {
 
     private var atlasCard: some View {
         let codes = countries
-        let regions = Set(codes.compactMap { CountryAtlas.byCode[$0]?.region }).count
+        let pins = cities
         return VStack(alignment: .leading, spacing: LiggaSpace.m) {
             ViewThatFits(in: .horizontal) {
                 HStack {
@@ -154,7 +158,7 @@ private struct TravelHistoryView: View {
                 }
             }
 
-            TravelMap(visited: Set(codes)) { selection = $0 }
+            TravelMap(visited: Set(codes), cities: pins) { selection = $0 }
             HStack(spacing: LiggaSpace.xxs) {
                 Circle()
                     .fill(WandererTheme.route)
@@ -163,8 +167,15 @@ private struct TravelHistoryView: View {
                 Text("Visited")
                     .font(.ligga(.caption, weight: .medium))
                 Spacer(minLength: LiggaSpace.xs)
-                Text("Natural Earth")
-                    .font(.ligga(.caption))
+                Button { showMap = true } label: {
+                    Label("Explore map", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.ligga(.footnote, weight: .bold))
+                        .foregroundStyle(WandererTheme.onAccent)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(WandererTheme.route, in: Capsule())
+                }
+                .accessibilityIdentifier("history-map")
             }
             .foregroundStyle(.white.opacity(0.72))
 
@@ -177,8 +188,8 @@ private struct TravelHistoryView: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: LiggaSpace.s))
                 : AnyLayout(HStackLayout(alignment: .top, spacing: LiggaSpace.s))
             statsLayout {
-                stat(codes.count, label: "Destinations")
-                stat(regions, label: "Regions")
+                stat(codes.count, label: "Countries")
+                stat(pins.count, label: "City pins")
                 stat(loggedDays, label: "Travel days")
             }
         }
@@ -191,7 +202,7 @@ private struct TravelHistoryView: View {
     }
 
     private var atlasTitle: some View {
-        Text("Your world map")
+        Text("My atlas")
             .wandererHeading(.section)
     }
 
@@ -223,7 +234,7 @@ private struct TravelHistoryView: View {
     private func stat(_ count: Int, label: String) -> some View {
         VStack(alignment: .leading, spacing: LiggaSpace.xxs) {
             Text(count, format: .number)
-                .font(.wanderer(.section))
+                .font(.system(.title2, design: .serif, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(WandererTheme.route)
             Text(label)
@@ -256,25 +267,62 @@ private struct TravelHistoryView: View {
                 .liggaCard()
             }
 
-            ForEach(datedVisits.sorted(by: { $0.start > $1.start })) { visit in
-                Button { editing = visit } label: {
-                    historyRow(
-                        icon: "mappin.circle.fill",
-                        title: [visit.city, visit.region, name(visit.countryCode)]
-                            .filter { !$0.isEmpty }.joined(separator: ", "),
-                        detail: visit.dates,
-                        trailing: "pencil"
-                    )
-                    .liggaCard()
+            let months = Dictionary(grouping: datedVisits) { visit in
+                let first = filterYear.flatMap { TravelVisit.calendar.date(from: DateComponents(year: $0, month: 1, day: 1)) }
+                let date = max(visit.start, first ?? visit.start)
+                return TravelVisit.calendar.dateInterval(of: .month, for: date)?.start ?? date
+            }
+            ForEach(months.keys.sorted(by: >), id: \.self) { month in
+                Text(TravelVisit.monthTitle(month))
+                    .wandererHeading(.group)
+                    .foregroundStyle(WandererTheme.muted)
+                    .padding(.top, LiggaSpace.xs)
+                ForEach((months[month] ?? []).sorted { $0.start > $1.start }) { visit in
+                    visitButton(visit)
                 }
-                .buttonStyle(.liggaPressable)
-                .contextMenu {
-                    Button("Edit visit", systemImage: "pencil") { editing = visit }
-                    Button("Delete visit", systemImage: "trash", role: .destructive) { deleting = visit }
-                }
-                .accessibilityAction(named: Text("Delete visit")) { deleting = visit }
             }
         }
+    }
+
+    private func visitButton(_ visit: TravelVisit) -> some View {
+        let days = TravelVisit.days(from: visit.start, through: visit.end)
+        return Button { editing = visit } label: {
+            HStack(spacing: LiggaSpace.s) {
+                if visit.countryCode.count == 2 {
+                    Text(CountryOption.emojiFlag(visit.countryCode))
+                        .font(.title)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(visit.locationName)
+                        .font(.ligga(.headline, weight: .semibold))
+                        .foregroundStyle(WandererTheme.ink)
+                    Text(visit.dates)
+                        .font(.ligga(.footnote))
+                        .foregroundStyle(WandererTheme.muted)
+                    Text(days == 1 ? "1 day" : "\(days) days")
+                        .font(.ligga(.caption, weight: .bold))
+                        .foregroundStyle(WandererTheme.sea)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(WandererTheme.sea.opacity(0.12), in: Capsule())
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "pencil")
+                    .foregroundStyle(WandererTheme.muted)
+                    .accessibilityHidden(true)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(LiggaSpace.m)
+            .liggaCard()
+        }
+        .buttonStyle(.liggaPressable)
+        .accessibilityHint("Edit this visit")
+        .contextMenu {
+            Button("Edit visit", systemImage: "pencil") { editing = visit }
+            Button("Delete visit", systemImage: "trash", role: .destructive) { deleting = visit }
+        }
+        .accessibilityAction(named: Text("Delete visit")) { deleting = visit }
     }
 
     private var historyActions: some View {
@@ -283,14 +331,14 @@ private struct TravelHistoryView: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: LiggaSpace.xs))
         return layout {
             Button { showPhotoImport = true } label: {
-                quickAction("Import from Photos", icon: "photo.on.rectangle")
+                quickAction("Import photos", icon: "photo.on.rectangle", tint: WandererTheme.sea)
             }
             if !datedVisits.isEmpty {
                 NavigationLink {
                     TravelRecapCalendar(visits: datedVisits, initialYear: filterYear)
                         .toolbar(.visible, for: .navigationBar)
                 } label: {
-                    quickAction("Travel calendar", icon: "calendar")
+                    quickAction("Calendar", icon: "calendar", tint: WandererTheme.signal)
                 }
             }
             if !countries.isEmpty {
@@ -300,7 +348,7 @@ private struct TravelHistoryView: View {
                     }
                 } else {
                     Button(action: makeShareCard) {
-                        quickAction("Make a share card", icon: "square.and.arrow.up")
+                        quickAction("Share card", icon: "square.and.arrow.up")
                     }
                 }
             }
@@ -308,11 +356,11 @@ private struct TravelHistoryView: View {
         .buttonStyle(.liggaPressable)
     }
 
-    private func quickAction(_ title: String, icon: String) -> some View {
+    private func quickAction(_ title: String, icon: String, tint: Color = WandererTheme.accentText) -> some View {
         VStack(alignment: .leading, spacing: LiggaSpace.xxs) {
             Image(systemName: icon)
                 .font(.ligga(.subheadline, weight: .semibold))
-                .foregroundStyle(WandererTheme.accentText)
+                .foregroundStyle(tint)
                 .accessibilityHidden(true)
             Text(title)
                 .font(.ligga(.footnote, weight: .semibold))
@@ -328,13 +376,18 @@ private struct TravelHistoryView: View {
 
     private var countrySection: some View {
         VStack(alignment: .leading, spacing: LiggaSpace.s) {
+            let regionCount = Set(countries.compactMap { CountryAtlas.byCode[$0]?.region }).count
             SectionHeader(title: "Destinations visited")
+            Text(regionCount == 1 ? "1 region" : "\(regionCount) regions")
+                .font(.ligga(.footnote))
+                .foregroundStyle(WandererTheme.muted)
             VStack(spacing: 0) {
                 let codes = countries
                 let daysByCode = totals
                 ForEach(codes, id: \.self) { code in
                     if code != codes.first { rowDivider }
-                    let detail = daysByCode[code].map { "\($0) \($0 == 1 ? "day" : "days")" }
+                    let duration = daysByCode[code].map { "\($0) \($0 == 1 ? "day" : "days")" }
+                    let detail = [CountryAtlas.byCode[code]?.region, duration].compactMap { $0 }.joined(separator: " · ")
                     if let country = CountryAtlas.byCode[code] {
                         historyLink("globe", title: name(code), detail: detail) {
                             DestinationDetails(country: country, store: store)

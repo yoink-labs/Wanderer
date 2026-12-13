@@ -190,30 +190,34 @@ struct TripsHomeView: View {
 
     // MARK: - Header and search
 
-    /// One row when it fits. On a narrow phone or at large text sizes the tip
-    /// button drops onto its own line so it never crowds the other controls.
+    /// Keep the actions together when Dynamic Type needs a separate row.
     private var header: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: LiggaSpace.s) {
+            HStack(spacing: LiggaSpace.xs) {
                 headerTitle
-                Spacer(minLength: LiggaSpace.xs)
-                tipButton
-                headerActions
+                Spacer(minLength: 4)
+                headerActions(compact: false)
             }
-            VStack(alignment: .leading, spacing: LiggaSpace.s) {
-                HStack(alignment: .center, spacing: LiggaSpace.s) {
-                    headerTitle
-                    Spacer(minLength: LiggaSpace.xs)
-                    headerActions
+            HStack(spacing: LiggaSpace.xs) {
+                headerTitle
+                Spacer(minLength: 4)
+                headerActions(compact: true)
+            }
+            VStack(alignment: .leading, spacing: LiggaSpace.xs) {
+                headerTitle
+                HStack(spacing: LiggaSpace.s) {
+                    headerActions(compact: true)
                 }
-                tipButton
             }
         }
     }
 
     private var headerTitle: some View {
-        Text("Trips")
-            .wandererHeading(.screen)
+        HStack(spacing: LiggaSpace.xs) {
+            WandererMark(size: 38)
+            Text("Trips")
+                .wandererHeading(.screen)
+        }
             .foregroundStyle(WandererTheme.ink)
             .accessibilityAddTraits(.isHeader)
             .fixedSize()
@@ -225,14 +229,13 @@ struct TripsHomeView: View {
             LiggaHaptics.tap()
             showTipJar = true
         } label: {
-            Label("Tip the devs", systemImage: "heart.fill")
+            Image(systemName: "heart.fill")
                 .font(.ligga(.subheadline, weight: .bold))
                 .lineLimit(1)
                 .fixedSize()
-                .foregroundStyle(.white)
-                .padding(.horizontal, LiggaSpace.s)
-                .frame(minHeight: 44)
-                .background(Color.pink, in: Capsule())
+                .foregroundStyle(.pink)
+                .frame(width: 44, height: 44)
+                .background(Color.pink.opacity(0.1), in: Circle())
                 .contentShape(Capsule())
         }
         .buttonStyle(.liggaPressable)
@@ -242,7 +245,8 @@ struct TripsHomeView: View {
     }
 
     @ViewBuilder
-    private var headerActions: some View {
+    private func headerActions(compact: Bool) -> some View {
+        tipButton
         Button {
             LiggaHaptics.tap()
             appearanceRaw = colorScheme == .dark
@@ -269,12 +273,21 @@ struct TripsHomeView: View {
             LiggaHaptics.tap()
             showPlanner = true
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(WandererTheme.onAccent)
-                .frame(width: 44, height: 44)
-                .background(WandererTheme.route, in: Circle())
-                .contentShape(Circle())
+            Group {
+                if compact {
+                    Image(systemName: "plus")
+                        .font(.system(size: 20, weight: .semibold))
+                } else {
+                    Label("Plan a trip", systemImage: "plus")
+                        .font(.ligga(.subheadline, weight: .bold))
+                        .padding(.horizontal, LiggaSpace.m)
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(WandererTheme.onAccent)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(WandererTheme.route, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.liggaPressable)
         .accessibilityLabel("Plan a trip")
@@ -313,7 +326,8 @@ struct TripsHomeView: View {
             }
             .padding(.horizontal, LiggaSpace.s)
             .frame(minHeight: 48)
-            .background(WandererTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(WandererTheme.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(searchFocused ? WandererTheme.sea : WandererTheme.line))
 
             if searchFocused || isSearching {
                 Button("Cancel") {

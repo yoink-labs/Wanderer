@@ -694,13 +694,13 @@ struct PlannerView: View {
                 .frame(height: 4)
                 .opacity(count == 0 ? 0 : 1)
             }
-            .foregroundStyle(isSelected ? Color(hex: 0x10283A) : WandererTheme.ink)
+            .foregroundStyle(isSelected ? WandererTheme.charcoal : WandererTheme.ink)
             .padding(.horizontal, LiggaSpace.xs)
             .frame(minWidth: 50, minHeight: 56)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(hex: 0xF2A922))
+                        .fill(WandererTheme.route)
                         .matchedGeometryEffect(id: "day-chip", in: dayChipNamespace)
                 } else {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -768,13 +768,13 @@ struct PlannerView: View {
                     .font(.ligga(.caption2, weight: .bold))
                     .monospacedDigit()
             }
-            .foregroundStyle(isSelected ? Color(hex: 0x10283A) : WandererTheme.ink)
+            .foregroundStyle(isSelected ? WandererTheme.charcoal : WandererTheme.ink)
             .padding(.horizontal, 8)
             .frame(minWidth: 54, minHeight: 56)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(hex: 0xF2A922))
+                        .fill(WandererTheme.route)
                         .matchedGeometryEffect(id: "day-chip", in: dayChipNamespace)
                 } else {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -807,7 +807,7 @@ struct PlannerView: View {
             Text(sectionSubtitle)
                 .font(.ligga(.footnote))
                 .foregroundStyle(WandererTheme.muted)
-                .lineLimit(stacked ? 3 : 1)
+                .lineLimit(stacked ? nil : 2)
         }
         return Group {
             if stacked {
@@ -878,12 +878,12 @@ struct PlannerView: View {
                 }
             }
         } label: {
-            Text("Day options")
-                .font(.ligga(.caption, weight: .semibold))
+            Image(systemName: "ellipsis")
+                .font(.body.bold())
                 .foregroundStyle(WandererTheme.ink)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .frame(width: 44, height: 44)
+                .background(WandererTheme.fillMuted, in: Circle())
+                .contentShape(Circle())
         }
         .accessibilityLabel("Day options")
 
@@ -909,9 +909,11 @@ struct PlannerView: View {
         } label: {
             Label("Add", systemImage: "plus")
                 .font(.ligga(.subheadline, weight: .semibold))
-                .foregroundStyle(WandererTheme.accentText)
+                .foregroundStyle(WandererTheme.onPrimary)
+                .padding(.horizontal, LiggaSpace.s)
                 .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+                .background(WandererTheme.primaryFill, in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("planner-add-place")
@@ -1947,9 +1949,9 @@ private struct PlannerPlaceRow: View {
                     .minimumScaleFactor(0.6)
             }
         }
-        .foregroundStyle(isFocused ? Color(hex: 0xF2A922) : Color(hex: 0x10283A))
+        .foregroundStyle(isFocused ? WandererTheme.route : WandererTheme.charcoal)
         .frame(width: beadSize, height: beadSize)
-        .overlay(Circle().strokeBorder(isFocused ? Color(hex: 0xF2A922) : .clear, lineWidth: 2))
+        .overlay(Circle().strokeBorder(isFocused ? WandererTheme.route : .clear, lineWidth: 2))
         .accessibilityHidden(true)
     }
 
@@ -2038,10 +2040,10 @@ private struct UndoToast: View {
             } label: {
                 Text("Undo")
                     .font(.ligga(.subheadline, weight: .heavy))
-                    .foregroundStyle(Color(hex: 0x10283A))
+                    .foregroundStyle(WandererTheme.charcoal)
                     .padding(.horizontal, 14)
                     .frame(minHeight: 34)
-                    .background(Color(hex: 0xF2A922), in: Capsule())
+                    .background(WandererTheme.route, in: Capsule())
                     .frame(minHeight: 44)
                     .contentShape(Capsule())
             }
@@ -2051,7 +2053,7 @@ private struct UndoToast: View {
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .padding(.vertical, 6)
-        .background(Color(hex: 0x10283A), in: Capsule())
+        .background(WandererTheme.charcoal, in: Capsule())
         .shadow(color: .black.opacity(0.25), radius: 12, x: 0, y: 6)
         .accessibilityElement(children: .contain)
         .task(id: label) {

@@ -240,7 +240,7 @@ export default function TripWorkspace() {
   const dayPlaces =
     selectedDayId && selectedDayId !== "unscheduled"
       ? store.places.filter((place) => place.day_id === selectedDayId)
-      : store.places;
+      : [];
   const dayRoute = googleMapsUrl(dayPlaces);
 
   function selectDay(dayId: string | null, options?: { scroll?: boolean }) {
@@ -431,8 +431,7 @@ export default function TripWorkspace() {
               <div>
                 <strong>Guest plan on this device</strong>
                 <p>
-                  Sign in to keep it with your account, invite people, and use
-                  the private layer.
+                  Sign in to sync and invite friends.
                 </p>
               </div>
               <button
@@ -458,11 +457,13 @@ export default function TripWorkspace() {
             <NotebookPen size={17} />
             Overview
           </Link>
-          <div className="planner-rail__sub">
-            <a href="#overview-notes">Trip notes</a>
-            <a href="#overview-reservations">Reservations</a>
-            <a href="#overview-places">Places to visit</a>
-          </div>
+          {tool === "overview" && (
+            <div className="planner-rail__sub">
+              <a href="#overview-notes">Trip notes</a>
+              <a href="#overview-reservations">Reservations</a>
+              <a href="#overview-places">Places to visit</a>
+            </div>
+          )}
           <Link
             className={tool === "plan" ? "is-active" : ""}
             to={`/trips/${trip.id}/plan`}
@@ -471,36 +472,29 @@ export default function TripWorkspace() {
             Itinerary
           </Link>
           <div className="planner-rail__days">
-            {days.map((day) => (
-              <Link
-                key={day.id}
-                className={
-                  tool === "plan" && selectedDayId === day.id ? "is-active" : ""
-                }
-                to={`/trips/${trip.id}/plan`}
-                onClick={() => selectDay(day.id, { scroll: true })}
-              >
-                <span>
-                  {day.date
-                    ? new Intl.DateTimeFormat(undefined, {
-                        weekday: "short",
-                        timeZone: "UTC",
-                      }).format(new Date(day.date + "T12:00:00Z"))
-                    : "Day"}
-                </span>
-                <strong>
-                  {fmtDate(day.date, { month: "short", day: "numeric" })}
-                </strong>
-                <small>
-                  {
-                    store.places.filter(
-                      (p) => p.day_id === day.id && p.category !== "note",
-                    ).length
-                  }{" "}
-                  stops
-                </small>
-              </Link>
-            ))}
+            {days.map((day) => {
+              const active = tool === "plan" && selectedDayId === day.id;
+              const count = store.places.filter(
+                (place) => place.day_id === day.id && place.category !== "note",
+              ).length;
+              return (
+                <Link
+                  key={day.id}
+                  className={active ? "is-active" : ""}
+                  aria-current={active ? "step" : undefined}
+                  to={`/trips/${trip.id}/plan`}
+                  onClick={() => selectDay(day.id, { scroll: true })}
+                >
+                  <span aria-hidden="true">{day.day_index + 1}</span>
+                  <strong>
+                    {day.date
+                      ? fmtDate(day.date, { weekday: "short", month: "short", day: "numeric" })
+                      : `Day ${day.day_index + 1}`}
+                  </strong>
+                  <small>{count} {count === 1 ? "stop" : "stops"}</small>
+                </Link>
+              );
+            })}
           </div>
           <Link
             className={tool === "budget" ? "is-active" : ""}
