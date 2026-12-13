@@ -261,14 +261,7 @@ struct HistoryDetailMap: View {
                 }
             }
             .sheet(item: $selection) { country in
-                NavigationStack {
-                    DestinationDetails(country: country, store: store)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { selection = nil }
-                            }
-                        }
-                }
+                DestinationDetailsSheet(country: country, store: store)
             }
         }
     }

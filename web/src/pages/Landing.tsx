@@ -218,14 +218,12 @@ export default function Landing() {
   );
 }
 
-export function Phone({
+function Phone({
   screen,
   alt,
-  priority = false,
 }: {
   screen: string;
   alt: string;
-  priority?: boolean;
 }) {
   return (
     <div className="device-frame">
@@ -234,7 +232,7 @@ export function Phone({
         alt={alt}
         width={604}
         height={1312}
-        loading={priority ? "eager" : "lazy"}
+        loading="lazy"
       />
       <span className="device-frame__island" aria-hidden="true" />
     </div>

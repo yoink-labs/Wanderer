@@ -165,9 +165,12 @@ export function ItineraryPane({
         Jump to day
         <select
           value={selectedDayId ?? ""}
-          onChange={(e) => onSelectDay(e.target.value)}
+          onChange={(e) => onSelectDay(e.target.value || null)}
         >
           <option value="">All days</option>
+          {(unscheduled.length > 0 || bookingsWithoutDate.length > 0 || selectedDayId === "unscheduled") && (
+            <option value="unscheduled">Ideas</option>
+          )}
           {days.map((day) => (
             <option key={day.id} value={day.id}>
               {fmtDateLong(day.date)}

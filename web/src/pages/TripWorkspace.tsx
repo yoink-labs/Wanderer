@@ -240,7 +240,7 @@ export default function TripWorkspace() {
   const dayPlaces =
     selectedDayId && selectedDayId !== "unscheduled"
       ? store.places.filter((place) => place.day_id === selectedDayId)
-      : store.places;
+      : [];
   const dayRoute = googleMapsUrl(dayPlaces);
 
   function selectDay(dayId: string | null, options?: { scroll?: boolean }) {

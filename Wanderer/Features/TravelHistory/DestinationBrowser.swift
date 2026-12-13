@@ -70,6 +70,23 @@ struct CountryTitle: View {
     }
 }
 
+struct DestinationDetailsSheet: View {
+    let country: AtlasCountry
+    let store: TravelHistoryStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            DestinationDetails(country: country, store: store)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
 struct DestinationDetails: View {
     let country: AtlasCountry
     @ObservedObject var store: TravelHistoryStore

@@ -104,14 +104,7 @@ private struct TravelHistoryView: View {
             .sheet(item: $editing) { TravelVisitEditor(store: store, visit: $0) }
             .sheet(isPresented: $showPhotoImport) { PhotoTravelImportView(store: store) }
             .sheet(item: $selection) { country in
-                NavigationStack {
-                    DestinationDetails(country: country, store: store)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { selection = nil }
-                            }
-                        }
-                }
+                DestinationDetailsSheet(country: country, store: store)
             }
             .confirmationDialog("Delete this visit?", isPresented: Binding(
                 get: { deleting != nil },
