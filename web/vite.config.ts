@@ -18,7 +18,7 @@ function prerenderPrivacy(): Plugin {
   const header =
     '<header class="site-header"><div class="site-header__inner">' +
     `<a href="/" class="site-header__brand" aria-label="Wanderer home">${logo}</a>` +
-    '<nav class="site-nav" aria-label="Primary"><a class="site-nav__link" href="/">Trips</a><a class="site-nav__link" href="/guides">Guides</a></nav>' +
+    '<nav class="site-nav" aria-label="Primary"><a class="site-nav__link" href="/">Trips</a><a class="site-nav__link" href="/guides">Guides</a><a class="site-nav__link" href="/about">About</a></nav>' +
     "</div></header>";
   return {
     name: "wanderer:prerender-privacy",

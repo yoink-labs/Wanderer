@@ -964,9 +964,10 @@ main {
 }
 
 .site-header__inner {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 34px;
+  column-gap: 16px;
   width: 100%;
   max-width: 1600px;
   min-height: var(--header-h);
@@ -975,7 +976,8 @@ main {
 }
 
 .site-header__brand {
-  flex: none;
+  display: flex;
+  justify-self: start;
   border-radius: 10px;
 }
 
@@ -1000,18 +1002,21 @@ main {
 
 .site-nav {
   display: flex;
-  align-items: stretch;
-  gap: 26px;
-  min-height: var(--header-h);
+  align-self: stretch;
+  justify-content: center;
+  gap: 24px;
 }
 
 .site-nav__link {
   position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   color: var(--muted);
   font-size: 14px;
-  font-weight: 620;
+  font-weight: 600;
   transition: color 150ms var(--ease);
 }
 
@@ -1019,26 +1024,26 @@ main {
   color: var(--ink);
 }
 
-.site-nav__link.is-active {
+.site-nav__link[aria-current] {
   color: var(--ink);
 }
 
-.site-nav__link.is-active::after {
+.site-nav__link[aria-current]::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
+  left: 25%;
+  right: 25%;
+  top: calc(50% + 13px);
+  height: 3px;
   background: var(--route);
-  border-radius: 2px;
+  border-radius: 3px;
 }
 
 .site-header__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-left: auto;
+  gap: 14px;
+  justify-self: end;
 }
 
 .theme-toggle {
@@ -5827,10 +5832,6 @@ main {
    -------------------------------------------------------------------------- */
 
 @media (max-width: 1199px) {
-  .site-header__inner {
-    gap: 24px;
-  }
-
   .home-heading h1 {
     font-size: 48px;
   }
@@ -5951,11 +5952,6 @@ main {
     --header-h: 60px;
   }
 
-  .site-header__inner {
-    min-height: var(--header-h);
-    gap: 16px;
-  }
-
   .logo__mark {
     width: 38px;
     height: 27px;
@@ -5963,19 +5959,6 @@ main {
 
   .logo__word {
     font-size: 19px;
-  }
-
-  .site-nav {
-    gap: 15px;
-    min-height: var(--header-h);
-  }
-
-  .site-nav__link {
-    font-size: 13px;
-  }
-
-  .site-header__account-label {
-    display: none;
   }
 
   .home-page {
@@ -6817,27 +6800,6 @@ main {
   .featured-trip .cover-art__coordinates,
   .trip-card .cover-art__coordinates {
     display: none;
-  }
-
-  .site-header__inner {
-    gap: 10px;
-  }
-
-  .site-nav {
-    gap: 12px;
-  }
-
-  .site-nav__link {
-    font-size: 12.5px;
-  }
-
-  .site-header__actions {
-    gap: 3px;
-  }
-
-  .theme-toggle {
-    width: 38px;
-    height: 38px;
   }
 
   .site-header__account {
