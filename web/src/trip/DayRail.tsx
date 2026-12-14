@@ -1,7 +1,8 @@
 import { CloudCheck, ListTodo, UserRound } from "lucide-react";
 import { fmtDate } from "../lib/dates";
 import type { Place, Reservation, TripDay } from "../types";
-import { reservationDateKey, type TripStore } from "./useTripStore";
+import { reservationDateKey } from "../lib/bookingDates";
+import type { TripStore } from "./useTripStore";
 
 interface DayRailProps {
   store: TripStore;

@@ -1,9 +1,11 @@
 import { AlertTriangle, CalendarDays, CreditCard, EyeOff, Paperclip, Pencil, Plane, Plus, RotateCcw, Ticket, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { ConfirmDialog } from "../components/Dialog";
 import { Menu, type MenuEntry } from "../components/Menu";
 import { useToast } from "../components/Toast";
 import { OnlyYouBadge, ReservationTypeIcon } from "../components/TripBits";
+import { bookingHasEnded } from "../lib/bookingDates";
 import { dateKeyInZone, daysBetween, fmtDate, formatDuration, formatInZone } from "../lib/dates";
 import { money, plural } from "../lib/format";
 import type { Reservation } from "../types";
@@ -25,6 +27,14 @@ export function BookingsView({
   const timezone = store.bundle?.trip.timezone ?? "UTC";
   const [pendingDelete, setPendingDelete] = useState<Reservation | null>(null);
   const [busy, setBusy] = useState(false);
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!hash.startsWith("#booking-")) return;
+    const ticket = document.getElementById(hash.slice(1));
+    ticket?.focus({ preventScroll: true });
+    ticket?.scrollIntoView({ block: "start" });
+  }, [hash]);
+
   const [refreshTried, setRefreshTried] = useState(false);
   const [filesFor, setFilesFor] = useState<Reservation | null>(null);
 
@@ -40,9 +50,9 @@ export function BookingsView({
     if (!b.start_at) return -1;
     return a.start_at.localeCompare(b.start_at);
   });
-  const today = new Date().toISOString();
-  const upcoming = sorted.filter((reservation) => !reservation.start_at || (reservation.start_at >= today && reservation.type !== "flight") || (reservation.start_at ?? "") >= today);
-  const past = sorted.filter((reservation) => !upcoming.includes(reservation));
+  const now = Date.now();
+  const upcoming = sorted.filter(r => !bookingHasEnded(r, now));
+  const past = sorted.filter(r => bookingHasEnded(r, now));
   const budget = store.flights?.budget;
   const exhausted =
     Object.values(store.flights?.flights ?? {}).some((lookup) => lookup.budget_exhausted) ||
@@ -107,7 +117,7 @@ export function BookingsView({
           {upcoming.length > 0 && (
             <section className="booking-section" aria-labelledby="bookings-ahead">
               <div className="section-heading section-heading--compact">
-                <h2 id="bookings-ahead">Ahead</h2>
+                <h2 id="bookings-ahead">Upcoming</h2>
                 <span className="count-note">{plural(upcoming.length, "booking")}</span>
               </div>
               <div className="ticket-list">
@@ -136,7 +146,7 @@ export function BookingsView({
           {past.length > 0 && (
             <section className="booking-section" aria-labelledby="bookings-past">
               <div className="section-heading section-heading--compact">
-                <h2 id="bookings-past">Earlier</h2>
+                <h2 id="bookings-past">Past</h2>
                 <span className="count-note">{past.length}</span>
               </div>
               <div className="ticket-list">
@@ -240,7 +250,7 @@ function BookingTicket({
   const endDate = dateKeyInZone(reservation.end_at, arrivalZone);
   const nights = reservation.type === "lodging" && date && endDate ? daysBetween(date, endDate) : 0;
   const span = nights > 0 ? plural(nights, "night") : formatDuration(reservation.start_at, reservation.end_at);
-  const isPast = Boolean(reservation.start_at && new Date(reservation.start_at).getTime() < Date.now());
+  const isPast = bookingHasEnded(reservation, Date.now());
   const privateItem = Boolean(reservation._private);
   const overridden = Boolean(reservation._overridden);
   const trouble = flight && ["Delayed", "Canceled", "CanceledUncertain", "Diverted", "GateClosed"].includes(flight.status);
@@ -284,7 +294,7 @@ function BookingTicket({
   ];
 
   return (
-    <article className={`ticket ${isPast ? "ticket--past" : ""} ${privateItem ? "ticket--private" : ""}`}>
+    <article id={`booking-${reservation.id}`} tabIndex={-1} className={`ticket ${isPast ? "ticket--past" : ""} ${privateItem ? "ticket--private" : ""}`}>
       <div className="ticket__main">
         <header className="ticket__header">
           <span className={`ticket__kind ticket__kind--${reservation.type}`}>

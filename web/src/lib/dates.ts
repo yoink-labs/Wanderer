@@ -217,6 +217,16 @@ export function estimatedTimezone(): string {
   return zone || "UTC";
 }
 
+export function isValidTimezone(timeZone: string): boolean {
+  if (!timeZone) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function timezoneOptions(): string[] {
   const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
   const zones = intl.supportedValuesOf ? intl.supportedValuesOf("timeZone") : [];

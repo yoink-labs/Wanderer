@@ -1,4 +1,6 @@
 import { CalendarDays, Clock3, Download, MapPin, Printer, Save, Wallet } from "lucide-react";
+import { dayUrl } from "../lib/tripLinks";
+import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useToast } from "../components/Toast";
 import { fmtDateRange, fmtDateLong } from "../lib/dates";
@@ -37,19 +39,14 @@ export function NotesView({ store }: { store: TripStore }) {
   }
 
   const allRoute = googleMapsUrl(store.places);
-  const days = bundle?.days ?? [];
+  const days = bundle?.days.filter(day => day.notes?.trim()) ?? [];
 
   return (
     <div className="tool-page notes-page">
       <header className="tool-heading">
         <div>
-          <p className="context-line">The margin notes</p>
           <h1>Notes & exports</h1>
-          <p>The loose thoughts that don't belong to one day, plus the plans you can take with you.</p>
         </div>
-        <button type="button" className="button button--primary" onClick={() => void save()} disabled={saving || !store.canWrite}>
-          <Save size={16} /> {saving ? "Saving…" : "Save notes"}
-        </button>
       </header>
 
       <div className="notes-layout">
@@ -66,8 +63,8 @@ export function NotesView({ store }: { store: TripStore }) {
           </label>
           <div className="notes-editor-card__foot">
             <span>{notes.trim().length ? `${notes.trim().length} characters` : "Nothing written yet"}</span>
-            <button type="button" className="text-link" onClick={() => void save()} disabled={saving || !store.canWrite || notes === (trip?.notes ?? "")}>
-              Save changes
+            <button type="button" className="button button--primary button--small" onClick={() => void save()} disabled={saving || !store.canWrite || notes === (trip?.notes ?? "")}>
+              <Save size={16} /> {saving ? "Saving…" : "Save notes"}
             </button>
           </div>
         </section>
@@ -104,15 +101,15 @@ export function NotesView({ store }: { store: TripStore }) {
           <h2>Day notes</h2>
         </div>
         {days.length === 0 ? (
-          <p className="quiet-note">No days to annotate yet.</p>
+          <p className="quiet-note">Notes added to itinerary days appear here.</p>
         ) : (
           <div className="notes-day-grid">
             {days.map((day) => (
-              <article className="notes-day" key={day.id}>
+              <Link className="notes-day" key={day.id} to={dayUrl(store.tripId, day.id)}>
                 <span className="notes-day__date">{fmtDateLong(day.date)}</span>
                 <h3>{day.title || `Day ${day.day_index + 1}`}</h3>
-                <p>{day.notes || "No note for this day."}</p>
-              </article>
+                <p>{day.notes}</p>
+              </Link>
             ))}
           </div>
         )}

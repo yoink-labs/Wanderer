@@ -1,12 +1,20 @@
 import L from "leaflet";
-import { Expand, Layers3, MapPinOff } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Expand } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { fmtDate } from "../lib/dates";
+import { mapScope } from "../lib/route";
 import { useTheme } from "../lib/theme";
 import type { Place, TripDay } from "../types";
 
-// Use the same day color in the filter, route and stop markers.
-const routeColors = ["#12695e", "#b44532", "#3757a3", "#87488d", "#92570b", "#09688b"];
+// Use the same day color for the route and stop markers.
+const routeColors = [
+  "#12695e",
+  "#b44532",
+  "#3757a3",
+  "#87488d",
+  "#92570b",
+  "#09688b",
+];
 function dayColor(index?: number) {
   return index == null ? "#55665f" : routeColors[index % routeColors.length];
 }
@@ -18,17 +26,6 @@ interface MapPaneProps {
   onFocusDay: (dayId: string | null) => void;
   selectedPlaceId: string | null;
   onSelectPlace: (placeId: string) => void;
-}
-
-function hasCoordinates(
-  place: Place,
-): place is Place & { lat: number; lng: number } {
-  return (
-    typeof place.lat === "number" &&
-    typeof place.lng === "number" &&
-    Number.isFinite(place.lat) &&
-    Number.isFinite(place.lng)
-  );
 }
 
 export function MapPane({
@@ -47,52 +44,30 @@ export function MapPane({
   const onSelectRef = useRef(onSelectPlace);
   onSelectRef.current = onSelectPlace;
   const selectedRef = useRef(selectedPlaceId);
-  const [dayFilter, setDayFilter] = useState<string | null>(focusDayId);
   selectedRef.current = selectedPlaceId;
 
-  useEffect(() => {
-    setDayFilter(focusDayId);
-  }, [focusDayId]);
-
-  const daysWithPlaces = useMemo(() => {
-    return days.filter((day) =>
-      places.some((place) => place.day_id === day.id && hasCoordinates(place)),
-    );
-  }, [days, places]);
-
-  const filtered = useMemo(() => {
-    if (dayFilter === null) return places.filter(hasCoordinates);
-    if (dayFilter === "unscheduled")
-      return places.filter((place) => !place.day_id && hasCoordinates(place));
-    return places.filter(
-      (place) => place.day_id === dayFilter && hasCoordinates(place),
-    );
-  }, [dayFilter, places]);
-
-  const allPinned = useMemo(() => places.filter(hasCoordinates), [places]);
+  const { pins, pinnedDays, dayFilter, filtered } = useMemo(
+    () => mapScope(places, focusDayId),
+    [places, focusDayId],
+  );
+  const daysWithPlaces = days.filter((day) => pinnedDays.has(day.id));
 
   const fit = useCallback(() => {
     const map = mapRef.current;
     const container = containerRef.current;
-    // On phones the itinerary hides this pane. Leaflet's flyTo divides by
-    // the viewport size and produces NaN coordinates for a hidden map.
     if (!map || !container?.clientWidth || !container.clientHeight) return;
-    // Visibility can change before ResizeObserver runs. Refresh Leaflet's
-    // cached zero size before starting any camera animation.
+    // Recalculate bounds against the current pane size after layout changes.
     map.invalidateSize({ pan: false });
-    const points = filtered.map((place) => L.latLng(place.lat!, place.lng!));
-    if (!points.length) {
-      map.setView([24, 8], 2, { animate: true });
-      return;
-    }
+    const points = filtered.map((place) => L.latLng(place.lat, place.lng));
+    if (!points.length) return;
     if (points.length === 1) {
-      map.flyTo(points[0], 14, { duration: 0.45 });
+      map.setView(points[0], 14, { animate: false });
       return;
     }
     map.fitBounds(L.latLngBounds(points), {
       padding: [48, 48],
       maxZoom: 15,
-      animate: true,
+      animate: false,
     });
   }, [filtered]);
   fitRef.current = fit;
@@ -103,7 +78,7 @@ export function MapPane({
       zoomControl: false,
       attributionControl: true,
       scrollWheelZoom: true,
-    }).setView([24, 8], 2);
+    });
     L.control.zoom({ position: "bottomright" }).addTo(map);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
@@ -134,13 +109,13 @@ export function MapPane({
     const layer = layerRef.current;
     if (!map || !layer) return;
     layer.clearLayers();
+    fit();
 
     const groups = new Map<
       string,
       Array<Place & { lat: number; lng: number }>
     >();
     for (const place of filtered) {
-      if (!hasCoordinates(place)) continue;
       const key = place.day_id ?? "unscheduled";
       const group = groups.get(key) ?? [];
       group.push(place);
@@ -172,15 +147,25 @@ export function MapPane({
       if (group.length > 1 && key !== "unscheduled") {
         const points = group.map((place) => L.latLng(place.lat, place.lng));
         const stroke = { dashArray: "7 7", interactive: false };
-        L.polyline(points, { ...stroke, color: "white", weight: 5, opacity: 0.85 }).addTo(layer);
-        L.polyline(points, { ...stroke, color: dayColor(dayOrder.get(key)), weight: 3 }).addTo(layer);
+        L.polyline(points, {
+          ...stroke,
+          color: "white",
+          weight: 5,
+          opacity: 0.85,
+        }).addTo(layer);
+        L.polyline(points, {
+          ...stroke,
+          color: dayColor(dayOrder.get(key)),
+          weight: 3,
+        }).addTo(layer);
       }
     }
 
     for (const { place, number } of allPins) {
       const selected = place.id === selectedRef.current;
       const day = place.day_id ? dayOrder.get(place.day_id) : undefined;
-      const label = day == null ? place.name : `Day ${day + 1} · ${number}. ${place.name}`;
+      const label =
+        day == null ? place.name : `Day ${day + 1} · ${number}. ${place.name}`;
       const pin = document.createElement("span");
       pin.className = "wanderer-marker";
       pin.classList.toggle("is-selected", selected);
@@ -207,8 +192,6 @@ export function MapPane({
       marker.addTo(layer);
       marker.getElement()?.setAttribute("aria-label", label);
     }
-
-    fit();
   }, [days, filtered, fit, places]);
 
   useEffect(() => {
@@ -225,118 +208,60 @@ export function MapPane({
     });
   }, [selectedPlaceId]);
 
-  const dayLabel =
-    dayFilter === null
-      ? "All days"
-      : dayFilter === "unscheduled"
-        ? "Unscheduled"
-        : `Day ${(days.find((day) => day.id === dayFilter)?.day_index ?? 0) + 1}`;
-
   return (
     <aside className="map-pane" aria-label="Trip map">
       <div className="map-pane__header">
-        <div>
-          <p className="map-pane__eyebrow">
-            <Layers3 size={13} /> The route
-          </p>
-          <h2>{dayLabel}</h2>
-        </div>
+        <select
+          aria-label="Filter the map by day"
+          value={dayFilter ?? ""}
+          onChange={(e) => onFocusDay(e.target.value || null)}
+        >
+          <option value="">
+            All days · {pins.length} {pins.length === 1 ? "pin" : "pins"}
+          </option>
+          {daysWithPlaces.map((day) => (
+            <option key={day.id} value={day.id}>
+              Day {day.day_index + 1}
+              {day.date && ` · ${fmtDate(day.date)}`}
+            </option>
+          ))}
+          {pinnedDays.has("unscheduled") && (
+            <option value="unscheduled">Ideas</option>
+          )}
+        </select>
         <button
           type="button"
           className="button button--secondary button--small"
           onClick={fit}
-          disabled={!filtered.length}
         >
-          <Expand size={14} /> Fit {dayFilter === null ? "all" : "day"}
+          <Expand size={14} /> Fit{" "}
+          {dayFilter === null
+            ? "all"
+            : dayFilter === "unscheduled"
+              ? "ideas"
+              : "day"}
         </button>
       </div>
-
-      {(daysWithPlaces.length > 0 || dayFilter !== null || places.some((place) => !place.day_id)) && (
-        <div
-          className="map-pane__filters"
-          role="group"
-          aria-label="Filter the map by day"
-        >
-          <button
-            type="button"
-            aria-pressed={dayFilter === null}
-            className={dayFilter === null ? "is-active" : ""}
-            onClick={() => {
-              setDayFilter(null);
-              onFocusDay(null);
-            }}
-          >
-            All
-          </button>
-          {daysWithPlaces.map((day) => (
-            <button
-              type="button"
-              key={day.id}
-              aria-pressed={dayFilter === day.id}
-              className={dayFilter === day.id ? "is-active" : ""}
-              onClick={() => {
-                setDayFilter(day.id);
-                onFocusDay(day.id);
-              }}
-            >
-              <span className="map-day-dot" style={{ background: dayColor(day.day_index) }} />
-              Day {day.day_index + 1}{day.date && ` · ${fmtDate(day.date)}`}
-            </button>
-          ))}
-          {places.some((place) => !place.day_id) && (
-            <button
-              type="button"
-              aria-pressed={dayFilter === "unscheduled"}
-              className={dayFilter === "unscheduled" ? "is-active" : ""}
-              onClick={() => {
-                setDayFilter("unscheduled");
-                onFocusDay("unscheduled");
-              }}
-            >
-              Ideas
-            </button>
-          )}
-        </div>
-      )}
 
       <div className="map-pane__canvas">
         <div
           ref={containerRef}
           className={`map-canvas ${theme.resolved === "dark" ? "map-canvas--dark" : ""}`}
         />
-        {!allPinned.length && (
-          <div className="map-pane__empty">
-            <span>
-              <MapPinOff size={22} />
-            </span>
-            <strong>No pins yet</strong>
-            <p>
-              Add a place with an address or coordinates and it will appear on
-              the map.
-            </p>
-          </div>
-        )}
-        {allPinned.length > 0 && !filtered.length && (
-          <div className="map-pane__empty">
-            <span>
-              <MapPinOff size={22} />
-            </span>
-            <strong>No pins in this view</strong>
-            <p>Try another day, or add a stop with coordinates.</p>
-          </div>
-        )}
       </div>
-
-      <div className="map-pane__footer">
-        <span>
-          {filtered.length} {filtered.length === 1 ? "pin" : "pins"} on the map
-        </span>
-        <span className="map-pane__osm">
-          {filtered.length > 1 && dayFilter !== "unscheduled"
-            ? "Straight lines · OSM"
-            : "OpenStreetMap"}
-        </span>
-      </div>
+      {focusDayId && !dayFilter ? (
+        <p className="map-pane__footer">
+          No pins {focusDayId === "unscheduled" ? "in Ideas" : "on this day"}.
+          Showing all pins.
+        </p>
+      ) : (
+        filtered.length > 1 &&
+        dayFilter !== "unscheduled" && (
+          <p className="map-pane__footer">
+            Dashed lines connect stops in itinerary order.
+          </p>
+        )
+      )}
     </aside>
   );
 }

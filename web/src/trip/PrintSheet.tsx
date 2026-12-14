@@ -2,7 +2,8 @@ import { bookingZones } from "../../../worker/shared/bookingZones";
 import { tripCosts } from "../../../worker/shared/tripCosts";
 import { fmtDateLong, fmtDateRange } from "../lib/dates";
 import { money, plural } from "../lib/format";
-import { reservationDateKey, type TripStore } from "./useTripStore";
+import { reservationDateKey } from "../lib/bookingDates";
+import type { TripStore } from "./useTripStore";
 
 export function PrintSheet({ store }: { store: TripStore }) {
   const bundle = store.bundle;

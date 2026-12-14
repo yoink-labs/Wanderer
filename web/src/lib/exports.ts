@@ -1,4 +1,5 @@
 import type { Bundle, Place, Reservation, Trip } from "../types";
+import { hasCoordinates } from "./route";
 import { dateKeyInZone } from "./dates";
 
 function escapeIcs(value: string): string {
@@ -166,7 +167,7 @@ export function downloadText(filename: string, text: string, type = "text/calend
 
 export function googleMapsUrl(places: Place[], mode: "walking" | "driving" = "walking"): string | null {
   const coordinates = places
-    .filter((place) => Number.isFinite(place.lat) && Number.isFinite(place.lng))
+    .filter(hasCoordinates)
     .map((place) => `${place.lat},${place.lng}`);
   if (coordinates.length < 2) return null;
   const chunk = coordinates.slice(0, 10);
