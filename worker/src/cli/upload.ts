@@ -5,7 +5,8 @@
  * while streaming and rate limited like uploads.
  */
 import { INLINE_FILE_BYTES } from "../../../cli/lib/catalog.mjs";
-import { MIME_TYPES, asciiHeader, coverImageType, encodeNote, mimeFor } from "../../../cli/lib/mime.mjs";
+import { MIME_TYPES, asciiHeader, encodeNote, mimeFor } from "../../../cli/lib/mime.mjs";
+import { coverImage } from "../covers";
 import { ApiError, readBodyBytes } from "../http";
 import { enforceRateLimit } from "../rateLimit";
 import type { Ctx } from "./operations";
@@ -34,7 +35,7 @@ function privateHost(hostname: string): boolean {
 /** Decodes content_base64, refusing anything over the inline cap before decoding it. */
 function base64Bytes(value: string): Uint8Array {
   const text = /\s/.test(value) ? value.replace(/\s/g, "") : value;
-  const tooLarge = () => new ApiError(413, "payload_too_large", "content_base64 is limited to 5 MB. Use url, or the CLI with a path.");
+  const tooLarge = () => new ApiError(413, "payload_too_large", "content_base64 is limited to 5 MB. Use a public HTTPS URL or upload with files_add and pass the attachment ID.");
   if (text.length > MAX_BASE64_CHARS) throw tooLarge();
   let bytes: Uint8Array;
   try {
@@ -92,14 +93,6 @@ async function fetchFile(ctx: Ctx, url: URL): Promise<{ bytes: Uint8Array; type:
     throw error;
   });
   return { bytes, type };
-}
-
-function coverImage(bytes: Uint8Array, declared?: string) {
-  const contentType = coverImageType(bytes);
-  if (!contentType || (declared && !declared.toLowerCase().startsWith("image/"))) {
-    throw new ApiError(415, "unsupported_media", "Choose a JPEG, PNG, WebP, GIF or HEIC/HEIF cover image.");
-  }
-  return { bytes, contentType };
 }
 
 /** Validate the source now, defer network and storage reads until PATCH checks write access. */

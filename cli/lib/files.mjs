@@ -48,9 +48,14 @@ export async function checkLocalPath(path, { trusted = false } = {}) {
   return real;
 }
 
-async function readStdin() {
+async function readStdin(limit) {
   const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of process.stdin) {
+    total += chunk.length;
+    if (total > limit) throw refuse(`Piped files are limited to ${limit / 1_000_000} MB.`);
+    chunks.push(chunk);
+  }
   return Buffer.concat(chunks);
 }
 
@@ -58,7 +63,7 @@ async function readStdin() {
 async function readLocalFile(path, nameHint, { trusted, limit = UPLOAD_LIMIT }) {
   if (path === '-') {
     if (!trusted) throw refuse('Only a person can pipe a file in.');
-    const bytes = await readStdin();
+    const bytes = await readStdin(limit);
     const name = nameHint || 'stdin';
     return { bytes, name, type: mimeFor(name) };
   }

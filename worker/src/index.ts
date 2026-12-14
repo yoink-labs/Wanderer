@@ -3,7 +3,7 @@ import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
 import { expenseSpec, splitWithList } from "./expenses";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
-import { MIME_TYPES } from "../../cli/lib/mime.mjs";
+import { publishCover, type CoverLoader } from "./covers";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
 import {
   ApiError,
@@ -62,8 +62,6 @@ export interface User {
   /** Set when the caller used a wnd_ token rather than a Clerk session. */
   device?: DeviceAuth;
 }
-
-type CoverLoader = () => Promise<{ bytes: Uint8Array; contentType: string }>;
 
 interface Context {
   loadCover?: CoverLoader;
@@ -780,10 +778,7 @@ async function updateTrip({ env, request, user, params, loadCover, url }: Contex
   let coverKey: string | undefined;
   if (loadCover) {
     await enforceRateLimit(env, `upload:${user.id}`, 30, 60);
-    const { bytes, contentType } = await loadCover();
-    const extension = Object.entries(MIME_TYPES).find(([, type]) => type === contentType)?.[0] ?? "jpg";
-    coverKey = `public/covers/${access.tripId}/${crypto.randomUUID()}.${extension}`;
-    await env.MEDIA.put(coverKey, bytes, { httpMetadata: { contentType } });
+    coverKey = await publishCover(env.MEDIA, access.tripId, await loadCover());
     values.cover_url = mediaUrl(coverKey, url.origin);
   }
   const keys = Object.keys(values);
