@@ -48,16 +48,12 @@ export function AppHeader() {
         </Link>
 
         <nav className="site-nav" aria-label="Primary">
-          <NavLink to="/" end className={({ isActive }) => (isActive ? "site-nav__link is-active" : "site-nav__link")}>
-            Trips
-          </NavLink>
-          <NavLink to="/guides" className={({ isActive }) => (isActive ? "site-nav__link is-active" : "site-nav__link")}>
-            Guides
-          </NavLink>
+          <NavLink to="/" end className="site-nav__link">Trips</NavLink>
+          <NavLink to="/guides" className="site-nav__link">Guides</NavLink>
+          <NavLink to="/about" className="site-nav__link">About</NavLink>
         </nav>
 
         <div className="site-header__actions">
-          <Link to="/about" className="header-about">About</Link>
           <TipPill />
           <button
             type="button"

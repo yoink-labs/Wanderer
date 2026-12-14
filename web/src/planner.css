@@ -1,16 +1,14 @@
 /* Atlas planner: the map stays beside the document, each with its own scroll. */
 body:has(.planner-workspace) {
   overflow: hidden;
+  --header-h: 64px;
 }
 body:has(.planner-workspace) .site-header {
-  height: 64px;
-  min-height: 64px;
-}
-body:has(.planner-workspace) .site-header__inner {
-  height: 64px;
+  height: var(--header-h);
 }
 .workspace-page:has(.planner-workspace) {
-  height: calc(100dvh - 64px);
+  height: calc(100dvh - var(--header-h));
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -597,12 +595,9 @@ body:has(.planner-workspace) .site-header__inner {
   overflow: hidden;
 }
 @media (max-width: 999px) {
-  body:has(.planner-workspace) .site-header,
-  body:has(.planner-workspace) .site-header__inner {
-    height: 56px;
-    min-height: 56px;
+  body:has(.planner-workspace) {
+    --header-h: 56px;
   }
-  .workspace-page:has(.planner-workspace) { height: calc(100dvh - 56px); }
   .planner-workspace, .planner-workspace.has-map {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -801,11 +796,11 @@ body:has(.planner-workspace) .site-header__inner {
   body:has(.planner-workspace) .site-header {
     display: block;
   }
-  body:has(.planner-workspace) .header-about,
   body:has(.planner-workspace) .site-nav {
     display: none;
   }
   body:has(.planner-workspace) .site-header__inner {
+    grid-template-columns: 1fr auto;
     padding: 0 16px;
   }
   .itinerary-day-picker {

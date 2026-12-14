@@ -82,36 +82,10 @@ textarea {
   background: var(--card);
   border-color: var(--line);
 }
-.site-header__inner {
-  max-width: 1600px;
-  gap: 48px;
-}
 .logo__word {
   font-size: 23px;
   font-weight: 700;
   letter-spacing: -1.1px;
-}
-.site-nav {
-  gap: 32px;
-}
-.site-nav__link {
-  font-size: 13px;
-  font-weight: 600;
-}
-.site-nav__link.is-active::after {
-  height: 3px;
-  bottom: 19px;
-  left: 25%;
-  right: 25%;
-  border-radius: 3px;
-}
-.site-header__actions {
-  gap: 14px;
-}
-.header-about {
-  color: var(--muted);
-  font-size: 12px;
-  margin-right: 12px;
 }
 .site-header .button--ink {
   background: var(--ink);
@@ -962,17 +936,11 @@ textarea {
     --gutter: 24px;
     --header-h: 72px;
   }
-  .site-header__inner {
-    gap: 28px;
-  }
-  .header-about {
-    display: none;
+  .site-header__actions {
+    gap: 8px;
   }
   .site-nav {
-    gap: 24px;
-  }
-  .site-nav__link.is-active::after {
-    bottom: 14px;
+    gap: 16px;
   }
   .journey-section {
     padding: 64px 24px;
@@ -1075,16 +1043,34 @@ textarea {
     padding: 48px 28px;
   }
 }
+@media (max-width: 799px) {
+  .site-header .button--ink {
+    padding-inline: 12px;
+  }
+  .tip-pill span {
+    display: none;
+  }
+  .site-header .tip-pill {
+    width: 40px;
+    min-height: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+}
 @media (max-width: 600px) {
   :root {
     --gutter: 20px;
-    --header-h: 68px;
+    --header-h: 100px;
   }
   .site-header__inner {
-    gap: 16px;
-    padding-inline: 20px;
-    flex-wrap: nowrap;
-    min-height: 68px;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: 56px auto;
+    column-gap: 8px;
+  }
+  .site-nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: 32px;
   }
   .logo {
     gap: 4px;
@@ -1097,23 +1083,12 @@ textarea {
     width: 30px;
     height: 26px;
   }
-  .site-nav {
-    gap: 18px;
-    min-height: 68px;
-  }
-  .site-nav__link {
-    font-size: 11px;
-  }
-  .site-nav__link.is-active::after {
-    bottom: 12px;
-  }
   .site-header__actions {
     gap: 4px;
   }
   .site-header .button--ink {
-    font-size: 11px;
+    font-size: 12px;
     min-height: 40px;
-    padding: 8px 14px;
   }
   .theme-toggle {
     width: 38px;
@@ -1122,9 +1097,6 @@ textarea {
   }
   .theme-toggle svg {
     width: 16px;
-  }
-  .site-header__account-label {
-    display: none;
   }
   .journey-eyebrow {
     font-size: 8px;
@@ -1485,16 +1457,6 @@ textarea {
 @media (max-width: 359px) {
   .site-header__inner {
     padding-inline: 12px;
-    gap: 10px;
-  }
-  .site-nav {
-    gap: 12px;
-  }
-  .logo__word {
-    font-size: 17px;
-  }
-  .site-header .button--ink {
-    padding-inline: 10px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1580,7 +1542,6 @@ textarea {
   .search-field input {
     font-size: 16px;
   }
-  .site-nav__link,
   .journey-footer a {
     min-height: 44px;
     display: inline-flex;
@@ -1591,29 +1552,8 @@ body {
   min-width: 0;
 }
 @media (max-width: 359px) {
-  .logo__word {
-    font-size: 16px;
-  }
-  .site-header__inner {
-    gap: 8px;
-    padding-inline: 12px;
-  }
-  .site-nav {
-    gap: 10px;
-  }
-  .site-nav__link {
-    font-size: 11px;
-  }
-  .site-header__actions {
-    gap: 0;
-  }
   .site-header .button--ink {
-    font-size: 10px;
     padding-inline: 10px;
-  }
-  .theme-toggle {
-    min-width: 40px;
-    width: 40px;
   }
   .journey-outro .journey-actions > .button {
     max-width: 100%;
@@ -1687,31 +1627,9 @@ body {
 .tip-pill__heart {
   flex: 0 0 auto;
 }
-@media (max-width: 599px) {
-  /* Room for the pill: the mark stands in for the wordmark on a phone. */
-  .site-header__inner {
-    gap: 10px;
-  }
-  .site-header__brand .logo__word {
+@media (max-width: 999px) {
+  .site-header__account-label {
     display: none;
-  }
-  .site-nav {
-    gap: 14px;
-  }
-  .site-header__actions {
-    gap: 4px;
-  }
-  .tip-pill {
-    min-height: 32px;
-    padding: 0 10px;
-    gap: 4px;
-    font-size: 11px;
-  }
-}
-@media (max-width: 399px) {
-  .tip-pill {
-    padding: 0 8px;
-    font-size: 10px;
   }
 }
 
@@ -1859,8 +1777,6 @@ h1, h2, .featured-trip__title, .destination-card__copy > strong {
   .trip-start .button { padding: 10px 14px; min-height: 46px; }
   .journey-hero__bottom { font-size: 12px; }
   .journey-section__heading .text-link { margin-top: 12px; }
-  .tip-pill span { display: none; }
-  .site-header .tip-pill { width: 40px; min-height: 40px; justify-content: center; }
 }
 @media (max-width: 480px) {
   .journey-hero__bottom > a { display: none; }
