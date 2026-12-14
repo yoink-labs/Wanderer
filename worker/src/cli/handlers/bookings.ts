@@ -48,6 +48,14 @@ function reservationBody(b: Bundle, a: Row, existing?: Row): Row {
   });
 }
 
+function checkDuplicate(b: Bundle, body: Row) {
+  const keys = new Set(importKey(body));
+  const match = allReservations(b).find(r => importKey(r).some(key => keys.has(key)));
+  if (match) throw new ApiError(409, "duplicate_booking", "Possible duplicate. Check the booking or set allow_duplicate to add another.", {
+    candidates: [{ id: match.id, title: match.title }],
+  });
+}
+
 function flightTime(value: string | null | undefined): string | null {
   if (!value) return null;
   const instant = Date.parse(value) || Date.parse(value.replace(" ", "T"));
@@ -74,13 +82,7 @@ export const bookingHandlers: Record<string, Handler> = {
     const b = await ctx.bundle();
     const body = reservationBody(b, a);
     body.type ??= "other";
-    if (!a.allow_duplicate) {
-      const keys = new Set(importKey(body));
-      const match = allReservations(b).find(r => importKey(r).some(key => keys.has(key)));
-      if (match) throw new ApiError(409, "duplicate_booking", "Possible duplicate. Check the booking or set allow_duplicate to add another.", {
-        candidates: [{ id: match.id, title: match.title }],
-      });
-    }
+    if (!a.allow_duplicate) checkDuplicate(b, body);
     if (a.private && a.files) throw new ApiError(400, "invalid_files", "Files can be attached to shared bookings only.");
     const row = await ctx.write("POST", `${ctx.base(b)}/${a.private ? "personal/reservations" : "reservations"}`, body);
     const files = await uploadAll(ctx, b, a.files, { kind: "confirmation", reservation_id: row.id === "(dry-run)" ? undefined : row.id });
@@ -139,6 +141,8 @@ export const bookingHandlers: Record<string, Handler> = {
   async flights_track(ctx, a) {
     const b = await ctx.bundle();
     const number = normalizeFlightNumber(String(a.number));
+    const reference = { flight_number: number, flight_date: a.date };
+    if (!a.allow_duplicate) checkDuplicate(b, { type: "flight", confirmation_code: a.confirmation, metadata: reference });
     let lookup: Row | null = null;
     let warning: string | undefined;
     try {
@@ -159,7 +163,7 @@ export const bookingHandlers: Record<string, Handler> = {
       end_at: flightTime(arr.scheduled) ?? undefined,
       start_location: dep.airport ? `${dep.airport_name ?? dep.airport} (${dep.airport})` : undefined,
       end_location: arr.airport ? `${arr.airport_name ?? arr.airport} (${arr.airport})` : undefined,
-      metadata: defined({ flight_number: number, flight_date: a.date, airline: lookup?.airline?.name ?? undefined, terminal: dep.terminal ?? undefined, gate: dep.gate ?? undefined, seat: a.seat, source: "flights_track" }),
+      metadata: defined({ ...reference, airline: lookup?.airline?.name ?? undefined, terminal: dep.terminal ?? undefined, gate: dep.gate ?? undefined, seat: a.seat, source: "flights_track" }),
     });
     const row = await ctx.write("POST", `${ctx.base(b)}/${a.private ? "personal/reservations" : "reservations"}`, body);
     return defined({ ...reservationView(b, { ...row, _private: a.private }), status: lookup?.status_label, warning });

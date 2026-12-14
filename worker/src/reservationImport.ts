@@ -93,7 +93,7 @@ export async function importReservations(env: { DB: D1Database }, body: Values, 
   });
 
   const existing = await env.DB.prepare(
-    "SELECT id, type, title, confirmation_code, start_at, metadata FROM reservations WHERE trip_id = ?",
+    "SELECT id, type, title, confirmation_code, start_at, start_location, metadata FROM reservations WHERE trip_id = ?",
   )
     .bind(tripId)
     .all<Values>();

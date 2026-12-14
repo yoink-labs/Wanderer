@@ -15,6 +15,12 @@ function dateStamp(value: string): string {
   return value.replace(/-/g, "");
 }
 
+function bookingDescription(reservation: Reservation): string {
+  return [reservation.provider, reservation.confirmation_code, reservation.metadata?.important_note]
+    .filter((value): value is string => typeof value === "string" && !!value.trim())
+    .join("\n") || "Added in Wanderer";
+}
+
 export function calendarFile(trip: Trip, places: Place[], reservations: Reservation[]): string {
   const lines = [
     "BEGIN:VCALENDAR",
@@ -41,11 +47,7 @@ export function calendarFile(trip: Trip, places: Place[], reservations: Reservat
     lines.push(`SUMMARY:${escapeIcs(`${reservation.type}: ${reservation.title}`)}`);
     const location = reservation.start_location ?? reservation.end_location;
     if (location) lines.push(`LOCATION:${escapeIcs(location)}`);
-    const description = [reservation.provider, reservation.confirmation_code, reservation.notes]
-      .map((value) => value?.trim())
-      .filter((value): value is string => Boolean(value))
-      .join("\n") || "Added in Wanderer";
-    lines.push(`DESCRIPTION:${escapeIcs(description)}`);
+    lines.push(`DESCRIPTION:${escapeIcs(bookingDescription(reservation))}`);
     lines.push("END:VEVENT");
   }
 
@@ -106,11 +108,7 @@ export function calendarFileForBundle(bundle: Bundle): string {
     lines.push(`SUMMARY:${escapeIcs(`${reservation.type}: ${reservation.title}`)}`);
     const location = reservation.start_location ?? reservation.end_location;
     if (location) lines.push(`LOCATION:${escapeIcs(location)}`);
-    const description = [reservation.provider, reservation.confirmation_code, reservation.notes]
-      .map((value) => value?.trim())
-      .filter((value): value is string => Boolean(value))
-      .join("\n") || "Added in Wanderer";
-    lines.push(`DESCRIPTION:${escapeIcs(description)}`);
+    lines.push(`DESCRIPTION:${escapeIcs(bookingDescription(reservation))}`);
     lines.push("END:VEVENT");
   }
 

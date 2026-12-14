@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { INLINE_IMAGE_BYTES } from './catalog.mjs';
+import { fileInput, INLINE_IMAGE_BYTES, tools } from './catalog.mjs';
 import { googleFile } from './googleFiles.mjs';
 import { configDir, WandererError } from './client.mjs';
 import { LOCAL_FILE_EXTENSIONS, asciiHeader, extensionOf, mimeFor } from './mime.mjs';
@@ -106,8 +106,27 @@ export function hasLocalFiles(args) {
  */
 export async function resolveFileArgs(c, name, args, resolveTrip, { trusted = false } = {}) {
   if (!hasLocalFiles(args)) return args;
+  const fields = tools.find(tool => tool.name === name)?.inputSchema.properties;
+  if ((isLocal(args.file) && fields?.file !== fileInput) ||
+      (Array.isArray(args.files) && args.files.some(isLocal) && fields?.files?.items !== fileInput)) {
+    throw refuse('This tool does not accept a file upload.');
+  }
+  if (args.private) throw refuse('Files can be attached to shared bookings only.');
   const preview = args.dry_run === true || (name === 'reservations_import' && args.yes !== true);
   const tripId = preview ? null : await resolveTrip(args.trip);
+  // Resolve booking duplicates and shared links before any local bytes are
+  // read or uploaded. Never pass local paths or Google IDs in the dry run.
+  if (!preview) {
+    const placeholder = file => isLocal(file) ? { name: 'preview.txt', content_base64: 'cHJldmlldw==' } : file;
+    const check = { ...args, trip: tripId, dry_run: true };
+    if (args.file) check.file = placeholder(args.file);
+    if (Array.isArray(args.files)) check.files = args.files.map(placeholder);
+    const plan = await c.request('/v1/cli', { json: { name, arguments: check }, write: true });
+    if (name === 'reservations_import' && plan?.result?.would_create?.length === 0) {
+      const { file, ...withoutFile } = args;
+      return withoutFile;
+    }
+  }
   const convert = async file => {
     if (!isLocal(file)) return file;
     if (/^(gmail|drive):/.test(file.path)) {

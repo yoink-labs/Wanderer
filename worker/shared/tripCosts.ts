@@ -10,16 +10,25 @@ type Payment = {
 };
 type Booking = { id?: string; currency?: string | null; cost?: number | null };
 
+/** With no explicit split the payer bears the entire cost, as on iOS. */
+export function participantsFor(payment: Payment & { split_with?: string[] }): string[] {
+  if (Array.isArray(payment.split_with) && payment.split_with.length) return payment.split_with;
+  return payment.paid_by ? [payment.paid_by] : [];
+}
+
+export function inTripCurrency(amount: number, code: string, base: string, rates: Record<string, number>) {
+  if (code === base || !amount) return amount;
+  return rates[code] > 0 ? amount / rates[code] : null;
+}
+
 export function tripCosts(expenses: Payment[], bookings: Booking[], me: string | null, base: string, rates: Record<string, number> = {}) {
   const linked = new Set(expenses.map(e => e.reservation_id).filter(Boolean));
   const missing = new Set<string>();
   function convert(amount: number, currency?: string | null) {
     const code = (currency || base).toUpperCase();
-    if (!amount) return 0;
-    if (code === base) return amount;
-    if (rates[code] > 0) return amount / rates[code];
-    missing.add(code);
-    return 0;
+    const converted = inTripCurrency(amount, code, base, rates);
+    if (converted === null) missing.add(code);
+    return converted ?? 0;
   }
   let actual = 0, planned = 0, unlinked = 0;
   let paid = 0, others = 0, pending = 0, reimbursed = 0, unknown = 0;

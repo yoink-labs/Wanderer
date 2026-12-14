@@ -478,9 +478,10 @@ it("tracks sponsored tickets and exchange cash once, in each airport's local tim
   const wnd = await login("ticket_owner");
   const trip = "ledgerly:LD-93";
   await run(wnd, "trips_create", { title: "West coast", timezone: "America/Los_Angeles", ledgerly_id: "LD-93", travelers: ["Sam"] });
-  expect((await run(wnd, "trips_show", { trip })).travelers).toEqual(["Sam"]);
+  const westCoast = await run(wnd, "trips_show", { trip });
+  expect(westCoast.travelers).toEqual(["Sam"]);
   const flight = { trip, type: "flight", title: "RDU to LAX", cost: 500, start: "2026-12-15T19:07", end: "2026-12-15T22:12",
-    from: "RDU", to: "LAX", confirmation: "ABC", notes: "Long internal details", important_note: "Seat 14C" };
+    from: "RDU", to: "LAX", confirmation: "ABC", metadata: { flight_number: "AA123" }, notes: "Long internal details", important_note: "Seat 14C" };
   const booking = await run(wnd, "reservations_add", flight);
   const [listed] = await run(wnd, "reservations_list", { trip });
   expect(listed.important_note).toBe("Seat 14C");
@@ -488,6 +489,7 @@ it("tracks sponsored tickets and exchange cash once, in each airport's local tim
   expect((await run(wnd, "reservations_show", { trip, reservation: booking.id })).notes).toBe(flight.notes);
   expect(booking).toMatchObject({ start_local: flight.start, end_local: flight.end, start_at: "2026-12-16T00:07:00.000Z" });
   expect((await tool(wnd, "reservations_add", flight)).status).toBe(409);
+  expect((await tool(wnd, "flights_track", { trip, number: "AA123", date: "2026-12-15" })).status).toBe(409);
   const changed = await run(wnd, "reservations_update", { trip, reservation: booking.id, departure_timezone: "America/Chicago" });
   expect(changed.start_local).toBe("2026-12-15T18:07");
   expect(await run(wnd, "budget_show", { trip })).toMatchObject({ trip_total: 500, spent: 0 });
@@ -504,8 +506,14 @@ it("tracks sponsored tickets and exchange cash once, in each airport's local tim
     trip_total: 561.19, actual: 561.19, paid_by_you: 61.19, reimbursement_pending: 61.19, paid_by_others: 500,
     groups: [{ key: "Work", amount: 500 }, { key: "you", amount: 61.19 }],
   });
+  await call("PATCH", `/v1/trips/${westCoast.id}/expenses/${original.id}`, {
+    token: wnd, body: { spent_at: "2026-01-02" },
+  });
+  expect((await run(wnd, "spend_summary", { trip, by: "day" })).groups).toContainEqual({ key: "2026-01-02", amount: 500 });
   await run(wnd, "expenses_update", { trip, expense: "Change", reimbursement: "reimbursed" });
   expect(await run(wnd, "budget_show", { trip })).toMatchObject({ out_of_pocket: 0, reimbursed: 61.19 });
+  expect((await run(wnd, "balances", { trip })).balances).toEqual([expect.objectContaining({ net: 0 })]);
+  await run(wnd, "expenses_update", { trip, expense: "Change", reimbursement: "none" });
   expect((await run(wnd, "balances", { trip })).balances).toEqual([expect.objectContaining({ net: 0 })]);
   expect((await tool(wnd, "expenses_add", { ...change, card_label: "1234 5678 9012 3456" })).status).toBe(400);
   const other = await createTrip("ticket_owner");

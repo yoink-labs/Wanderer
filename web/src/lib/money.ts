@@ -1,4 +1,5 @@
 import type { Expense, ExpenseSplit, Member, Settlement } from "../types";
+import { participantsFor } from "../../../worker/shared/tripCosts";
 import { summaryName } from "./format";
 
 export interface DirectedDebt {
@@ -34,7 +35,7 @@ export function sharesForExpense(expense: Expense, splits: ExpenseSplit[]): Arra
   if (stored.length && stored.some((split) => split.amount > 0)) {
     return stored.map((split) => ({ user_id: split.user_id, amount: split.amount }));
   }
-  if (!expense.split_with?.length) return [];
+  if (!expense.split_with?.length) return equalShares(expense.amount, participantsFor(expense));
   if (expense.split_mode === "equal" || expense.split_mode === "exact") {
     return equalShares(expense.amount, expense.split_with);
   }

@@ -30,7 +30,7 @@ export const fileHandlers: Record<string, Handler> = {
     const b = await ctx.bundle();
     const row = await uploadFile(ctx, b, a.file, {
       kind: a.kind, name: a.name, note: a.note,
-      reservation_id: a.reservation ? reservationRef(b, a.reservation).id : undefined,
+      reservation_id: a.reservation ? sharedReservationRef(b, a.reservation).id : undefined,
       expense_id: a.expense ? expenseRef(b, a.expense).id : undefined,
       place_id: a.place ? sharedPlaceRef(b, a.place).id : undefined,
     });

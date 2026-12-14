@@ -1,5 +1,5 @@
 /** Expenses and their splits, balances, settling up, budget and spending summaries. */
-import { tripCosts } from "../../../shared/tripCosts";
+import { inTripCurrency, participantsFor, tripCosts } from "../../../shared/tripCosts";
 import { ApiError } from "../../http";
 import { localDate } from "../../time";
 import { buildSplits, nets, rates, round, sharesFor, simplify } from "../money";
@@ -20,6 +20,13 @@ import {
   type Row,
 } from "../shared";
 import { uploadAll } from "../upload";
+
+function paymentDay(value: string | undefined, zone: string) {
+  if (!value) return "undated";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const instant = Date.parse(value);
+  return Number.isFinite(instant) ? localDate(instant, zone) : "undated";
+}
 
 function paymentFields(b: Bundle, a: Row) {
   if (a.payer && a.external_payer) throw new ApiError(400, "invalid_payer", "Choose one payer.");
@@ -101,7 +108,9 @@ export const moneyHandlers: Record<string, Handler> = {
     } else if (a.amount !== undefined || a.split || a.with || a.values || (a.payer && e.external_payer)) {
       const amount = round(Number(a.amount ?? e.amount));
       const mode = a.split ?? e.split_mode ?? "equal";
-      const ids = a.with ? [...new Set((a.with as string[]).map((ref) => memberRef(ctx, b, ref)))] : (Array.isArray(e.split_with) && e.split_with.length ? e.split_with : b.members.map((m) => m.user_id));
+      const participants = participantsFor({ ...e, ...body });
+      const ids = a.with ? [...new Set((a.with as string[]).map((ref) => memberRef(ctx, b, ref)))]
+        : participants.length ? participants : b.members.map(m => m.user_id);
       let values = a.values as number[] | undefined;
       if (!values && mode !== "equal" && !a.with && mode === e.split_mode) {
         const stored = b.expense_splits.filter((s) => s.expense_id === e.id);
@@ -166,30 +175,21 @@ export const moneyHandlers: Record<string, Handler> = {
     const fx = await rates(base, currencies);
     const costs = tripCosts(b.expenses, b.reservations, ctx.user.id, base, fx ?? {});
     const groups = new Map<string, number>();
-    let total = 0;
     for (const e of b.expenses) {
-      const cur = String(e.currency).toUpperCase();
-      let value = Number(e.amount);
-      if (cur !== base) {
-        const rate = fx?.[cur];
-        if (!rate) {
-          continue;
-        }
-        value = value / rate;
-      }
+      const value = inTripCurrency(Number(e.amount), String(e.currency || base).toUpperCase(), base, fx ?? {});
+      if (value === null) continue;
       const shares = a.by === "person" ? sharesFor(e, b.expense_splits).map((s) => ({ key: memberName(b, s.user_id, ctx.user.id) ?? "?", part: Number(e.amount) ? s.amount / Number(e.amount) : 0 })) : null;
       if (shares?.length) for (const s of shares) groups.set(s.key, (groups.get(s.key) ?? 0) + value * s.part);
       else {
         const key = a.by === "payer" || a.by === "person" ? e.external_payer || memberName(b, e.paid_by, ctx.user.id) || "Unknown"
-          : a.by === "day" ? (e.spent_at ? localDate(Date.parse(e.spent_at), tz(b)) : "undated") : e.category;
+          : a.by === "day" ? paymentDay(e.spent_at, tz(b)) : e.category;
         groups.set(key, (groups.get(key) ?? 0) + value);
       }
-      total += value;
     }
     return {
       currency: base,
       by: a.by ?? "category",
-      total: round(total),
+      total: costs.actual,
       groups: [...groups.entries()].map(([key, amount]) => ({ key, amount: round(amount) })).sort((x, y) => (a.by === "day" ? x.key.localeCompare(y.key) : y.amount - x.amount)),
       ...costs,
       rates: currencies.length > 1 ? "Frankfurter (ECB reference rates), today" : undefined,

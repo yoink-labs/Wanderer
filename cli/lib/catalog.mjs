@@ -17,7 +17,7 @@ const expense = ref('Expense');
 const member = ref('Trip member', ' Also "me", a display name or an email.');
 const list = ref('List');
 const fileRef = ref('File (attachment)', ' Matches the file name.');
-const time = description => text(description + ' "2026-12-20T14:30" is read in the trip timezone; an ISO time with Z or an offset is used as is.', 40);
+const time = (description, zone = 'trip timezone') => text(description + ' "2026-12-20T14:30" uses the ' + zone + '. An ISO time with Z or an offset is used as is.', 40);
 const date = description => ({ ...text(description + ' YYYY-MM-DD.', 10), pattern: '^\\d{4}-\\d{2}-\\d{2}$' });
 const currency = { ...text('Three-letter currency code, e.g. EUR. Defaults to the trip currency.', 3), pattern: '^[A-Za-z]{3}$' };
 const amount = number('Amount in major units, e.g. 84.20.', { minimum: 0, maximum: 100_000_000 });
@@ -70,15 +70,15 @@ const placeFields = {
 };
 
 const reservationFields = {
-  departure_timezone: text('IANA zone for start, e.g. America/New_York. Defaults to trip timezone.', 64),
-  arrival_timezone: text('IANA zone for end, e.g. America/Los_Angeles. Defaults to trip timezone.', 64),
+  departure_timezone: text('IANA zone for start, e.g. America/New_York. Defaults to the flight airport zone when known, otherwise the trip zone.', 64),
+  arrival_timezone: text('IANA zone for end, e.g. America/Los_Angeles. Defaults to the flight airport zone when known, otherwise the trip zone.', 64),
   important_note: clearable('Short note visible on the ticket. Other notes stay in details.', 180),
   type: enumeration('Booking type. Finer kinds (bus, ferry, tour, event, insurance) go in metadata.subtype.', RESERVATION_TYPES),
   title: text('Title, e.g. "BA 123 London → Lisbon" or the hotel name.', 200),
   provider: clearable('Airline, hotel, company.', 200),
   confirmation: clearable('Confirmation / PNR code.', 100),
-  start: time('Start (departure, check-in, pick-up).'),
-  end: time('End (arrival, check-out, drop-off).'),
+  start: time('Start (departure, check-in, pick-up).', 'departure zone'),
+  end: time('End (arrival, check-out, drop-off).', 'arrival zone'),
   from: clearable('Start location (airport, address).', 500),
   to: clearable('End location.', 500),
   cost: number('Cost.', { minimum: 0, maximum: 100_000_000 }),
@@ -217,6 +217,7 @@ export const tools = [
   op('flights_list', 'Live status for every flight booking on a trip.', { trip }, ['trip'], { readOnly: true, openWorld: true }),
   op('flights_track', 'Add a flight booking from just a number and date: looks the flight up and fills airports, times, terminal and airline.', {
     trip, number: { ...text('Flight number, e.g. BA123.', 10), pattern: '^[A-Za-z0-9 -]{3,10}$' }, date: date('Departure date (local).'),
+    allow_duplicate: flag('Confirm a possible duplicate.'),
     confirmation: clearable('Confirmation / PNR code.', 100), seat: text('Seat.', 10), private: flag('Only you see this booking.'),
   }, ['trip', 'number', 'date'], { openWorld: true }),
 
@@ -330,7 +331,7 @@ export const instructions = [
   'Wanderer plans trips: days with stops, bookings and their files, expenses and receipts, flights and updates.',
   'Start with trips_list, then trips_context for the trip you work on.',
   'References accept names: trips, days (number or date), stops, bookings, expenses, members ("me", name, email) and files can be given by title, id or id prefix; an ambiguous name returns candidates to choose from.',
-  'Times are in the trip timezone unless they carry Z or an offset.',
+  'Bookings use endpoint zones inferred from flight airports or set explicitly. Other times use the trip zone. Z and offsets take precedence.',
   'Use apply for multi-step edits; a later step can use "$1.id".',
   'Destructive tools return a preview: show it, then resend with yes and the revision. Any write accepts dry_run.',
   'To file a booking document, read it (documents_read when local), then call reservations_import with items and the file.',

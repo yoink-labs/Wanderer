@@ -399,10 +399,7 @@ export function useTripStore(tripId: string): TripStore {
       reservations.push({ ...privateReservation, _private: true });
     }
     const sortedPlaces = sortPlaces(places, bundle);
-    const sortedReservations = reservations.map(r => {
-      const { departure, arrival } = bookingZones(r, bundle.trip.timezone);
-      return { ...r, metadata: { ...r.metadata, departure_timezone: departure, arrival_timezone: arrival } };
-    }).sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""));
+    const sortedReservations = reservations.sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""));
     return {
       places: sortedPlaces,
       reservations: sortedReservations,
@@ -921,5 +918,5 @@ export function flightsForReservation(flights: FlightsEnvelope | null, reservati
 }
 
 export function reservationDateKey(reservation: Reservation, timeZone: string): string | null {
-  return dateKeyInZone(reservation.start_at, String(reservation.metadata?.departure_timezone || timeZone));
+  return dateKeyInZone(reservation.start_at, bookingZones(reservation, timeZone).departure);
 }

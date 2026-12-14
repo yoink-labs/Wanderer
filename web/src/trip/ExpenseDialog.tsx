@@ -1,5 +1,6 @@
 import { Check, FileText, LoaderCircle, X } from "lucide-react";
 import { useState } from "react";
+import { participantsFor } from "../../../worker/shared/tripCosts";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { categoryLabels, money, summaryName } from "../lib/format";
@@ -52,7 +53,7 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
   const [applied, setApplied] = useState(String(expense?.credit_applied ?? ""));
   const [issued, setIssued] = useState(String(expense?.credit_issued ?? ""));
   const [splitMode, setSplitMode] = useState<SplitMode>(expense?.split_mode ?? "equal");
-  const [participants, setParticipants] = useState(expense?.split_with.length ? expense.split_with : members.map(m => m.user_id));
+  const [participants, setParticipants] = useState(expense?.paid_by ? participantsFor(expense) : members.map(m => m.user_id));
   const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
     Object.fromEntries(bundle.expense_splits.filter(s => s.expense_id === expense?.id).map(s => [s.user_id, String(s.amount)])));
   const [spentAt, setSpentAt] = useState(expense?.spent_at.slice(0, 10) ?? todayKey());

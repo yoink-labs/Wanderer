@@ -42,6 +42,14 @@ describe("expenses and splits", () => {
       await call("GET", `/v1/trips/${trip.id}/expenses`, { token: token("mate_money") }),
     );
     expect(mateView[0].title).toBe("Dinner");
+
+    // A reimbursement edit alone must remove the previous group debt, even for older clients.
+    const owner = { token: token("owner_money") };
+    const covered = await call("PATCH", `/v1/trips/${trip.id}/expenses/${expense.id}`, {
+      ...owner, body: { reimbursement: "pending" },
+    });
+    expect((await json(covered)).split_with).toEqual([]);
+    expect(await json(await call("GET", `/v1/trips/${trip.id}/expense-splits`, owner))).toEqual([]);
   });
 
   it("validates every split before a PATCH writes anything, then replaces them atomically", async () => {

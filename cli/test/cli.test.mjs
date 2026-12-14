@@ -269,6 +269,9 @@ else if (params.alt === 'media') require('node:fs').writeFileSync(args[args.inde
 else if (params.messageId) console.log(JSON.stringify({data: 'JVBERg'}));
 else console.log(JSON.stringify({name: 'receipt.pdf', size: '4', mimeType: 'application/pdf'}));`, { mode: 0o700 });
   const googleEnv = { ...env, TMPDIR: dir, PATH: dir + ':' + process.env.PATH };
+  const privateBooking = await run(['reservations', 'add', '--trip', 'T', '--title', 'Private', '--private', '--file', 'gmail:msg1'], { env: googleEnv });
+  assert.match(privateBooking.stderr, /shared bookings only/);
+  assert.equal(requests.length, 0, 'a private booking must never upload a file to the trip');
   const args = ['receipts', 'add', '--trip', 'T', '--expense', 'X', '--file', 'drive:doc1', '--file', 'gmail:msg1',
     '--file', '{"path":"gmail:msg1:att","name":"ticket.pdf"}'];
   const result = await run(args, { env: googleEnv });

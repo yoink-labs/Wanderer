@@ -17,8 +17,7 @@
  * `attribution` and the app renders it beside the status.
  */
 
-import { bookingZones } from "../shared/bookingZones";
-import { toLocal } from "./time";
+import { flightDay } from "../shared/bookingZones";
 import { ApiError, isRecord } from "./http";
 import { recordFlightEvents } from "./flightEvents";
 
@@ -539,9 +538,7 @@ export function flightReference(reservation: ReservationLike): FlightReference |
       : null);
   if (!rawNumber) return null;
 
-  const rawDate =
-    pickString(metadata, "flight_date", "flightDate") ??
-    toLocal(reservation.start_at, bookingZones({ ...reservation, metadata }, "UTC").departure)?.slice(0, 10);
+  const rawDate = flightDay({ ...reservation, metadata });
   if (!rawDate || !isFlightDate(rawDate)) return null;
 
   return { number: normalizeFlightNumber(rawNumber), date: rawDate };

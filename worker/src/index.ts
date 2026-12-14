@@ -1,7 +1,8 @@
 import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
-import { EXPENSE_CATEGORIES, PLACE_CATEGORIES, RESERVATION_TYPES, SPLIT_MODES } from "../../cli/lib/catalog.mjs";
+import { expenseSpec, splitWithList } from "./expenses";
+import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
 import {
   ApiError,
@@ -12,6 +13,7 @@ import {
   isRecord,
   json,
   normalizeId,
+  optionalText,
   readBodyBytes,
   readJson,
   shareBase,
@@ -259,7 +261,7 @@ async function requireTrip(
 // Resource plumbing
 // ---------------------------------------------------------------------------
 
-interface ResourceSpec {
+export interface ResourceSpec {
   table: string;
   /** Columns a client may write. Everything else is server-owned. */
   writable: string[];
@@ -290,7 +292,7 @@ interface ResourceSpec {
 }
 
 /** What side statements write against. `members` loads the trip's people once per request. */
-interface SideTarget {
+export interface SideTarget {
   id: string;
   tripId: string;
   members: () => Promise<Set<string>>;
@@ -834,14 +836,6 @@ registerTripResource(routes, "days", {
   orderBy: "day_index",
 });
 
-function optionalText(value: unknown, field: string, max: number): string | null {
-  if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string" || value.length > max) {
-    throw new ApiError(400, "invalid_value", `"${field}" must be text up to ${max} characters.`);
-  }
-  return value;
-}
-
 // day_index is UNIQUE per trip (and >= 0) and SQLite checks it row by row,
 // so a shift first parks the affected days above DAY_PARKING, then moves
 // them to their places. Each route is one D1 batch: a 20-day trip shifts in
@@ -1055,142 +1049,7 @@ registerTripResource(routes, "settlements", {
   createdBy: "created_by",
 });
 
-/** An expense's stored `split_with` (JSON text) as a list; anything else reads as []. */
-function splitWithList(value: unknown): unknown[] {
-  let list = value;
-  if (typeof list === "string") {
-    try {
-      list = JSON.parse(list);
-    } catch {
-      list = [];
-    }
-  }
-  return Array.isArray(list) ? list : [];
-}
-
-const paymentText = ["external_payer", "card_label", "passenger", "ticket_number", "exchanged_ticket_number", "credit_reference"];
-
-// Expenses carry their splits in the same request; both are written in one batch.
-registerTripResource(routes, "expenses", {
-  table: "expenses",
-  choices: { category: EXPENSE_CATEGORIES, split_mode: SPLIT_MODES, reimbursement: ["none", "pending", "reimbursed"] },
-  writable: [
-    "title",
-    "amount",
-    "currency",
-    "category",
-    "paid_by",
-    ...paymentText,
-    "reimbursement", "reservation_id", "credit_applied", "credit_issued",
-    "split_with",
-    "split_mode",
-    "spent_at",
-    "notes",
-    "place_id",
-  ],
-  required: ["title", "amount"],
-  orderBy: "spent_at",
-  orderDir: "desc",
-  createdBy: "created_by",
-  prepare: (values, mode) => {
-    for (const key of paymentText) {
-      if (values[key] !== undefined) values[key] = optionalText(values[key], key, 100)?.trim() || null;
-    }
-    if (typeof values.card_label === "string" && /(?:\d[ -]*){12}/.test(values.card_label)) {
-      throw new ApiError(400, "invalid_card", "Use a card nickname or last four digits only.");
-    }
-    if (values.external_payer && values.paid_by) throw new ApiError(400, "invalid_payer", "Choose one payer.");
-    if (values.external_payer) {
-      values.paid_by = null;
-      values.split_with = [];
-      values.split_mode = "equal";
-    } else if (values.paid_by) values.external_payer = null;
-    for (const key of ["credit_applied", "credit_issued"]) {
-      if (!optionalNumber(values[key])) throw new ApiError(400, "invalid_credit", "Credit amounts must be zero or more.");
-    }
-    if (values.category !== undefined) {
-      values.subcategory = values.category === "flights" ? "flights" : null;
-      if (values.subcategory) values.category = "transport";
-    }
-    // spent_at is NOT NULL: an expense sent without one happened now.
-    if (mode === "create" && (values.spent_at === undefined || values.spent_at === null || values.spent_at === "")) {
-      values.spent_at = new Date().toISOString();
-    }
-    if (Array.isArray(values.split_with)) {
-      values.split_with = JSON.stringify(values.split_with.map((item) => (typeof item === "string" ? normalizeId(item) : item)));
-    }
-    if (values.amount !== undefined) {
-      const amount = Number(values.amount);
-      if (!Number.isFinite(amount) || amount < 0) {
-        throw new ApiError(400, "invalid_amount", "The amount must be zero or more.");
-      }
-      values.amount = amount;
-    }
-  },
-  async validate(env, target, values) {
-    if (values.paid_by != null && !(await target.members()).has(String(values.paid_by))) {
-      throw new ApiError(400, "invalid_payer", "Choose a trip member or name an external payer.");
-    }
-    if (values.reservation_id != null && (typeof values.reservation_id !== "string" ||
-        !await env.DB.prepare("SELECT id FROM reservations WHERE id = ? AND trip_id = ?")
-          .bind(values.reservation_id, target.tripId).first())) {
-      throw new ApiError(400, "invalid_link", "Select a shared booking on this trip.");
-    }
-  },
-  transform: (row) => ({ ...row, split_with: splitWithList(row.split_with) }),
-  // `splits` replaces the expense's split rows ([] clears them).
-  sideFields: ["splits"],
-  sideStatements: splitStatements,
-});
-
-const optionalNumber = (value: unknown) =>
-  value === undefined || value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
-
-/** Validates every split before any write, then returns the DELETE + INSERTs for the expense's batch. */
-async function splitStatements(
-  env: Env,
-  expense: SideTarget,
-  body: Record<string, unknown>,
-  mode: "create" | "update",
-): Promise<D1PreparedStatement[]> {
-  if (typeof body.external_payer === "string" && body.external_payer.trim()) {
-    body = { ...body, splits: [] };
-  }
-  if (body.splits === undefined) return [];
-  if (!Array.isArray(body.splits)) {
-    throw new ApiError(400, "invalid_splits", '"splits" must be a list of {"user_id", "amount", "weight"}.');
-  }
-  const splits = body.splits.map((split, index) => {
-    if (!isRecord(split) || typeof split.user_id !== "string" || !split.user_id ||
-        !optionalNumber(split.amount) || !optionalNumber(split.weight)) {
-      throw new ApiError(400, "invalid_splits", `Split ${index + 1} needs a "user_id" and a finite "amount" of zero or more.`);
-    }
-    return {
-      user_id: normalizeId(split.user_id),
-      amount: typeof split.amount === "number" ? split.amount : 0,
-      weight: typeof split.weight === "number" ? split.weight : null,
-    };
-  });
-  if (splits.length) {
-    const members = await expense.members();
-    const stranger = splits.find((split) => !members.has(split.user_id));
-    if (stranger) throw new ApiError(400, "invalid_splits", `${stranger.user_id} is not on this trip.`);
-  }
-  const statements = mode === "update"
-    ? [env.DB.prepare("DELETE FROM expense_splits WHERE expense_id = ? AND trip_id = ?").bind(expense.id, expense.tripId)]
-    : [];
-  for (const split of splits) {
-    // Guarded so a PATCH that matched no expense on this trip writes nothing.
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO expense_splits (id, trip_id, expense_id, user_id, amount, weight)
-         SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM expenses WHERE id = ? AND trip_id = ?)
-         ON CONFLICT (expense_id, user_id) DO UPDATE SET amount = excluded.amount, weight = excluded.weight`,
-      ).bind(crypto.randomUUID(), expense.tripId, expense.id, split.user_id, split.amount, split.weight, expense.id, expense.tripId),
-    );
-  }
-  return statements;
-}
+registerTripResource(routes, "expenses", expenseSpec);
 
 on("GET", "/v1/trips/:tripId/expense-splits", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");
@@ -1481,10 +1340,10 @@ on("GET", "/v1/flights/:flightNumber/:date", async ({ env, url, user, params }) 
 on("GET", "/v1/trips/:tripId/flights", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");
   const rows = await env.DB.prepare(
-    "SELECT id, type, title, start_at, metadata FROM reservations WHERE trip_id = ? AND type = 'flight'",
+    "SELECT id, type, title, start_at, start_location, metadata FROM reservations WHERE trip_id = ? AND type = 'flight'",
   )
     .bind(params.tripId)
-    .all<{ id: string; type: string; title: string; start_at: string | null; metadata: string }>();
+    .all<{ id: string; type: string; title: string; start_at: string | null; start_location: string | null; metadata: string }>();
   const { flights, refreshed } = await flightsForReservations(env, rows.results ?? []);
   const usage = await env.DB.prepare(
     "SELECT units, requests FROM flight_usage WHERE month = ?",

@@ -1,4 +1,3 @@
-import { tripCosts } from "../../../worker/shared/tripCosts";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -33,10 +32,8 @@ import { ErrorState, TripSkeleton } from "../components/States";
 import { useToast } from "../components/Toast";
 import {
   countdownLabel,
-  dateKeyInZone,
   estimatedTimezone,
   fmtDate,
-  fmtDateLong,
   fmtDateRange,
   timezoneOptions,
 } from "../lib/dates";
@@ -45,7 +42,7 @@ import {
   downloadText,
   googleMapsUrl,
 } from "../lib/exports";
-import { money, plural, summaryName } from "../lib/format";
+import { summaryName } from "../lib/format";
 import { BookingsView } from "../trip/BookingsView";
 import { BudgetView } from "../trip/BudgetView";
 import { ChecklistView } from "../trip/ChecklistView";
@@ -59,6 +56,7 @@ import { OnlyYouPanel } from "../trip/OnlyYouPanel";
 import { PlaceDialog } from "../trip/PlaceDialog";
 import { ReservationDialog } from "../trip/ReservationDialog";
 import { ShareView } from "../trip/ShareView";
+import { PrintSheet } from "../trip/PrintSheet";
 import { useTripStore } from "../trip/useTripStore";
 import type { Place, Reservation } from "../types";
 
@@ -265,7 +263,11 @@ export default function TripWorkspace() {
 
   function openEditPlace(place: Place, personal: boolean) {
     if (!store.canWrite) return;
-    setPlaceDialog({ open: true, place, personal, dayId: place.day_id });
+    const source = !personal && place._overridden
+      ? store.bundle?.places.find(item => item.id === place.id)
+      : place;
+    if (!source) return toast("Shared stop no longer available.", "error");
+    setPlaceDialog({ open: true, place: source, personal, dayId: source.day_id });
   }
 
   function openAddReservation() {
@@ -275,7 +277,12 @@ export default function TripWorkspace() {
 
   function openEditReservation(reservation: Reservation, personal: boolean) {
     if (!store.canWrite) return;
-    setReservationDialog({ open: true, reservation, personal });
+    // Never populate the shared editor with a personal override.
+    const source = !personal && reservation._overridden
+      ? store.bundle?.reservations.find(item => item.id === reservation.id)
+      : reservation;
+    if (!source) return toast("Shared booking no longer available.", "error");
+    setReservationDialog({ open: true, reservation: source, personal });
   }
 
   async function deleteTrip() {
@@ -828,97 +835,5 @@ function TripSettingsDialog({
         )}
       </form>
     </Dialog>
-  );
-}
-
-function PrintSheet({ store }: { store: ReturnType<typeof useTripStore> }) {
-  const bundle = store.bundle;
-  if (!bundle) return null;
-  const timezone = bundle.trip.timezone;
-  const costs = tripCosts(bundle.expenses, bundle.reservations, store.currentUserId, bundle.trip.currency);
-  return (
-    <section className="print-sheet" aria-hidden="true">
-      <header className="print-sheet__header">
-        <p>Wanderer · Trip itinerary</p>
-        <h1>{bundle.trip.title}</h1>
-        <p>
-          {bundle.trip.destination} ·{" "}
-          {fmtDateRange(bundle.trip.start_date, bundle.trip.end_date)} ·{" "}
-          {bundle.trip.timezone}
-        </p>
-      </header>
-      {bundle.days.map((day) => {
-        const places = store.places.filter((place) => place.day_id === day.id);
-        const bookings = store.reservations.filter(
-          (reservation) =>
-            reservation.start_at &&
-            dateKeyInZone(reservation.start_at, String(reservation.metadata?.departure_timezone || timezone)) === day.date,
-        );
-        return (
-          <section className="print-day" key={day.id}>
-            <h2>
-              Day {day.day_index + 1} · {fmtDateLong(day.date)}
-            </h2>
-            {day.notes && <p className="print-note">{day.notes}</p>}
-            {places.map((place, index) => (
-              <div className="print-row" key={place.id}>
-                <span>{index + 1}</span>
-                <div>
-                  <strong>{place.name}</strong>
-                  {place.address && <small>{place.address}</small>}
-                  {place.notes && <small>{place.notes}</small>}
-                </div>
-                <span>
-                  {place.start_time
-                    ? new Intl.DateTimeFormat(undefined, {
-                        timeZone: timezone,
-                        hour: "numeric",
-                        minute: "2-digit",
-                      }).format(new Date(place.start_time))
-                    : ""}
-                </span>
-              </div>
-            ))}
-            {bookings.map((booking) => (
-              <div className="print-row print-row--booking" key={booking.id}>
-                <span>★</span>
-                <div>
-                  <strong>{booking.title}</strong>
-                  {typeof booking.metadata?.important_note === "string" && <small>{booking.metadata.important_note}</small>}
-                  <small>
-                    {booking.provider}{" "}
-                    {booking.confirmation_code
-                      ? `· ${booking.confirmation_code}`
-                      : ""}
-                  </small>
-                </div>
-                <span>
-                  {booking.start_at
-                    ? new Intl.DateTimeFormat(undefined, {
-                        timeZone: String(booking.metadata?.departure_timezone || timezone),
-                        timeZoneName: "short",
-                        hour: "numeric",
-                        minute: "2-digit",
-                      }).format(new Date(booking.start_at))
-                    : ""}
-                </span>
-              </div>
-            ))}
-            {places.length === 0 && bookings.length === 0 && (
-              <p className="print-empty">No stops planned.</p>
-            )}
-          </section>
-        );
-      })}
-      <footer className="print-sheet__footer">
-        <span>
-          {plural(store.places.length, "place")} ·{" "}
-          {plural(store.reservations.length, "booking")} ·{" "}
-          {money(costs.trip_total, bundle.trip.currency)} planned and paid{costs.unconverted && ` (excludes ${costs.unconverted.join(", ")})`}
-          cost
-        </span>
-        <span>Printed from Wanderer</span>
-      </footer>
-    </section>
   );
 }

@@ -40,17 +40,17 @@ interface Fields {
 
 function initialFields(reservation: Reservation | null | undefined, timeZone: string, currency: string): Fields {
   const metadata = reservation?.metadata ?? {};
-  const departureZone = String(metadata.departure_timezone || timeZone);
-  const arrivalZone = String(metadata.arrival_timezone || timeZone);
+  const { departure, arrival } = bookingZones(reservation ?? {}, timeZone);
   return {
     type: reservation?.type ?? "flight",
     title: reservation?.title ?? "",
     provider: reservation?.provider ?? "",
     confirmation: reservation?.confirmation_code ?? "",
-    departureZone: reservation ? departureZone : "", arrivalZone: reservation ? arrivalZone : "",
+    departureZone: typeof metadata.departure_timezone === "string" ? metadata.departure_timezone : "",
+    arrivalZone: typeof metadata.arrival_timezone === "string" ? metadata.arrival_timezone : "",
     important: typeof metadata.important_note === "string" ? metadata.important_note : "",
-    startAt: localInputValue(reservation?.start_at, departureZone),
-    endAt: localInputValue(reservation?.end_at, arrivalZone),
+    startAt: localInputValue(reservation?.start_at, departure),
+    endAt: localInputValue(reservation?.end_at, arrival),
     startLocation: reservation?.start_location ?? "",
     endLocation: reservation?.end_location ?? "",
     cost: reservation?.cost != null ? String(reservation.cost) : "",
@@ -128,8 +128,10 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
       setError("Choose valid time zones for both times.");
       return;
     }
-    metadata.departure_timezone = departureZone;
-    metadata.arrival_timezone = arrivalZone;
+    if (fields.departureZone) metadata.departure_timezone = departureZone;
+    else delete metadata.departure_timezone;
+    if (fields.arrivalZone) metadata.arrival_timezone = arrivalZone;
+    else delete metadata.arrival_timezone;
     if (fields.important.trim()) metadata.important_note = fields.important.trim();
     else delete metadata.important_note;
     const startAt = fromLocalInput(fields.startAt, departureZone);

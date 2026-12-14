@@ -3,6 +3,7 @@
  * lib/money.ts: equal shares to the cent, largest-remainder rounding for
  * weighted splits, net balances and the fewest payments that settle them.
  */
+import { participantsFor } from "../../shared/tripCosts";
 import { ApiError } from "../http";
 import type { Bundle, Row } from "./shared";
 
@@ -20,8 +21,7 @@ export function sharesFor(expense: Row, splits: Row[]) {
   if (expense.external_payer || (expense.reimbursement && expense.reimbursement !== "none")) return [];
   const stored = splits.filter((s) => s.expense_id === expense.id);
   if (stored.length && stored.some((s) => s.amount > 0)) return stored.map((s) => ({ user_id: s.user_id, amount: s.amount }));
-  const withIds: string[] = Array.isArray(expense.split_with) ? expense.split_with : [];
-  return equalShares(Number(expense.amount), withIds);
+  return equalShares(Number(expense.amount), participantsFor(expense));
 }
 
 export function nets(b: Bundle) {
