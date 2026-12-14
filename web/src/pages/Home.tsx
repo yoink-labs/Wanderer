@@ -37,7 +37,7 @@ function searchTrips(trips: TripRow[], query: string): TripRow[] {
   const words = normalize(query).split(/\s+/).filter(Boolean);
   if (!words.length) return trips;
   return trips.filter((trip) => {
-    const haystack = normalize(`${trip.title} ${trip.destination ?? ""} ${trip.start_date ?? ""} ${trip.end_date ?? ""}`);
+    const haystack = normalize(`${trip.title} ${trip.ledgerly_id ?? ""} ${trip.destination ?? ""} ${trip.start_date ?? ""} ${trip.end_date ?? ""}`);
     return words.every((word) => haystack.includes(word));
   });
 }

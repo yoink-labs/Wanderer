@@ -57,6 +57,7 @@ export const categoryLabels: Record<string, string> = {
   shopping: "Shopping",
   note: "Note",
   flight: "Flight",
+  flights: "Flights",
   car: "Car",
   restaurant: "Restaurant",
   train: "Train",

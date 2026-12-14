@@ -7,17 +7,18 @@ import { addMember, call, createTrip, json, seedProfile, token } from "./helpers
 
 let calls: string[] = [];
 let gate = "A10";
-let revised = "09:25";
+let delayMinutes = 25;
 
 /** Departure times the fake API reports, where a test needs them to match the booking exactly. */
 const departures = new Map<string, Date>();
 
 function payload(number: string, date: string) {
   const booked = departures.get(number);
-  const scheduled = booked ? booked.toISOString() : `${date} 09:00Z`;
+  const scheduled = booked?.toISOString() ?? `${date}T09:00:00Z`;
+  const estimate = new Date(Date.parse(scheduled) + delayMinutes * 60_000).toISOString();
   return [{
     number, status: "Expected", airline: { name: "Synthetic Air", iata: "SY" },
-    departure: { airport: { iata: "LHR" }, scheduledTime: { utc: scheduled }, revisedTime: { utc: `${date} ${revised}Z` }, terminal: "5", gate },
+    departure: { airport: { iata: "LHR" }, scheduledTime: { utc: scheduled }, revisedTime: { utc: estimate }, terminal: "5", gate },
     arrival: { airport: { iata: "LIS" }, scheduledTime: { utc: `${date} 11:35Z` } },
   }];
 }
@@ -30,7 +31,7 @@ beforeEach(async () => {
   calls = [];
   departures.clear();
   gate = "A10";
-  revised = "09:25";
+  delayMinutes = 25;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     calls.push(String(input));
     const match = String(input).match(/Number\/(\w+)\/([\d-]+)/)!;
@@ -66,6 +67,7 @@ describe("flight change events", () => {
 
   it("the cron refreshes stale flights, records events and does nothing without budget", async () => {
     const when = soon();
+    departures.set("SY1", when);
     await flightTrip("watch_owner", "SY1", when);
     await watchFlights(env, Date.now());
     expect(calls).toHaveLength(1);
@@ -91,6 +93,8 @@ describe("flight change events", () => {
 
   it("/v1/updates shows events only for flights the caller can see, never another user's private flight", async () => {
     const when = soon();
+    departures.set("SY2", when);
+    departures.set("SY3", when);
     const shared = await flightTrip("updates_owner", "SY2", when);
     const memberId = await seedProfile("updates_member");
     await addMember(shared.id, memberId);
@@ -102,7 +106,7 @@ describe("flight change events", () => {
     });
     await watchFlights(env, Date.now());
     await env.DB.exec("UPDATE flight_cache SET expires_at = '2000-01-01T00:00:00.000Z', attempted_at = '2000-01-01T00:00:00.000Z'");
-    revised = "10:30";
+    delayMinutes = 90;
     await watchFlights(env, Date.now());
     expect((await env.DB.prepare("SELECT count(*) AS n FROM flight_events WHERE flight_number IN ('SY2', 'SY3')").first<{ n: number }>())!.n).toBe(2);
 

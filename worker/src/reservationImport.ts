@@ -5,7 +5,8 @@
  * importing the same email twice is harmless, and every insert runs in one
  * D1 batch.
  */
-import { normalizeFlightNumber } from "./flights";
+import { bookingKeys } from "../shared/bookingKeys";
+import { validTimeZone } from "./time";
 import { ApiError, isRecord, normalizeId } from "./http";
 
 type Values = Record<string, unknown>;
@@ -27,6 +28,15 @@ export function metadataText(value: unknown): string {
   if (!isRecord(parsed)) {
     throw new ApiError(400, "invalid_metadata", '"metadata" must be a JSON object.');
   }
+  for (const field of ["departure_timezone", "arrival_timezone"]) {
+    const zone = parsed[field];
+    if (zone != null && (typeof zone !== "string" || validTimeZone(zone) !== zone)) {
+      throw new ApiError(400, "invalid_timezone", "Use an IANA time zone for each endpoint.");
+    }
+  }
+  if (parsed.important_note != null && (typeof parsed.important_note !== "string" || parsed.important_note.length > 180)) {
+    throw new ApiError(400, "invalid_note", "Keep important notes to 180 characters.");
+  }
   return JSON.stringify(parsed);
 }
 
@@ -41,22 +51,8 @@ export function parseMetadata(value: unknown): Values {
   }
 }
 
-/** Keys that make two bookings the same: confirmation code, flight + date, or title + start. */
 export function importKey(item: Values): string[] {
-  const type = String(item.type ?? "other");
-  const metadata = parseMetadata(item.metadata);
-  const keys: string[] = [];
-  const code = typeof item.confirmation_code === "string" ? item.confirmation_code.trim().toUpperCase() : "";
-  if (code) keys.push(`${type}|code|${code}`);
-  const flight = typeof metadata.flight_number === "string" ? normalizeFlightNumber(metadata.flight_number) : "";
-  const flightDate = typeof metadata.flight_date === "string"
-    ? metadata.flight_date
-    : typeof item.start_at === "string" ? item.start_at.slice(0, 10) : "";
-  if (flight && flightDate) keys.push(`${type}|flight|${flight}|${flightDate}`);
-  const title = typeof item.title === "string" ? item.title.trim().toLowerCase() : "";
-  const start = typeof item.start_at === "string" ? new Date(item.start_at).getTime() : NaN;
-  if (title && Number.isFinite(start)) keys.push(`${type}|title|${title}|${start}`);
-  return keys;
+  return bookingKeys({ ...item, metadata: parseMetadata(item.metadata) });
 }
 
 interface ImportOptions {
@@ -97,7 +93,7 @@ export async function importReservations(env: { DB: D1Database }, body: Values, 
   });
 
   const existing = await env.DB.prepare(
-    "SELECT id, type, title, confirmation_code, start_at, metadata FROM reservations WHERE trip_id = ?",
+    "SELECT id, type, title, confirmation_code, start_at, start_location, metadata FROM reservations WHERE trip_id = ?",
   )
     .bind(tripId)
     .all<Values>();

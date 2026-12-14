@@ -1,12 +1,14 @@
-import { AlertTriangle, CalendarDays, EyeOff, Paperclip, Pencil, Plane, Plus, RotateCcw, Ticket, UserRound } from "lucide-react";
+import { AlertTriangle, CalendarDays, CreditCard, EyeOff, Paperclip, Pencil, Plane, Plus, RotateCcw, Ticket, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "../components/Dialog";
 import { Menu, type MenuEntry } from "../components/Menu";
 import { useToast } from "../components/Toast";
 import { OnlyYouBadge, ReservationTypeIcon } from "../components/TripBits";
-import { dateKeyInZone, fmtDate, fmtDateLong, formatDuration, fmtDateRange, timeRangeInZone } from "../lib/dates";
+import { dateKeyInZone, daysBetween, fmtDate, formatDuration, formatInZone } from "../lib/dates";
 import { money, plural } from "../lib/format";
 import type { Reservation } from "../types";
+import { bookingZones } from "../../../worker/shared/bookingZones";
+import { ExpenseDialog } from "./ExpenseDialog";
 import { LinkedFilesDialog } from "./Attachments";
 import { flightsForReservation, type TripStore } from "./useTripStore";
 
@@ -66,7 +68,6 @@ export function BookingsView({
         <div>
           <p className="context-line">Tickets & confirmations</p>
           <h1>Bookings</h1>
-          <p>Flights, stays and reservations, gathered on the day they happen. Private bookings stay in your pocket.</p>
         </div>
         <button type="button" className="button button--primary" onClick={onAdd} disabled={!store.canWrite}>
           <Plus size={17} /> Add booking
@@ -225,11 +226,20 @@ function BookingTicket({
   const originPlace = reservation.start_location && reservation.start_location !== originMark ? reservation.start_location : null;
   const destinationPlace = reservation.end_location && reservation.end_location !== destinationMark ? reservation.end_location : null;
   const isStay = reservation.type === "lodging" || reservation.type === "car";
-  const departureZone=String(reservation.metadata?.departure_timezone||timezone);
-  const arrivalZone=String(reservation.metadata?.arrival_timezone||timezone);
-  const startTime = timeRangeInZone(reservation.start_at, null, departureZone);
-  const span = formatDuration(reservation.start_at, reservation.end_at);
-  const date = reservation.start_at ? dateKeyInZone(reservation.start_at, departureZone) : null;
+  const { departure: departureZone, arrival: arrivalZone } = bookingZones(reservation, timezone);
+  const clock = { hour: "numeric", minute: "2-digit", timeZoneName: "short" } as const;
+  const startTime = formatInZone(reservation.start_at, departureZone, clock);
+  const important = reservation.metadata?.important_note;
+  const [recording, setRecording] = useState(false);
+  const payments = store.bundle?.expenses.filter(e => e.reservation_id === reservation.id) ?? [];
+  const bookingCurrency = reservation.currency || store.bundle?.trip.currency;
+  const actual = payments.length && payments.every(e => e.currency === bookingCurrency)
+    ? money(payments.reduce((sum, e) => sum + e.amount, 0), bookingCurrency)
+    : null;
+  const date = dateKeyInZone(reservation.start_at, departureZone);
+  const endDate = dateKeyInZone(reservation.end_at, arrivalZone);
+  const nights = reservation.type === "lodging" && date && endDate ? daysBetween(date, endDate) : 0;
+  const span = nights > 0 ? plural(nights, "night") : formatDuration(reservation.start_at, reservation.end_at);
   const isPast = Boolean(reservation.start_at && new Date(reservation.start_at).getTime() < Date.now());
   const privateItem = Boolean(reservation._private);
   const overridden = Boolean(reservation._overridden);
@@ -241,6 +251,12 @@ function BookingTicket({
 
   const entries: MenuEntry[] = [
     { label: "Edit booking", icon: <Pencil size={15} />, onSelect: () => onEdit(reservation, false), disabled: !store.canWrite },
+    ...(!privateItem && !overridden ? [{
+      label: payments.length ? "Add another payment" : "Record payment",
+      icon: <CreditCard size={15} />,
+      onSelect: () => setRecording(true),
+      disabled: !store.canWrite,
+    } as MenuEntry] : []),
     ...(filesEnabled ? [{ label: "Files", icon: <Paperclip size={15} />, detail: fileCount ? `${fileCount} attached` : "Attach a confirmation or ticket", onSelect: onFiles } as MenuEntry] : []),
     ...(!store.isGuest && !privateItem ? [
       {
@@ -284,8 +300,8 @@ function BookingTicket({
         <div className="ticket__route">
           <div className="ticket__point">
             <span className="ticket__mark">{originMark ?? (isStay ? fmtDate(date, { month: "short", day: "numeric" }) : "From")}</span>
-            <span className="ticket__place">{originPlace ?? (codes ? "" : reservation.provider ?? "")}</span>
-            {date && <span className="ticket__time">{fmtDate(date, { weekday: "short", month: "short", day: "numeric" })}{startTime ? ` · ${startTime}` : ""}</span>}
+            <span className="ticket__place">{originPlace ?? ""}</span>
+            {date && <span className="ticket__time">{!originMark && isStay ? startTime : `${fmtDate(date, { weekday: "short", month: "short", day: "numeric" })} · ${startTime}`}</span>}
           </div>
           <span className={`ticket__line ${isStay ? "ticket__line--stay" : ""}`} aria-hidden="true">
             <span />
@@ -294,10 +310,10 @@ function BookingTicket({
           </span>
           <div className="ticket__point ticket__point--end">
             <span className="ticket__mark">
-              {destinationMark ?? (reservation.end_at ? fmtDate(dateKeyInZone(reservation.end_at, arrivalZone), { month: "short", day: "numeric" }) : "To")}
+              {destinationMark ?? (reservation.end_at ? fmtDate(endDate, { month: "short", day: "numeric" }) : "To")}
             </span>
             <span className="ticket__place">{destinationPlace ?? ""}</span>
-            {reservation.end_at && <span className="ticket__time">{fmtDate(dateKeyInZone(reservation.end_at, arrivalZone), { weekday: "short", month: "short", day: "numeric" })} · {timeRangeInZone(reservation.end_at, null, arrivalZone)}</span>}
+            {reservation.end_at && <span className="ticket__time">{destinationMark && `${fmtDate(endDate, { weekday: "short", month: "short", day: "numeric" })} · `}{formatInZone(reservation.end_at, arrivalZone, clock)}</span>}
           </div>
         </div>
 
@@ -306,6 +322,7 @@ function BookingTicket({
           {reservation.provider && <span>{reservation.provider}{reservation.metadata?.flight_number ? ` · ${reservation.metadata.flight_number}` : ""}</span>}
         </div>
 
+        {typeof important === "string" && important && <p className="ticket-highlight">{important}</p>}
         {flight && (
           <div className="flight-live">
             <span className={`flight-status ${trouble ? "is-trouble" : done ? "is-done" : "is-live"}`}>
@@ -322,16 +339,13 @@ function BookingTicket({
         {lookup?.stale && flight && <p className="ticket__stale">Showing the last known status.</p>}
       </div>
 
+      {(reservation.confirmation_code || (filesEnabled && fileCount > 0) || reservation.notes || payments.length > 0 || Boolean(reservation.cost)) && (
       <div className="ticket__stub">
-        <div>
+        {reservation.confirmation_code && <div>
           <span className="ticket__stub-label">Confirmation</span>
-          <span className="ticket__code">{reservation.confirmation_code || "Not added"}</span>
-        </div>
-        {reservation.cost != null && reservation.cost > 0 && (
-          <span className="ticket__cost">{money(reservation.cost, reservation.currency ?? store.bundle?.trip.currency)}</span>
-        )}
-        {reservation.notes && <p className="ticket__notes">{reservation.notes}</p>}
-        {filesEnabled && (
+          <span className="ticket__code">{reservation.confirmation_code}</span>
+        </div>}
+        {filesEnabled && fileCount > 0 && (
           <button
             type="button"
             className={`ticket__files ${fileCount ? "has-files" : ""}`}
@@ -342,7 +356,17 @@ function BookingTicket({
             {fileCount ? plural(fileCount, "file") : "Attach file"}
           </button>
         )}
+        {(reservation.notes || payments.length > 0 || Boolean(reservation.cost)) && (
+          <details className="ticket-details">
+            <summary>Details</summary>
+            {reservation.cost != null && <p>Planned {money(reservation.cost, bookingCurrency)}{actual && ` · Paid ${actual}`}</p>}
+            {payments.map(e => <p key={e.id}>{[e.passenger, e.ticket_number && `Ticket ${e.ticket_number}`, money(e.amount, e.currency)].filter(Boolean).join(" · ")}</p>)}
+            {reservation.notes && <p>{reservation.notes}</p>}
+          </details>
+        )}
       </div>
+      )}
+      {recording && <ExpenseDialog store={store} booking={reservation} onClose={() => setRecording(false)} />}
     </article>
   );
 }

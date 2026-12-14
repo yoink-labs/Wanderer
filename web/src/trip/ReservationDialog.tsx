@@ -1,9 +1,11 @@
+import { bookingZones } from "../../../worker/shared/bookingZones";
+import { bookingKeys } from "../../../worker/shared/bookingKeys";
 import { Check, LoaderCircle, Plane, UserRound } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { ReservationTypeIcon } from "../components/TripBits";
 import { useToast } from "../components/Toast";
-import { dateKeyInZone, fromLocalInput, localInputValue, timezoneOptions } from "../lib/dates";
+import { fromLocalInput, localInputValue, timezoneOptions } from "../lib/dates";
 import type { Reservation, ReservationInput, ReservationType } from "../types";
 import type { TripStore } from "./useTripStore";
 
@@ -29,19 +31,26 @@ interface Fields {
   cost: string;
   currency: string;
   notes: string;
+  departureZone: string;
+  arrivalZone: string;
+  important: string;
   flightNumber: string;
   flightDate: string;
 }
 
 function initialFields(reservation: Reservation | null | undefined, timeZone: string, currency: string): Fields {
   const metadata = reservation?.metadata ?? {};
+  const { departure, arrival } = bookingZones(reservation ?? {}, timeZone);
   return {
     type: reservation?.type ?? "flight",
     title: reservation?.title ?? "",
     provider: reservation?.provider ?? "",
     confirmation: reservation?.confirmation_code ?? "",
-    startAt: localInputValue(reservation?.start_at, timeZone),
-    endAt: localInputValue(reservation?.end_at, timeZone),
+    departureZone: typeof metadata.departure_timezone === "string" ? metadata.departure_timezone : "",
+    arrivalZone: typeof metadata.arrival_timezone === "string" ? metadata.arrival_timezone : "",
+    important: typeof metadata.important_note === "string" ? metadata.important_note : "",
+    startAt: localInputValue(reservation?.start_at, departure),
+    endAt: localInputValue(reservation?.end_at, arrival),
     startLocation: reservation?.start_location ?? "",
     endLocation: reservation?.end_location ?? "",
     cost: reservation?.cost != null ? String(reservation.cost) : "",
@@ -61,6 +70,8 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const formId = useId();
+  const [duplicate, setDuplicate] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   const isEdit = Boolean(reservation);
   const isPrivate = Boolean(reservation?._private);
 
@@ -68,12 +79,22 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
     if (!open) return;
     setFields(initialFields(reservation, timeZone, currency));
     setOnlyMe(false);
+    setDuplicate(null);
+    setConfirmed(false);
     setError(null);
   }, [open, reservation, timeZone, currency]);
 
   if (!open) return null;
 
+  const detected = bookingZones({
+    type: fields.type, title: fields.title, start_location: fields.startLocation, end_location: fields.endLocation,
+  }, timeZone);
+  const departureZone = fields.departureZone || detected.departure;
+  const arrivalZone = fields.arrivalZone || detected.arrival;
+
   function patchField<K extends keyof Fields>(key: K, value: Fields[K]) {
+    setDuplicate(null);
+    setConfirmed(false);
     setFields((current) => ({ ...current, [key]: value }));
   }
 
@@ -95,13 +116,30 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
       if (fields.flightNumber.trim()) metadata.flight_number = fields.flightNumber.trim().toUpperCase().replace(/[\s-]/g, "");
       else delete metadata.flight_number;
       if (fields.flightDate) metadata.flight_date = fields.flightDate;
-      else if (reservation?.metadata?.flight_date) delete metadata.flight_date;
+      else if (fields.startAt && fields.flightNumber) metadata.flight_date = fields.startAt.slice(0, 10);
+      else delete metadata.flight_date;
     } else {
       delete metadata.flight_number;
       delete metadata.flight_date;
     }
-    const startAt = fromLocalInput(fields.startAt, timeZone);
-    let endAt = fromLocalInput(fields.endAt, timeZone);
+    try {
+      for (const zone of [departureZone, arrivalZone]) new Intl.DateTimeFormat("en", { timeZone: zone });
+    } catch {
+      setError("Choose valid time zones for both times.");
+      return;
+    }
+    if (fields.departureZone) metadata.departure_timezone = departureZone;
+    else delete metadata.departure_timezone;
+    if (fields.arrivalZone) metadata.arrival_timezone = arrivalZone;
+    else delete metadata.arrival_timezone;
+    if (fields.important.trim()) metadata.important_note = fields.important.trim();
+    else delete metadata.important_note;
+    const startAt = fromLocalInput(fields.startAt, departureZone);
+    let endAt = fromLocalInput(fields.endAt, arrivalZone);
+    if (localInputValue(startAt, departureZone) !== fields.startAt || localInputValue(endAt, arrivalZone) !== fields.endAt) {
+      setError("A time doesn’t exist in its local time zone. Check daylight saving time.");
+      return;
+    }
     if (startAt && endAt && endAt < startAt) {
       setError("The end time can't be before the start.");
       return;
@@ -123,6 +161,14 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
       notes: fields.notes.trim() || null,
       metadata,
     };
+    if (!isEdit && !confirmed) {
+      const keys = new Set(bookingKeys(payload));
+      const match = [...(store.bundle?.reservations ?? []), ...store.privateReservations].find(r => bookingKeys(r).some(key => keys.has(key)));
+      if (match) {
+        setDuplicate(match.title);
+        return;
+      }
+    }
     setSaving(true);
     try {
       if (isEdit && reservation) {
@@ -244,7 +290,15 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
             <input type="datetime-local" value={fields.endAt} onChange={(event) => patchField("endAt", event.target.value)} />
           </label>
         </div>
-        <p className="field__hint">Times use the trip's timezone: {timeZone}.</p>
+        <div className="field-row">
+          {(["departureZone", "arrivalZone"] as const).map(key => (
+            <label key={key} className="field">
+              <span className="field__label">{key === "departureZone" ? "Start time zone" : "End time zone"}</span>
+              <input placeholder={key === "departureZone" ? detected.departure : detected.arrival} list={`zones-${formId}`} value={fields[key]} onChange={e => patchField(key, e.target.value)} />
+            </label>
+          ))}
+          <datalist id={`zones-${formId}`}>{timezoneOptions().map(zone => <option key={zone} value={zone} />)}</datalist>
+        </div>
 
         <div className="field-row">
           <label className="field">
@@ -259,7 +313,7 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
 
         <div className="field-row">
           <label className="field">
-            <span className="field__label">Cost</span>
+            <span className="field__label">Planned cost</span>
             <input inputMode="decimal" value={fields.cost} onChange={(event) => patchField("cost", event.target.value)} placeholder="0" />
           </label>
           <label className="field field--currency">
@@ -271,9 +325,19 @@ export function ReservationDialog({ open, onClose, store, reservation = null, sa
         </div>
 
         <label className="field">
-          <span className="field__label">Notes</span>
-          <textarea rows={3} value={fields.notes} onChange={(event) => patchField("notes", event.target.value)} placeholder="Check-in time, baggage, seat…" />
+          <span className="field__label">Important note · shown on the ticket</span>
+          <input maxLength={180} value={fields.important} onChange={e => patchField("important", e.target.value)} placeholder="Seat 14C · Check in at Terminal 2" />
         </label>
+        <details className="record-details">
+          <summary>Other notes</summary>
+          <textarea aria-label="Other notes" rows={4} value={fields.notes} onChange={e => patchField("notes", e.target.value)} />
+        </details>
+        {duplicate && (
+          <label className="notice notice--warning" role="alert">
+            <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+            Possible duplicate of “{duplicate}”. Add another booking anyway.
+          </label>
+        )}
 
         {!isEdit && !store.isGuest && (
           <label className="check-row check-row--privacy">

@@ -15,7 +15,7 @@ JSON it always did.
   editor, viewer is read-only, and a missing trip and a foreign trip both
   answer `404`.
 - Idempotency keys for POST (never for `/v1/device/*`, whose responses carry
-  tokens), bounded request bodies (1 MB JSON, 10 MB upload, 2 MiB per tool
+  tokens), bounded request bodies (1 MB JSON, 10 MB upload, 7 MB per tool
   call; a declared size over the limit is refused before reading and the body
   is cut off while streaming), rate limits for invite email, uploads, URL
   fetches and device-code reviews.
@@ -99,7 +99,7 @@ loaded trip list and bundle across its steps (reloading the bundle only after
 a write). A 10-step `apply` uses about 33 queries; inserting a day into a
 20-day trip about 7.
 
-Inline files (`content_base64`) are at most 1 MiB decoded, and `files_get`
+Inline files (`content_base64`) are at most 5 MB decoded, and `files_get`
 returns image content only for images up to 1 MiB (larger ones as the signed
 link). Larger files go by `url` (public https, up to 10 MB, capped while
 streaming) or by path through the CLI.
@@ -128,6 +128,15 @@ Every refresh (cron or on demand) diffs the old and new payload and writes
 `flight_events` (two refreshes that see the same change record it once);
 events older than 30 days are deleted. A booking whose `metadata` is not JSON
 cannot break the cron's query.
+
+## Shared booking costs
+
+Apply `0009_trip_costs.sql` before deploying the matching API. It adds trip
+references and travelers, payment and ticket fields, and an optional link
+to a shared booking. Old expenses keep their existing amounts and payer.
+A flight is stored as transport with a flights subcategory so existing iOS
+clients can still decode it. The website and CLI read the subcategory.
+See [the CLI examples](../cli/README.md) for the payment and credit rules.
 
 ## Local development
 

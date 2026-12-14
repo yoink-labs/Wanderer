@@ -3,9 +3,6 @@ import type { WandererApi } from "../lib/api";
 import { isUnsupported, requestFeature, useCapability } from "../lib/capabilities";
 import type { Attachment, AttachmentLinks, AttachmentPatch, Bundle } from "../types";
 
-/** Types a browser shows in a tab. The Worker serves everything else (and HEIC) as a download. */
-const VIEWABLE_IN_TAB = new Set(["application/pdf", "image/jpeg", "image/png", "image/gif", "image/webp"]);
-
 /** The Worker's upload cap (UPLOAD_LIMIT_BYTES in worker/src/index.ts). */
 export const UPLOAD_LIMIT_BYTES = 10_000_000;
 
@@ -19,7 +16,7 @@ export interface TripFiles {
   uploadFile: (file: File, links?: AttachmentLinks, options?: { reload?: boolean }) => Promise<Attachment>;
   updateFile: (id: string, patch: AttachmentPatch) => Promise<void>;
   deleteFile: (id: string) => Promise<void>;
-  openFile: (id: string) => Promise<void>;
+  readFile: (id: string, signal: AbortSignal) => Promise<Blob>;
   reloadFiles: () => Promise<void>;
 }
 
@@ -90,39 +87,18 @@ export function useTripFiles({
     [afterMutation, api, ensureWritable, requireFiles, tripId],
   );
 
-  const openFile = useCallback(
-    async (id: string) => {
-      if (isGuest) throw new Error("Files need an account.");
-      const mime = files.find((file) => file.id === id)?.mime_type?.split(";")[0].trim().toLowerCase() ?? "";
-      if (!VIEWABLE_IN_TAB.has(mime)) {
-        // A download: navigating this tab saves the file and leaves the page
-        // in place, and no blank tab is left behind.
-        const { url } = await api.attachmentUrl(tripId, id);
-        window.location.assign(url);
-        return;
-      }
-      // Open the tab before the request so popup blockers treat it as the click's window.
-      const opened = window.open("", "_blank");
-      try {
-        const { url } = await api.attachmentUrl(tripId, id);
-        if (opened) {
-          opened.opener = null;
-          opened.location.href = url;
-        } else {
-          window.location.assign(url);
-        }
-      } catch (caught) {
-        opened?.close();
-        throw caught;
-      }
-    },
-    [api, files, isGuest, tripId],
-  );
+  const readFile = useCallback(async (id: string, signal: AbortSignal) => {
+    requireFiles();
+    const { url } = await api.attachmentUrl(tripId, id);
+    const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
+    if (!response.ok) throw new Error("Couldn't read this file.");
+    return response.blob();
+  }, [api, requireFiles, tripId]);
 
   const reloadFiles = useCallback(async () => {
     if (isGuest) return;
     await afterMutation();
   }, [afterMutation, isGuest]);
 
-  return { filesAvailable, files, uploadFile, updateFile, deleteFile, openFile, reloadFiles };
+  return { filesAvailable, files, uploadFile, updateFile, deleteFile, readFile, reloadFiles };
 }

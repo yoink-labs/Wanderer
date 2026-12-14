@@ -1,4 +1,5 @@
-import { ExternalLink, FileText, FolderOpen, Image as ImageIcon, Link2, Pencil, Trash2 } from "lucide-react";
+import { PreviewButton } from "./FilePreview";
+import { FileText, FolderOpen, Image as ImageIcon, Link2, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useSession } from "../auth/session";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
@@ -144,19 +145,10 @@ export function FilesView({ store }: { store: TripStore }) {
                       <Link2 size={12} aria-hidden="true" />
                       {links.length ? links.join(" · ") : "Not linked"}
                     </small>
-                    {file.note && <small>{file.note}</small>}
                   </span>
                   <span className="status-chip status-chip--past file-row__kind">{kindLabel(file.kind)}</span>
                   <span className="file-row__actions">
-                    <button
-                      type="button"
-                      className="icon-button icon-button--quiet"
-                      onClick={() => void store.openFile(file.id).catch((caught) => toast(caught instanceof Error ? caught.message : "Couldn't open this file.", "error"))}
-                      aria-label={`Open ${file.name}`}
-                      title="Open"
-                    >
-                      <ExternalLink size={15} />
-                    </button>
+                    <PreviewButton file={file} store={store} />
                     {canEditFiles && (
                       <button
                         type="button"

@@ -210,6 +210,7 @@ export function makeGuestReservation(tripId: string, values: Partial<Reservation
 
 export function makeGuestExpense(tripId: string, values: Partial<Expense>, splits: Bundle["expense_splits"] = []): Expense {
   return {
+    ...values,
     id: makeId(),
     trip_id: tripId,
     title: values.title ?? "Expense",
@@ -271,6 +272,7 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
     try {
       const created = await api.createTrip({
         title: bundle.trip.title,
+        ledgerly_id: bundle.trip.ledgerly_id, travelers: bundle.trip.travelers,
         destination: bundle.trip.destination ?? "",
         start_date: bundle.trip.start_date ?? "",
         end_date: bundle.trip.end_date ?? "",
@@ -309,8 +311,9 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
         }
       }
 
+      const bookingIds = new Map<string, string>();
       for (const reservation of bundle.reservations) {
-        await api.addReservation(created.id, {
+        const booking = await api.addReservation(created.id, {
           type: reservation.type,
           title: reservation.title,
           provider: reservation.provider,
@@ -324,6 +327,7 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
           notes: reservation.notes,
           metadata: (reservation.metadata ?? {}) as Record<string, unknown>,
         });
+        bookingIds.set(reservation.id, booking.id);
       }
 
       for (const expense of bundle.expenses) {
@@ -333,6 +337,10 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
         }));
         await api.addExpense(created.id, {
           title: expense.title,
+          external_payer: expense.external_payer, card_label: expense.card_label, reimbursement: expense.reimbursement,
+          passenger: expense.passenger, ticket_number: expense.ticket_number, exchanged_ticket_number: expense.exchanged_ticket_number,
+          credit_reference: expense.credit_reference, credit_issued: expense.credit_issued, credit_applied: expense.credit_applied,
+          reservation_id: expense.reservation_id ? bookingIds.get(expense.reservation_id) : undefined,
           amount: expense.amount,
           currency: expense.currency,
           category: expense.category,

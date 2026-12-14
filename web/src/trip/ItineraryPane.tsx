@@ -34,7 +34,8 @@ import { distanceKm } from "../lib/route";
 import { googleMapsUrl } from "../lib/exports";
 import { categoryLabels, money, summaryName } from "../lib/format";
 import type { Place, Reservation, TripDay } from "../types";
-import { flightsForReservation, type TripStore } from "./useTripStore";
+import { bookingZones } from "../../../worker/shared/bookingZones";
+import { flightsForReservation, reservationDateKey, type TripStore } from "./useTripStore";
 
 interface ItineraryPaneProps {
   store: TripStore;
@@ -198,15 +199,10 @@ export function ItineraryPane({
           (reservation) =>
             reservation.type !== "lodging" &&
             reservation.start_at &&
-            dateKeyInZone(
-              reservation.start_at,
-              String(reservation.metadata?.departure_timezone || timezone),
-            ) === day.date,
+            reservationDateKey(reservation, timezone) === day.date,
         );
         const events = store.reservations.flatMap((reservation) => {
-          const zone = String(
-            reservation.metadata?.arrival_timezone || timezone,
-          );
+          const zone = bookingZones(reservation, timezone).arrival;
           const items: Array<{
             key: string;
             label: string;
@@ -214,14 +210,14 @@ export function ItineraryPane({
             reservation: Reservation;
           }> = [];
           if (reservation.type === "lodging") {
-            if (dateKeyInZone(reservation.start_at, timezone) === day.date)
+            if (reservationDateKey(reservation, timezone) === day.date)
               items.push({
                 key: reservation.id + "in",
                 label: "Check in",
                 time: reservation.start_at,
                 reservation,
               });
-            if (dateKeyInZone(reservation.end_at, timezone) === day.date)
+            if (dateKeyInZone(reservation.end_at, zone) === day.date)
               items.push({
                 key: reservation.id + "out",
                 label: "Check out",
@@ -231,8 +227,8 @@ export function ItineraryPane({
             if (
               reservation.start_at &&
               reservation.end_at &&
-              dateKeyInZone(reservation.start_at, timezone)! < day.date! &&
-              dateKeyInZone(reservation.end_at, timezone)! > day.date!
+              reservationDateKey(reservation, timezone)! < day.date! &&
+              dateKeyInZone(reservation.end_at, zone)! > day.date!
             )
               items.push({
                 key: reservation.id + "stay",
@@ -243,10 +239,7 @@ export function ItineraryPane({
           } else if (
             reservation.type === "flight" &&
             dateKeyInZone(reservation.end_at, zone) === day.date &&
-            dateKeyInZone(
-              reservation.start_at,
-              String(reservation.metadata?.departure_timezone || timezone),
-            ) !== day.date
+            reservationDateKey(reservation, timezone) !== day.date
           )
             items.push({
               key: reservation.id + "arrival",
@@ -378,7 +371,7 @@ export function ItineraryPane({
                               {event.label} · {event.reservation.title}
                             </strong>
                             {event.time
-                              ? timeRangeInZone(event.time, null, timezone)
+                              ? timeRangeInZone(event.time, null, bookingZones(event.reservation, timezone)[event.time === event.reservation.start_at ? "departure" : "arrival"])
                               : event.reservation.start_location}
                           </span>
                         </button>
@@ -953,14 +946,7 @@ function BookingRow({
 }) {
   const lookup = flightsForReservation(store.flights, reservation.id);
   const flight = lookup?.flight;
-  const timeZone = String(
-    reservation.metadata?.departure_timezone ||
-      store.bundle?.trip.timezone ||
-      "UTC",
-  );
-  const arrivalZone = String(
-    reservation.metadata?.arrival_timezone || timeZone,
-  );
+  const { departure: timeZone, arrival: arrivalZone } = bookingZones(reservation, store.bundle?.trip.timezone ?? "UTC");
   const time = reservation.start_at
     ? [
         timeRangeInZone(reservation.start_at, null, timeZone),
@@ -1074,6 +1060,7 @@ function BookingRow({
             </>
           )}
         </div>
+        {typeof reservation.metadata?.important_note === "string" && <p className="ticket-highlight">{reservation.metadata.important_note}</p>}
         <div className="booking-row__route">
           {reservation.start_location && (
             <span>{reservation.start_location}</span>

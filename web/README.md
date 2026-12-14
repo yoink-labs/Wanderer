@@ -23,13 +23,38 @@ additional fields and keep using the same records and endpoints.
 Stack: Vite, React, TypeScript, React Router, Clerk, Leaflet with
 OpenStreetMap tiles. No Tailwind, no UI kit — one CSS token sheet.
 
+## Bookings, budget and files
+
+Bookings, Budget and Files use the full workspace. Recognized IATA codes
+supply flight time zones offline. Each endpoint can be overridden. Other
+locations default to the trip zone. Only the important note is shown on
+the ticket. Open Details for routine notes and linked payments.
+
+A shared booking contributes its planned cost until a payment is linked.
+Choose Record payment on the booking, or expand an existing expense in
+Budget, select Edit expense and choose the booking. All linked payments
+replace the estimate, even for a partial payment. For an exchange, enter
+the new cash charge and record any eCredit separately. The original
+payment stays in the ledger.
+
+Use Someone else for a sponsor. Add travelers without accounts and a
+Ledgerly ID in trip settings. Neither grants access. A pending reimbursement
+remains out of pocket until marked reimbursed. Both reimbursement states
+and external payments are excluded from group settlement. The web budget
+flags amounts it excludes in other currencies.
+
+The eye button opens PDFs, common images, email text, plain text and
+calendar files in the workspace. The original file can be downloaded
+from the preview. Uploads support up to 10 MB. For Gmail and Drive
+imports, see [Google receipts](../cli/README.md#google-receipts).
+
 ## Run locally
 
 ```bash
 cd worker
 npm install
 npx wrangler d1 migrations apply wanderer --local
-npx wrangler dev --ip 127.0.0.1 --port 8787 \
+npx wrangler dev --ip 127.0.0.1 --port 8787 --infer-origin-from-routes=false \
   --var ENVIRONMENT:test --var ALLOW_TEST_AUTH:true
 ```
 

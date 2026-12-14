@@ -1,7 +1,7 @@
 import { CloudCheck, ListTodo, UserRound } from "lucide-react";
-import { dateKeyInZone, fmtDate } from "../lib/dates";
+import { fmtDate } from "../lib/dates";
 import type { Place, Reservation, TripDay } from "../types";
-import type { TripStore } from "./useTripStore";
+import { reservationDateKey, type TripStore } from "./useTripStore";
 
 interface DayRailProps {
   store: TripStore;
@@ -34,7 +34,7 @@ export function DayRail({ store, days, places, reservations, selectedDayId, onSe
           const dayPlaces = places.filter((place) => place.day_id === day.id);
           const dayBookings = reservations.filter((reservation) => {
             if (!reservation.start_at || !day.date) return false;
-            return dateKeyInZone(reservation.start_at, store.bundle?.trip.timezone ?? "UTC") === day.date;
+            return reservationDateKey(reservation, store.bundle?.trip.timezone ?? "UTC") === day.date;
           });
           const selected = selectedDayId === day.id;
           return (

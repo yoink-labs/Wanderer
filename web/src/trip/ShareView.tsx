@@ -15,6 +15,7 @@ export function ShareView({ store }: { store: TripStore }) {
   const { toast } = useToast();
   const trip = store.bundle?.trip;
   const members = store.bundle?.members ?? [];
+  const guests = trip?.travelers ?? [];
   const [token, setToken] = useState(trip?.share_token ?? null);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [invitesError, setInvitesError] = useState<string | null>(null);
@@ -262,7 +263,7 @@ export function ShareView({ store }: { store: TripStore }) {
           <div className="section-heading section-heading--compact">
             <div>
               <h2 id="members-heading">On this trip</h2>
-              <p className="quiet-note">{members.length} {members.length === 1 ? "person" : "people"}</p>
+              <p className="quiet-note">{members.length + guests.length} {members.length + guests.length === 1 ? "person" : "people"}</p>
             </div>
             <UserPlus size={17} />
           </div>
@@ -270,6 +271,7 @@ export function ShareView({ store }: { store: TripStore }) {
             {members.map((member) => (
               <MemberRow key={member.user_id} member={member} isYou={member.user_id === store.currentUserId} />
             ))}
+            {guests.map(name => <p key={name}>{name} · No account</p>)}
           </div>
           <div className="members-card__note">
             <Users size={16} />

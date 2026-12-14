@@ -128,3 +128,11 @@ export async function readJson<T = Record<string, unknown>>(
     throw new ApiError(400, "invalid_json", "The request body is not valid JSON.");
   }
 }
+
+export function optionalText(value: unknown, field: string, max: number): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || value.length > max) {
+    throw new ApiError(400, "invalid_value", `"${field}" must be text up to ${max} characters.`);
+  }
+  return value;
+}

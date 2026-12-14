@@ -1,6 +1,6 @@
 export type PlaceCategory = "sight" | "food" | "lodging" | "activity" | "transport" | "shopping" | "note";
 export type ReservationType = "flight" | "lodging" | "car" | "restaurant" | "train" | "other";
-export type ExpenseCategory = "food" | "lodging" | "transport" | "activities" | "shopping" | "other";
+export type ExpenseCategory = "flights" | "food" | "lodging" | "transport" | "activities" | "shopping" | "other";
 export type SplitMode = "equal" | "exact" | "percent" | "shares";
 export type TripRole = "owner" | "editor" | "viewer";
 
@@ -14,7 +14,12 @@ export interface Profile {
   units: string;
 }
 
-export interface Trip {
+interface TripReferences {
+  ledgerly_id?: string | null;
+  travelers?: string[];
+}
+
+export interface Trip extends TripReferences {
   id: string;
   owner_id: string;
   title: string;
@@ -101,7 +106,21 @@ export interface Reservation {
   _overridden?: boolean;
 }
 
-export interface Expense {
+export interface PaymentDetails {
+  external_payer?: string | null;
+  card_label?: string | null;
+  reimbursement?: "none" | "pending" | "reimbursed";
+  reservation_id?: string | null;
+  passenger?: string | null;
+  ticket_number?: string | null;
+  exchanged_ticket_number?: string | null;
+  credit_reference?: string | null;
+  credit_applied?: number | null;
+  credit_issued?: number | null;
+}
+
+export interface Expense extends PaymentDetails {
+  subcategory?: "flights" | null;
   id: string;
   trip_id: string;
   title: string;
@@ -354,7 +373,7 @@ export interface GuidePlace {
   position: number;
 }
 
-export interface NewTripInput {
+export interface NewTripInput extends TripReferences {
   title: string;
   destination: string;
   start_date: string;
@@ -402,7 +421,7 @@ export interface ReservationInput {
   metadata?: Record<string, unknown>;
 }
 
-export interface ExpenseInput {
+export interface ExpenseInput extends PaymentDetails {
   title: string;
   amount: number;
   currency: string;

@@ -1,3 +1,4 @@
+import { bookingZones } from "../../../worker/shared/bookingZones";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "../auth/session";
 import { dateKeyInZone, isoFromZoned } from "../lib/dates";
@@ -204,7 +205,7 @@ export interface TripStore extends TripFiles {
   savePersonalVersion: (itemType: "place" | "reservation", itemId: string, data: Record<string, unknown>) => Promise<void>;
   restorePersonal: (itemType: "place" | "reservation", itemId: string) => Promise<void>;
   /** Resolves to the created expense for signed-in trips, null for guest plans. */
-  addExpense: (input: ExpenseInput) => Promise<Expense | null>;
+  saveExpense: (input: ExpenseInput, id?: string) => Promise<Expense | null>;
   deleteExpense: (id: string) => Promise<void>;
   addSettlement: (input: { from_user: string; to_user: string; amount: number; currency: string; settled_at?: string; note?: string | null }) => Promise<void>;
   addChecklistItem: (title: string) => Promise<void>;
@@ -398,7 +399,7 @@ export function useTripStore(tripId: string): TripStore {
       reservations.push({ ...privateReservation, _private: true });
     }
     const sortedPlaces = sortPlaces(places, bundle);
-    const sortedReservations = [...reservations].sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""));
+    const sortedReservations = reservations.sort((a, b) => (a.start_at ?? "").localeCompare(b.start_at ?? ""));
     return {
       places: sortedPlaces,
       reservations: sortedReservations,
@@ -691,6 +692,7 @@ export function useTripStore(tripId: string): TripStore {
       if (isGuest) {
         guestMutate((local) => {
           local.reservations = local.reservations.filter((item) => item.id !== reservation.id);
+          for (const e of local.expenses) if (e.reservation_id === reservation.id) e.reservation_id = null;
         });
         return;
       }
@@ -737,15 +739,19 @@ export function useTripStore(tripId: string): TripStore {
     [afterMutation, ensureWritable, isGuest, session.api, tripId],
   );
 
-  const addExpense = useCallback(
-    async (input: ExpenseInput) => {
+  const saveExpense = useCallback(
+    async (input: ExpenseInput, id?: string) => {
       ensureWritable();
       if (isGuest) {
         guestMutate((local) => {
-          const expense = makeGuestExpense(local.trip.id, input as Partial<Bundle["expenses"][number]>);
-          local.expenses.push(expense);
-          if (input.splits) {
-            for (const split of input.splits) {
+          const { splits, ...fields } = input;
+          const expense = id ? local.expenses.find(e => e.id === id) : makeGuestExpense(local.trip.id, fields);
+          if (!expense) throw new Error("This expense has been removed.");
+          if (id) Object.assign(expense, fields);
+          else local.expenses.push(expense);
+          if (splits) {
+            local.expense_splits = local.expense_splits.filter(s => s.expense_id !== expense.id);
+            for (const split of splits) {
               local.expense_splits.push({
                 id: crypto.randomUUID(),
                 trip_id: local.trip.id,
@@ -759,7 +765,7 @@ export function useTripStore(tripId: string): TripStore {
         });
         return null;
       }
-      const created = await session.api.addExpense(tripId, input);
+      const created = id ? await session.api.updateExpense(tripId, id, input) : await session.api.addExpense(tripId, input);
       await afterMutation();
       return created ?? null;
     },
@@ -897,7 +903,7 @@ export function useTripStore(tripId: string): TripStore {
     hidePersonal,
     savePersonalVersion,
     restorePersonal,
-    addExpense,
+    saveExpense,
     deleteExpense,
     addSettlement,
     addChecklistItem,
@@ -912,5 +918,5 @@ export function flightsForReservation(flights: FlightsEnvelope | null, reservati
 }
 
 export function reservationDateKey(reservation: Reservation, timeZone: string): string | null {
-  return dateKeyInZone(reservation.start_at, timeZone);
+  return dateKeyInZone(reservation.start_at, bookingZones(reservation, timeZone).departure);
 }

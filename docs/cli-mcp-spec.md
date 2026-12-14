@@ -84,8 +84,8 @@ tool on top of it.
    write (the Worker already replays them). `/v1/cli` and `/mcp` honour it.
 9. **Files without base64 limits.** Local callers pass a path; the CLI/bridge
    uploads through the REST attachment route and passes the attachment id.
-   Remote MCP callers may send `content_base64` (<= 1 MiB decoded, so decoding
-   fits the Worker's CPU budget; a tool call is at most 2 MiB) or a public
+   Remote MCP callers may send `content_base64` (up to 5 MB decoded,
+   with a 7 MB request limit) or a public
    `https` `url` the Worker fetches (10 MB cap enforced while streaming,
    content-type allowlist, no private/loopback hosts, rate-limited like
    uploads). `files_get` returns image content for images up to 1 MiB and the
@@ -195,7 +195,7 @@ REST changes:
 - `GET /v1/agenda?days=14&trip=ID` -> time-ordered upcoming items across the
   user's trips: flights (with live status when cached), check-ins/outs,
   other reservations, timed stops; each with `trip_id`, `trip_title`,
-  local time in the trip timezone and UTC.
+  local time at the booking endpoint (trip zone for stops) and UTC.
 
 ## 5. Flights and "keep me up to date" (free)
 
@@ -243,8 +243,11 @@ alerts are out of scope here; note them in the README as follow-ups.
 Names use underscores; the CLI spells them with spaces
 (`reservations_add` -> `wanderer reservations add`). `R` read-only,
 `D` destructive (preview, then `yes` + `revision`). All writes take `dry_run`.
-Times accept `2026-12-20T14:30` (trip timezone) or a full ISO instant; results
-carry both `*_at` (UTC) and `*_local`.
+Times accept `2026-12-20T14:30` or a full ISO instant. Local booking times use
+the explicit endpoint zone, the inferred flight airport zone, then the trip
+zone. Other times use the trip zone. Results carry both `*_at` (UTC) and
+`*_local`. Use `allow_duplicate` when intentionally adding another copy
+with `reservations_add` or `flights_track`.
 
 | Area | Tools |
 | --- | --- |

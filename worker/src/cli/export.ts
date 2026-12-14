@@ -1,6 +1,7 @@
+import { bookingZones } from "../../shared/bookingZones";
 /** trips_export: the trip bundle as json, an ics calendar, or a markdown itinerary. */
 import { toLocal } from "../time";
-import { dayNo, tz, type Bundle } from "./shared";
+import { dayNo, meta, tz, type Bundle } from "./shared";
 
 function icsText(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
@@ -23,14 +24,14 @@ export function exportTrip(b: Bundle, format: string) {
       if (notes) lines.push(`DESCRIPTION:${icsText(notes)}`);
       lines.push("END:VEVENT");
     };
-    for (const r of b.reservations) if (r.start_at) event(r.id, r.title, r.start_at, r.end_at, r.start_location, r.notes);
+    for (const r of b.reservations) if (r.start_at) event(r.id, r.title, r.start_at, r.end_at, r.start_location, meta(r).important_note);
     for (const p of b.places) if (p.start_time) event(p.id, p.name, p.start_time, p.end_time, p.address, p.notes);
     lines.push("END:VCALENDAR");
     return { filename: `${slug}.ics`, mime_type: "text/calendar", content: lines.join("\r\n") + "\r\n" };
   }
   const zone = tz(b);
   const out: string[] = [`# ${b.trip.title}`, ""];
-  const facts = [b.trip.destination, b.trip.start_date && `${b.trip.start_date} → ${b.trip.end_date ?? "?"}`, `times in ${zone}`].filter(Boolean);
+  const facts = [b.trip.destination, b.trip.start_date && `${b.trip.start_date} → ${b.trip.end_date ?? "?"}`, `stop times in ${zone}`].filter(Boolean);
   out.push(facts.join(" · "), "");
   if (b.trip.notes) out.push(b.trip.notes, "");
   for (const d of b.days) {
@@ -47,7 +48,9 @@ export function exportTrip(b: Bundle, format: string) {
   if (b.reservations.length) {
     out.push("## Bookings", "");
     for (const r of b.reservations) {
-      out.push(`- **${r.title}** (${r.type})${r.start_at ? ` ${toLocal(r.start_at, zone)?.replace("T", " ")}` : ""}${r.confirmation_code ? ` · ${r.confirmation_code}` : ""}`);
+      const { departure } = bookingZones(r, zone);
+      const important = meta(r).important_note;
+      out.push(`- **${r.title}** (${r.type})${r.start_at ? ` ${toLocal(r.start_at, departure)?.replace("T", " ")} ${departure}` : ""}${r.confirmation_code ? ` · ${r.confirmation_code}` : ""}${important ? ` · ${important}` : ""}`);
     }
     out.push("");
   }

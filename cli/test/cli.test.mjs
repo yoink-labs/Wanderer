@@ -164,8 +164,10 @@ test('--yes on a destructive tool confirms against the preview revision; ambigui
 });
 
 test('documents import previews without uploading, then uploads with --yes', async t => {
+  let alreadyImported = false;
   const { requests, env } = await fakeServer(t, ({ url, json }) => {
     if (url === '/v1/cli' && json.name === 'trips_show') return [200, { id: 'trip-9' }];
+    if (json?.arguments?.dry_run) return [200, { dry_run: true, result: { would_create: alreadyImported ? [] : json.arguments.items } }];
     if (url.endsWith('/attachments')) return [201, { id: 'att-9', name: 'trip.ics' }];
     return [200, json.arguments.yes ? { created: [{ id: 'r1' }], skipped: [] } : { preview: true, would_create: json.arguments.items }];
   });
@@ -176,6 +178,11 @@ test('documents import previews without uploading, then uploads with --yes', asy
   const done = JSON.parse((await run(['documents', 'import', fixture('trip.ics'), '--trip', 'Spain', '--yes', '--json'], { env })).stdout);
   assert.deepEqual(done.created, [{ id: 'r1' }]);
   assert.deepEqual(requests.at(-1).json.arguments.file, { attachment_id: 'att-9' });
+  alreadyImported = true;
+  const repeat = await run(['documents', 'import', fixture('trip.ics'), '--trip', 'Spain', '--yes', '--json'], { env });
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.equal(requests.filter(r => r.url.endsWith('/attachments')).length, 1, 'a duplicate must not upload another copy');
+  assert.equal(requests.at(-1).json.arguments.file, undefined);
 });
 
 test('login --token-stdin saves a verified token without it touching argv', async t => {
@@ -253,4 +260,33 @@ test('the npm package ships every module the CLI imports, at the released versio
   }
   for (const file of ['bin/wanderer', 'wanderer.mjs', 'release/version.json', 'install.sh', 'README.md']) assert.ok(files.includes(file), file);
   assert.ok(!files.some(f => f.startsWith('test/')), 'tests stay out of the package');
+});
+
+test('local Google sources attach bytes and keep access opt-in for MCP', async t => {
+  const { googleFile } = await import('../lib/googleFiles.mjs');
+  const { requests, env, dir } = await fakeServer(t, ({ url, json }) => {
+    if (json?.name === 'trips_show') return [200, { id: 't' }];
+    return url.endsWith('/attachments') ? [201, { id: 'file' }] : [200, { ok: true }];
+  });
+  await writeFile(join(dir, 'gws'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const params = JSON.parse(args[args.indexOf('--params') + 1]);
+if (params.format === 'raw') console.log(JSON.stringify({raw: Buffer.from('Subject: Test').toString('base64url')}));
+else if (params.alt === 'media') require('node:fs').writeFileSync(args[args.indexOf('--output') + 1], '%PDF');
+else if (params.messageId) console.log(JSON.stringify({data: 'JVBERg'}));
+else console.log(JSON.stringify({name: 'receipt.pdf', size: '4', mimeType: 'application/pdf'}));`, { mode: 0o700 });
+  const googleEnv = { ...env, TMPDIR: dir, PATH: dir + ':' + process.env.PATH };
+  const privateBooking = await run(['reservations', 'add', '--trip', 'T', '--title', 'Private', '--private', '--file', 'gmail:msg1'], { env: googleEnv });
+  assert.match(privateBooking.stderr, /shared bookings only/);
+  assert.equal(requests.length, 0, 'a private booking must never upload a file to the trip');
+  const args = ['receipts', 'add', '--trip', 'T', '--expense', 'X', '--file', 'drive:doc1', '--file', 'gmail:msg1',
+    '--file', '{"path":"gmail:msg1:att","name":"ticket.pdf"}'];
+  const result = await run(args, { env: googleEnv });
+  assert.equal(result.status, 0, result.stderr);
+  const uploads = requests.filter(r => r.url.endsWith('/attachments'));
+  assert.deepEqual(uploads.map(r => [r.headers['x-file-name'], r.bytes]).sort(), [['message.eml', 13], ['receipt.pdf', 4], ['ticket.pdf', 4]]);
+  assert.deepEqual(requests.at(-1).json.arguments.files, Array(3).fill({ attachment_id: 'file' }));
+  if (process.env.WANDERER_MCP_GOOGLE_FILES !== '1') {
+    await assert.rejects(googleFile('gmail:msg1', '', 100, { trusted: false, preview: true }), /disabled/);
+  }
 });

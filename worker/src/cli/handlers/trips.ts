@@ -1,7 +1,8 @@
 /** Trips and what hangs directly off them: days, lists, checklist and notes. */
+import { tripCosts } from "../../../shared/tripCosts";
 import { shareBase } from "../../http";
 import { exportTrip } from "../export";
-import { nets, round, simplify } from "../money";
+import { nets, simplify } from "../money";
 import { pick } from "../resolve";
 import {
   allPlaces,
@@ -36,7 +37,7 @@ export const tripHandlers: Record<string, Handler> = {
       })
       .sort((x, y) => String(x.start_date ?? "9999").localeCompare(String(y.start_date ?? "9999")))
       .map((t) => defined({
-        id: t.id, title: t.title, destination: t.destination ?? undefined, start_date: t.start_date, end_date: t.end_date,
+        id: t.id, ledgerly_id: t.ledgerly_id ?? undefined, title: t.title, destination: t.destination ?? undefined, start_date: t.start_date, end_date: t.end_date,
         timezone: t.timezone, currency: t.currency, stops: t.place_count, owner: t.owner_id === ctx.user.id,
       }));
   },
@@ -54,9 +55,9 @@ export const tripHandlers: Record<string, Handler> = {
     const flights = await tripFlights(ctx, b);
     const places = allPlaces(b);
     const net = nets(b);
-    const spent = round(b.expenses.reduce((sum, e) => sum + Number(e.amount), 0));
+    const costs = tripCosts(b.expenses, b.reservations, ctx.user.id, b.trip.currency);
     return {
-      trip: defined({ id: b.trip.id, title: b.trip.title, destination: b.trip.destination, start_date: b.trip.start_date, end_date: b.trip.end_date, timezone: tz(b), currency: b.trip.currency, budget: b.trip.budget ?? undefined, notes: b.trip.notes || undefined }),
+      trip: defined({ id: b.trip.id, ledgerly_id: b.trip.ledgerly_id ?? undefined, travelers: b.trip.travelers, title: b.trip.title, destination: b.trip.destination, start_date: b.trip.start_date, end_date: b.trip.end_date, timezone: tz(b), currency: b.trip.currency, budget: b.trip.budget ?? undefined, notes: b.trip.notes || undefined }),
       you: { user_id: ctx.user.id, role: b.members.find((m) => m.user_id === ctx.user.id)?.role ?? "owner" },
       members: b.members.map((m) => ({ user_id: m.user_id, name: m.display_name ?? m.email, email: m.email, role: m.role })),
       days: b.days.map((d) => defined({
@@ -68,14 +69,15 @@ export const tripHandlers: Record<string, Handler> = {
       reservations: allReservations(b).map((r) => {
         const live = flights.flights?.[r.id]?.flight;
         return defined({
-          ...reservationView(b, r),
+          ...reservationView(b, r, true),
           files: b.attachments.filter((f) => f.reservation_id === r.id).map((f) => ({ id: f.id, name: f.name, kind: f.kind })),
           flight_status: live ? { status: live.status_label, departure: live.departure, arrival: live.arrival } : undefined,
         });
       }),
       money: {
         currency: b.trip.currency,
-        spent,
+        ...costs,
+        spent: costs.actual,
         budget: b.trip.budget ?? null,
         expenses: b.expenses.length,
         balances: net.map((n) => ({ ...n, name: memberName(b, n.user_id, ctx.user.id) })),
@@ -88,12 +90,14 @@ export const tripHandlers: Record<string, Handler> = {
   },
   trips_create: (ctx, a) =>
     ctx.write("POST", "/v1/trips", defined({
+      ledgerly_id: clear(a.ledgerly_id), travelers: a.travelers,
       title: a.title, destination: a.destination, start_date: a.start, end_date: a.end, currency: a.currency?.toUpperCase(),
       timezone: assertTimeZone(a.timezone), notes: a.notes, budget: a.budget,
     })),
   async trips_update(ctx, a) {
     const b = await ctx.bundle();
     const body = defined({
+      ledgerly_id: clear(a.ledgerly_id), travelers: a.travelers,
       title: a.title, destination: clear(a.destination), currency: a.currency?.toUpperCase(), timezone: assertTimeZone(a.timezone), notes: clear(a.notes),
       budget: a.budget === undefined ? undefined : a.budget === 0 ? null : a.budget,
       // Days follow the dates only when both are sent.
