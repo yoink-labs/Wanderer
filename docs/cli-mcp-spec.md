@@ -90,6 +90,10 @@ tool on top of it.
    content-type allowlist, no private/loopback hosts, rate-limited like
    uploads). `files_get` returns image content for images up to 1 MiB and the
    signed link for anything larger.
+   `trips_update.cover` accepts exactly one of `url`, `content_base64`,
+   `attachment_id` (exact ID on this trip), or local `path`. Local covers go
+   inline (5 MB) to avoid creating an attachment. The Worker publishes an
+   independent public copy and returns the updated trip with `cover_url`.
 10. **Typed results.** Each tool declares `outputSchema` where practical and
     returns `structuredContent` plus a text block. `files_get` returns image
     content for images, a signed URL for everything else.

@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { serverTools } from "../../cli/lib/catalog.mjs";
 import { missingHandlers } from "../src/cli/operations";
-import { call, createTrip, json, login, token } from "./helpers";
+import { addMember, call, createTrip, json, login, seedProfile, token } from "./helpers";
 
 function tool(bearer: string, name: string, args: object = {}, headers: Record<string, string> = {}) {
   return call("POST", "/v1/cli", { token: bearer, body: { name, arguments: args }, headers });
@@ -229,6 +229,73 @@ describe("tools", () => {
     expect(files).toEqual([expect.objectContaining({ name: "booking.pdf", kind: "confirmation" })]);
     expect((await tool(wnd, "files_add", { trip: trip.id, file: { path: "/tmp/x.pdf" } })).status).toBe(400);
     expect((await tool(wnd, "files_add", { trip: trip.id, file: { url: "https://127.0.0.1/x.pdf" } })).status).toBe(400);
+  });
+
+  it("publishes an independent cover from an upload, a trip file or a public URL", async () => {
+    const { id: trip } = await createTrip("cover_owner");
+    const wnd = await login("cover_owner");
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    const image = { content_base64: png, name: "Terranea.png" };
+    const mcp = await json(await call("POST", "/mcp", {
+      token: wnd, headers: { accept: "application/json, text/event-stream" },
+      body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "trips_update", arguments: { trip, cover: image, title: "Terranea" } } },
+    }));
+    const updated = mcp.result.structuredContent;
+    expect(updated.title).toBe("Terranea");
+    expect(updated.cover_url).toContain(`/media/public/covers/${trip}/`);
+    expect(await run(wnd, "files_list", { trip })).toHaveLength(0);
+
+    const file = await run(wnd, "files_add", { trip, file: image });
+    const copy = await run(wnd, "trips_update", { trip, cover: { attachment_id: file.id } });
+    expect(copy.cover_url).not.toBe(updated.cover_url);
+    expect((await call("DELETE", `/v1/trips/${trip}/attachments/${file.id}`, { token: wnd })).ok).toBe(true);
+    const publicImage = await call("GET", new URL(copy.cover_url).pathname, { token: null });
+    expect(publicImage.headers.get("content-type")).toBe("image/png");
+    expect(btoa(String.fromCharCode(...new Uint8Array(await publicImage.arrayBuffer())))).toBe(png);
+
+    const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+    const fetchImage = vi.fn(async () => new Response(bytes, { headers: { "content-type": "image/png" } }));
+    vi.stubGlobal("fetch", fetchImage);
+    try {
+      const cover = { url: "https://images.example/terranea.png" };
+      const dry = await run(wnd, "trips_update", { trip, cover, dry_run: true });
+      expect(dry.requests).toHaveLength(1);
+      expect(fetchImage).not.toHaveBeenCalled();
+      expect((await run(wnd, "trips_show", { trip })).cover_url).toBe(copy.cover_url);
+      const remote = await run(wnd, "trips_update", { trip, cover });
+      expect(fetchImage).toHaveBeenCalledOnce();
+      expect(remote.cover_url).toContain(`/media/public/covers/${trip}/`);
+      expect(remote.cover_url).not.toBe(copy.cover_url);
+      expect((await run(wnd, "trips_show", { trip })).cover_url).toBe(remote.cover_url);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects unsafe covers before publishing or applying accompanying edits", async () => {
+    const { id: trip, title } = await createTrip("cover_checks");
+    const wnd = await login("cover_checks");
+    const other = await createTrip("cover_checks");
+    const file = await json(await upload(other.id, "cover_checks", "private.png", { "content-type": "image/png" }));
+    const cover = { url: "https://images.example/photo.jpg" };
+    await addMember(trip, await seedProfile("cover_viewer"), "viewer");
+    const fetchImage = vi.fn(async () => new Response("bad", { headers: { "content-type": "image/jpeg" } }));
+    vi.stubGlobal("fetch", fetchImage);
+    try {
+      const update = (source: object, bearer = wnd) => tool(bearer, "trips_update", { trip, title: "Changed", cover: source });
+      expect((await update(cover, token("cover_viewer"))).status).toBe(403);
+      expect((await update(cover, await login("cover_checks", "read"))).status).toBe(403);
+      expect((await update({ attachment_id: file.id })).status).toBe(404);
+      expect((await update({ ...cover, attachment_id: file.id })).status).toBe(400);
+      expect((await update({ url: "https://127.0.0.1/private" })).status).toBe(400);
+      expect((await update({ content_base64: btoa("a PDF"), mime_type: "image/jpeg" })).status).toBe(415);
+      expect(fetchImage).not.toHaveBeenCalled();
+      expect((await update(cover)).status).toBe(415);
+      expect(await run(wnd, "trips_show", { trip })).toMatchObject({ title, cover_url: null });
+      expect((await env.MEDIA.list({ prefix: `public/covers/${trip}/` })).objects).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("links attachments to bookings, expenses and stops on REST, filters them, and rejects foreign links", async () => {

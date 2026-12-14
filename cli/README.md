@@ -108,6 +108,27 @@ stdin) passes all arguments as one JSON object. `--file -` reads a file from
 stdin. Local files must be documents or images: `.pdf .jpg .jpeg .png .heic
 .heif .webp .gif .txt .md .html .htm .ics .eml .pkpass`.
 
+### Trip covers
+
+Owners and editors can set the cover from a local image, a direct public
+HTTPS URL, or the exact ID of an image returned by `wanderer files list`.
+
+```sh
+wanderer trips update --trip California --cover ./Terranea.jpg
+wanderer trips update --trip California --cover https://images.example/terranea.jpg
+wanderer trips update --trip California --cover '{"attachment_id":"FILE_ID"}'
+```
+
+For MCP, pass one source in `trips_update.cover`, such as
+`{"url":"https://images.example/terranea.jpg"}`, `{"content_base64":"…"}`,
+`{"attachment_id":"FILE_ID"}`, or `{"path":"./Terranea.jpg"}` (local bridge only).
+Local and base64 uploads allow 5 MB. URLs and trip files allow 10 MB.
+Wanderer accepts JPEG, PNG, WebP, GIF and HEIC/HEIF images.
+
+**Anyone with the cover URL can see the image.** Wanderer publishes a
+separate copy, so deleting the original attachment leaves the cover intact.
+The update returns `cover_url`. Use `--dry_run` to preview without publishing.
+
 ### Command groups
 
 Run `wanderer --help` for the full list and `wanderer COMMAND --help` for flags.
@@ -206,11 +227,11 @@ wanderer mcp install --client codex --write
 ```
 
 The local server adds `documents_read` (parse a file on this computer) and
-accepts `{"path": "..."}` for any file argument; the file is uploaded through
-the API first. Paths an assistant sends are limited: documents and images only
-(the extensions above), nothing hidden or inside a hidden folder (`~/.ssh`,
-`.env`, …), nothing from the CLI's own settings folder, checked after
-following symlinks. Paths you type (`--file`, `documents parse`) only need the
+accepts `{"path": "..."}` for any file argument. Covers go inline with the
+update. Other files upload through the API first. Assistants can only send
+documents and images with the extensions above. The bridge blocks hidden
+files and folders and the CLI's own settings folder, even through symlinks.
+Paths you type (`--file`, `--cover`, `documents parse`) only need an allowed
 extension.
 
 ### Remote

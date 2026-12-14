@@ -11,6 +11,9 @@ is noted next to each release.
 
 ### Added
 
+- Wanderer CLI 0.2.0 and MCP let trip owners and editors set a public cover
+  image from a URL, an upload or an existing trip file with `trips_update`.
+
 - CLI and MCP: the `wanderer` command line (`cli/`, zero dependencies, macOS
   and Linux) and MCP access, local (`wanderer mcp`) and remote
   (`https://wanderer-api.yoinklabs.dev/mcp`). 76 tools cover trips, days,

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { client, CONNECT_URL, PRODUCTION, TOKEN_PATTERN, WandererError } from './lib/client.mjs';
-import { tools, instructions } from './lib/catalog.mjs';
+import { coverInput, fileInput, tools, instructions } from './lib/catalog.mjs';
 import { serve, tripResolver } from './lib/stdio.mjs';
 import { readDocument, toImportItem } from './lib/documents/index.mjs';
 import { has, hasSips, resolveFileArgs } from './lib/files.mjs';
@@ -18,7 +18,7 @@ import version from './release/version.json' with { type: 'json' };
 
 const spelling = tool => tool.name.replaceAll('_', ' ');
 const OUTPUTS = new Set(['trips_export', 'files_get']);
-const isFileObject = spec => Boolean(spec?.type === 'object' && spec.properties?.path && spec.properties?.content_base64);
+const isFileObject = spec => spec === fileInput;
 const isFileArray = spec => spec?.type === 'array' && isFileObject(spec.items);
 const usageError = message => new WandererError(message, { exit: 2 });
 const toolNamed = name => tools.find(tool => tool.name === name);
@@ -32,7 +32,8 @@ function flagsOf(tool) {
   const flags = [];
   for (const [key, spec] of Object.entries(properties)) {
     let flag;
-    if (isFileArray(spec)) flag = '--file PATH ...';
+    if (spec === coverInput) flag = '--cover PATH|URL|JSON';
+    else if (isFileArray(spec)) flag = '--file PATH ...';
     else if (isFileObject(spec)) flag = '--file PATH';
     else if (spec.type === 'boolean') flag = '--' + key;
     else if (spec.type === 'array') flag = `--${key} VALUE ...`;
@@ -98,7 +99,9 @@ async function toolArguments(tool, values) {
       continue;
     }
     const spec = properties[key];
-    if (spec.type === 'boolean') args[key] = value;
+    if (spec === coverInput && !value.trim().startsWith('{')) {
+      args[key] = /^https?:\/\//i.test(value) ? { url: value } : { path: value };
+    } else if (spec.type === 'boolean') args[key] = value;
     else if (spec.type === 'number' || spec.type === 'integer') {
       const n = Number(String(value).replace(/,/g, ''));
       if (!Number.isFinite(n)) throw usageError(`--${key} must be a number.`);

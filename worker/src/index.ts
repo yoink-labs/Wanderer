@@ -3,6 +3,7 @@ import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
 import { expenseSpec, splitWithList } from "./expenses";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
+import { MIME_TYPES } from "../../cli/lib/mime.mjs";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
 import {
   ApiError,
@@ -62,7 +63,10 @@ export interface User {
   device?: DeviceAuth;
 }
 
+type CoverLoader = () => Promise<{ bytes: Uint8Array; contentType: string }>;
+
 interface Context {
+  loadCover?: CoverLoader;
   env: Env;
   request: Request;
   url: URL;
@@ -744,9 +748,12 @@ on("GET", "/v1/trips/:tripId", async ({ env, user, params }) => {
   return json(tripView(row));
 });
 
-on("PATCH", "/v1/trips/:tripId", async ({ env, request, user, params }) => {
+on("PATCH", "/v1/trips/:tripId", updateTrip);
+on("POST", "/v1/trips/:tripId/cover", updateTrip);
+
+async function updateTrip({ env, request, user, params, loadCover, url }: Context) {
   const access = await requireTrip(env, user.id, params.tripId, "write");
-  const body = await readJson<Record<string, unknown>>(request);
+  const body = request.method === "PATCH" ? await readJson<Record<string, unknown>>(request) : {};
   const values: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(body)) {
     if (!tripWritable.includes(key)) {
@@ -761,23 +768,47 @@ on("PATCH", "/v1/trips/:tripId", async ({ env, request, user, params }) => {
     values.end_date = assertDateOnly(values.end_date, "end_date");
   }
   checkTripFields(values);
+  if (request.method === "POST") {
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!contentType.startsWith("image/")) {
+      throw new ApiError(415, "unsupported_media", "Upload a JPEG or PNG image.");
+    }
+    loadCover = async () => ({ bytes: await readBytes(request, UPLOAD_LIMIT_BYTES), contentType });
+  }
+
+  // Publish a separate copy. The trip fields and the new URL change in one UPDATE.
+  let coverKey: string | undefined;
+  if (loadCover) {
+    await enforceRateLimit(env, `upload:${user.id}`, 30, 60);
+    const { bytes, contentType } = await loadCover();
+    const extension = Object.entries(MIME_TYPES).find(([, type]) => type === contentType)?.[0] ?? "jpg";
+    coverKey = `public/covers/${access.tripId}/${crypto.randomUUID()}.${extension}`;
+    await env.MEDIA.put(coverKey, bytes, { httpMetadata: { contentType } });
+    values.cover_url = mediaUrl(coverKey, url.origin);
+  }
   const keys = Object.keys(values);
   if (keys.length === 0) throw new ApiError(400, "empty_update", "Nothing to update.");
 
-  const row = await env.DB.prepare(
-    `UPDATE trips SET ${keys.map((key) => `${key} = ?`).join(", ")}, updated_at = ?
-      WHERE id = ? RETURNING *`,
-  )
-    .bind(...keys.map((key) => values[key] ?? null), new Date().toISOString(), access.tripId)
-    .first<Record<string, unknown>>();
-  if (!row) throw new ApiError(404, "not_found", "That trip was not found.");
+  let row;
+  try {
+    row = await env.DB.prepare(
+      `UPDATE trips SET ${keys.map((key) => `${key} = ?`).join(", ")}, updated_at = ?
+        WHERE id = ? RETURNING *`,
+    )
+      .bind(...keys.map((key) => values[key] ?? null), new Date().toISOString(), access.tripId)
+      .first<Record<string, unknown>>();
+    if (!row) throw new ApiError(404, "not_found", "That trip was not found.");
+  } catch (error) {
+    if (coverKey) await env.MEDIA.delete(coverKey).catch(() => console.error("cover_cleanup_failed"));
+    throw error;
+  }
 
   if (typeof values.start_date === "string" && typeof values.end_date === "string") {
     const count = numberOfDays({}, values);
     await syncDays(env, access.tripId, values.start_date, count);
   }
   return json(tripView(row));
-});
+}
 
 async function syncDays(env: Env, tripId: string, start: string, count: number): Promise<void> {
   await createDays(env, tripId, start, count);
@@ -808,21 +839,6 @@ on("POST", "/v1/trips/:tripId/share-link", async ({ env, user, params }) => {
     .bind(token, new Date().toISOString(), params.tripId)
     .run();
   return json({ share_token: token });
-});
-
-on("POST", "/v1/trips/:tripId/cover", async ({ env, request, user, params }) => {
-  await requireTrip(env, user.id, params.tripId, "write");
-  const contentType = request.headers.get("content-type") ?? "";
-  if (!contentType.startsWith("image/")) {
-    throw new ApiError(415, "unsupported_media", "Upload a JPEG or PNG image.");
-  }
-  const bytes = await readBytes(request, UPLOAD_LIMIT_BYTES);
-  const key = `public/covers/${params.tripId}/${crypto.randomUUID()}.jpg`;
-  await env.MEDIA.put(key, bytes, { httpMetadata: { contentType } });
-  const row = await env.DB.prepare("UPDATE trips SET cover_url = ?, updated_at = ? WHERE id = ? RETURNING *")
-    .bind(mediaUrl(key, new URL(request.url).origin), new Date().toISOString(), params.tripId)
-    .first<Record<string, unknown>>();
-  return json(row ? tripView(row) : null);
 });
 
 on("GET", "/v1/places/search", async ({ env, url }) => searchPlaces(env.DB,url.searchParams.get('q')??'',env.PLACE_SEARCH_URL));
@@ -2066,6 +2082,8 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 export interface DispatchInit {
+  /** In-process only. Keep image bytes out of the JSON trip fields. */
+  loadCover?: CoverLoader;
   body?: unknown;
   raw?: BodyInit;
   headers?: Record<string, string>;
@@ -2096,7 +2114,7 @@ export function dispatcher(env: Env, user: User, origin: string): Dispatch {
       for (const candidate of routes) {
         if (candidate.method !== method) continue;
         const params = matchPattern(candidate.pattern, route);
-        if (params) return await candidate.handler({ env, request, url, user, params });
+        if (params) return await candidate.handler({ env, request, url, user, params, loadCover: init.loadCover });
       }
       return json({ error: { code: "not_found", message: "No such route." } }, 404);
     } catch (error) {
