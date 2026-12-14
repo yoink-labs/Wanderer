@@ -1,4 +1,5 @@
 import { CalendarDays, Clock3, Download, MapPin, Printer, Save, Wallet } from "lucide-react";
+import { dayUrl } from "../lib/tripLinks";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useToast } from "../components/Toast";
@@ -104,7 +105,7 @@ export function NotesView({ store }: { store: TripStore }) {
         ) : (
           <div className="notes-day-grid">
             {days.map((day) => (
-              <Link className="notes-day" key={day.id} to={`/trips/${store.tripId}/plan?day=${encodeURIComponent(day.id)}`}>
+              <Link className="notes-day" key={day.id} to={dayUrl(store.tripId, day.id)}>
                 <span className="notes-day__date">{fmtDateLong(day.date)}</span>
                 <h3>{day.title || `Day ${day.day_index + 1}`}</h3>
                 <p>{day.notes}</p>

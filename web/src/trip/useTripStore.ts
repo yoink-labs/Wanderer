@@ -1,7 +1,6 @@
-import { bookingZones } from "../../../worker/shared/bookingZones";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "../auth/session";
-import { dateKeyInZone, isoFromZoned } from "../lib/dates";
+import { isoFromZoned, isValidTimezone } from "../lib/dates";
 import {
   deleteGuestTrip,
   guestBundle,
@@ -216,7 +215,12 @@ export interface TripStore extends TripFiles {
 export function useTripStore(tripId: string): TripStore {
   const session = useSession();
   const isGuest = isGuestTripId(tripId);
-  const [bundle, setBundle] = useState<Bundle | null>(null);
+  const [loadedBundle, setBundle] = useState<Bundle | null>(null);
+  // Older trips accepted free-form zones. Keep them usable until settings are corrected.
+  const bundle = useMemo(() => {
+    if (!loadedBundle || isValidTimezone(loadedBundle.trip.timezone)) return loadedBundle;
+    return { ...loadedBundle, trip: { ...loadedBundle.trip, timezone: "UTC" } };
+  }, [loadedBundle]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
@@ -915,13 +919,4 @@ export function useTripStore(tripId: string): TripStore {
 
 export function flightsForReservation(flights: FlightsEnvelope | null, reservationId: string) {
   return flights?.flights?.[reservationId] ?? null;
-}
-
-export function reservationDateKey(reservation: Reservation, timeZone: string): string | null {
-  return dateKeyInZone(reservation.start_at, bookingZones(reservation, timeZone).departure);
-}
-
-export function bookingHasEnded(reservation: Reservation, now: number): boolean {
-  const end = reservation.end_at || reservation.start_at;
-  return Boolean(end && Date.parse(end) < now);
 }

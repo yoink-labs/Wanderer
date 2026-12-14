@@ -668,44 +668,6 @@ textarea {
 .workspace-page {
   background: var(--paper-deep);
 }
-.trip-header {
-  background: var(--card);
-}
-.trip-header__top {
-  padding-block: 22px;
-  gap: 24px;
-}
-.trip-header__cover {
-  width: 72px;
-  height: 72px;
-  border-radius: 18px;
-}
-.trip-header h1 {
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 1.2;
-}
-.trip-header__destination {
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-}
-.trip-header__meta {
-  font-size: 11px;
-  gap: 10px;
-}
-.trip-tabs {
-  min-height: 58px;
-}
-.trip-tab {
-  font-size: 12px;
-  font-weight: 600;
-  gap: 8px;
-}
-.trip-tab.is-active {
-  color: var(--ink);
-}
 .workspace-banners {
   padding-top: 16px;
 }
@@ -803,13 +765,6 @@ textarea {
   font-weight: 600;
   font-size: 19px;
   letter-spacing: -0.03em;
-}
-.map-pane__filters {
-  padding: 0 14px 14px;
-}
-.map-pane__filters button {
-  min-height: 36px;
-  border-radius: 999px;
 }
 /* Wanderer authentication: the form lives on the same paper as the site. */
 .signin-page {
@@ -1109,26 +1064,6 @@ textarea {
   .plan-layout--mobile-map {
     padding-top: 16px;
   }
-  .trip-header__top {
-    padding-block: 18px;
-    gap: 14px;
-  }
-  .trip-header h1 {
-    font-size: 24px;
-  }
-  .trip-header__cover {
-    width: 60px;
-    height: 60px;
-  }
-  .trip-tabs {
-    min-height: 52px;
-  }
-  .trip-tab {
-    font-size: 11px;
-  }
-  .trip-header__meta {
-    flex-wrap: wrap;
-  }
   .signin-story {
     padding: 36px;
     min-height: 650px;
@@ -1418,78 +1353,6 @@ textarea {
     padding-block: 24px;
     gap: 14px;
   }
-  .trip-header__top {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 14px;
-    padding: 18px 20px 14px;
-  }
-  .trip-header__back {
-    width: auto;
-    font-size: 10px;
-  }
-  .trip-header__identity {
-    flex: 1;
-    min-width: 0;
-    gap: 12px;
-  }
-  .trip-header__cover {
-    width: 48px;
-    height: 52px;
-    border-radius: 12px;
-    flex: none;
-  }
-  .trip-header__copy {
-    min-width: 0;
-  }
-  .trip-header h1 {
-    font-size: 22px;
-    line-height: 1.2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .trip-header__destination {
-    font-size: 9px;
-  }
-  .trip-header__meta {
-    font-size: 9px;
-    gap: 7px;
-    margin-top: 7px;
-  }
-  .trip-header__actions {
-    margin-left: auto;
-    gap: 8px;
-  }
-  .trip-header__actions .button {
-    min-height: 40px;
-  }
-  .trip-header__members {
-    display: none;
-  }
-  .trip-header__share {
-    font-size: 11px;
-  }
-  .trip-tabs {
-    padding: 0 16px;
-    gap: 8px;
-  }
-  .trip-tabs__scroll {
-    gap: 0;
-    width: 100%;
-    justify-content: space-between;
-    overflow-x: auto;
-  }
-  .trip-tab {
-    padding: 12px 9px;
-    gap: 5px;
-    font-size: 10px;
-    min-height: 48px;
-    flex-shrink: 0;
-  }
-  .trip-tab svg {
-    width: 14px;
-    height: 14px;
-  }
   .workspace-banners {
     padding: 12px 16px 0;
   }
@@ -1551,32 +1414,6 @@ textarea {
   }
   .map-pane__header h2 {
     font-size: 20px;
-  }
-  .mobile-switch {
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    bottom: max(16px, env(safe-area-inset-bottom));
-    width: max-content;
-    max-width: calc(100% - 32px);
-    border-radius: 999px;
-    box-shadow: var(--shadow-lg);
-    padding: 5px;
-    background: var(--card);
-    border: 1px solid var(--line);
-  }
-  .mobile-switch button {
-    border-radius: 999px;
-    min-height: 44px;
-    font-size: 12px;
-  }
-  .mobile-switch button.is-active {
-    background: var(--ink);
-    color: var(--card);
-  }
-  [data-theme="dark"] .mobile-switch button.is-active {
-    background: var(--route);
-    color: #103f35;
   }
   .signin-page {
     display: flex;
@@ -1659,12 +1496,6 @@ textarea {
   .site-header .button--ink {
     padding-inline: 10px;
   }
-  .trip-header__cover {
-    display: none;
-  }
-  .trip-tab {
-    padding-inline: 7px;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -1705,10 +1536,6 @@ textarea {
     border: 0;
     overflow: visible;
   }
-  .trip-tabs__scroll {
-    padding-inline: 0;
-    min-width: 0;
-  }
   .day-section__title {
     white-space: normal;
     overflow: visible;
@@ -1736,14 +1563,6 @@ textarea {
   border-color: var(--route);
 }
 @media (max-width: 600px) {
-  .trip-tab {
-    flex: 1;
-    justify-content: center;
-    padding-inline: 5px;
-  }
-  .trip-tabs__scroll {
-    gap: 0;
-  }
   .day-section__tools {
     align-self: start;
   }
@@ -1760,15 +1579,6 @@ textarea {
 @media (max-width: 600px) {
   .search-field input {
     font-size: 16px;
-  }
-  .trip-tabs__scroll {
-    width: 100%;
-  }
-  .trip-tab {
-    min-width: 0;
-  }
-  .trip-tab svg {
-    flex-shrink: 0;
   }
   .site-nav__link,
   .journey-footer a {

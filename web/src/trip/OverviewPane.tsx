@@ -11,15 +11,13 @@ import { bookingZones } from "../../../worker/shared/bookingZones";
 import { CoverArt } from "../components/CoverArt";
 import { AvatarStack } from "../components/Avatar";
 import { OnlyYouBadge, ReservationTypeIcon } from "../components/TripBits";
+import { bookingHasEnded } from "../lib/bookingDates";
 import { countdownLabel, fmtDateRange, formatInZone } from "../lib/dates";
 import { plural, summaryName } from "../lib/format";
 import { useToast } from "../components/Toast";
 import { UpdatesList } from "./UpdatesList";
-import {
-  bookingHasEnded,
-  flightsForReservation,
-  type TripStore,
-} from "./useTripStore";
+import { bookingUrl } from "../lib/tripLinks";
+import type { TripStore } from "./useTripStore";
 import type { Place, Reservation } from "../types";
 
 function BookingPreview({
@@ -30,7 +28,6 @@ function BookingPreview({
   booking: Reservation;
 }) {
   const { departure } = bookingZones(booking, store.bundle!.trip.timezone);
-  const lookup = flightsForReservation(store.flights, booking.id);
   const date = formatInZone(booking.start_at, departure, {
     weekday: "short",
     month: "short",
@@ -44,14 +41,13 @@ function BookingPreview({
   const detail = [
     booking.provider,
     booking.metadata?.flight_number,
-    lookup?.stale ? null : lookup?.flight?.status_label,
   ]
     .filter((value) => typeof value === "string" && value)
     .join(" · ");
   return (
     <Link
       className="booking-preview"
-      to={`/trips/${store.tripId}/bookings#booking-${booking.id}`}
+      to={bookingUrl(store.tripId, booking.id)}
     >
       <span className="booking-preview__icon">
         <ReservationTypeIcon type={booking.type} size={19} />

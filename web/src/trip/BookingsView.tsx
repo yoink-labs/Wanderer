@@ -5,13 +5,14 @@ import { ConfirmDialog } from "../components/Dialog";
 import { Menu, type MenuEntry } from "../components/Menu";
 import { useToast } from "../components/Toast";
 import { OnlyYouBadge, ReservationTypeIcon } from "../components/TripBits";
+import { bookingHasEnded } from "../lib/bookingDates";
 import { dateKeyInZone, daysBetween, fmtDate, formatDuration, formatInZone } from "../lib/dates";
 import { money, plural } from "../lib/format";
 import type { Reservation } from "../types";
 import { bookingZones } from "../../../worker/shared/bookingZones";
 import { ExpenseDialog } from "./ExpenseDialog";
 import { LinkedFilesDialog } from "./Attachments";
-import { bookingHasEnded, flightsForReservation, type TripStore } from "./useTripStore";
+import { flightsForReservation, type TripStore } from "./useTripStore";
 
 export function BookingsView({
   store,

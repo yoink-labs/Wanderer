@@ -2581,169 +2581,7 @@ main {
   background: var(--paper);
 }
 
-.trip-header {
-  position: sticky;
-  top: 0;
-  z-index: 30;
-  /* Opaque: plans scroll underneath, and a 97% fill let headings ghost
-     through the sticky bar. */
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
-}
-
-.trip-header__top {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding-top: 15px;
-  padding-bottom: 12px;
-}
-
-.trip-header__back {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  min-height: 36px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 620;
-}
-
-.trip-header__back:hover {
-  color: var(--ink);
-}
-
-.trip-header__identity {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-  flex: 1;
-}
-
-.trip-header__cover {
-  width: 58px;
-  height: 58px;
-  min-height: 58px;
-  flex: none;
-  border-radius: 14px;
-}
-
-.trip-header__copy {
-  min-width: 0;
-}
-
-.trip-header__destination {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 620;
-  line-height: 1.35;
-}
-
-.trip-header h1 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 27px;
-  font-weight: 810;
-  letter-spacing: -0.045em;
-  line-height: 1.12;
-}
-
-.trip-header__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.trip-header__meta > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.trip-header__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-
-.trip-header__members {
-  margin-right: 4px;
-}
-
-.trip-tabs {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.trip-tabs__scroll {
-  display: flex;
-  align-items: stretch;
-  gap: 22px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.trip-tabs__scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.trip-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 42px;
-  flex: none;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 620;
-  border-bottom: 2px solid transparent;
-  transition: color 150ms var(--ease), border-color 150ms var(--ease);
-}
-
-.trip-tab:hover {
-  color: var(--ink);
-}
-
-.trip-tab.is-active {
-  color: var(--ink);
-  border-bottom-color: var(--route);
-}
-
-.trip-tab svg {
-  opacity: 0.66;
-}
-
-.trip-tab.is-active svg {
-  color: var(--route-strong);
-  opacity: 1;
-}
-
-.map-collapse-button {
-  display: none;
-  margin-left: auto;
-  margin-bottom: 4px;
-}
-
 /* Restoring a hidden map must always be reachable, at any width. */
-.map-collapse-button.is-visible {
-  display: inline-flex;
-}
 
 /* Without the map, the itinerary would stretch a phone-shaped column across
    the whole display; keep it a readable document. */
@@ -3723,30 +3561,6 @@ main {
   letter-spacing: -0.04em;
 }
 
-.map-pane__filters {
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  padding-bottom: 11px;
-  scrollbar-width: none;
-}
-
-.map-pane__filters::-webkit-scrollbar {
-  display: none;
-}
-
-.map-pane__filters button {
-  min-height: 27px;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
 .map-day-dot {
   display: inline-block;
   width: 11px;
@@ -3755,17 +3569,6 @@ main {
   border: 1px solid white;
   border-radius: 50%;
   vertical-align: middle;
-}
-
-.map-pane__filters button:hover {
-  color: var(--ink);
-  border-color: var(--line-strong);
-}
-
-.map-pane__filters button.is-active {
-  background: var(--ink);
-  color: var(--paper);
-  border-color: var(--ink);
 }
 
 .map-pane__canvas {
@@ -3908,10 +3711,6 @@ main {
 
 .map-pane__osm {
   letter-spacing: 0.02em;
-}
-
-.mobile-switch {
-  display: none;
 }
 
 /* --------------------------------------------------------------------------
@@ -5892,11 +5691,9 @@ main {
   }
 
   .site-header,
-  .trip-header,
   .workspace-banners,
   .plan-layout,
   .tool-shell,
-  .mobile-switch,
   .toast-stack,
   .dialog,
   .action-menu,
@@ -6056,10 +5853,6 @@ main {
 
   .plan-layout.map-hidden {
     grid-template-columns: 220px minmax(0, 1fr);
-  }
-
-  .map-collapse-button {
-    display: inline-flex;
   }
 
   .itinerary-pane {
@@ -6477,121 +6270,6 @@ main {
     border-bottom: 1px solid var(--line);
   }
 
-  .trip-header {
-    background: var(--paper);
-  }
-
-  .trip-header__top {
-    /* One row: back + title + actions. A three-row header ate a phone's
-       first screen before the plan even started. */
-    flex-wrap: nowrap;
-    gap: 8px;
-    padding-top: 10px;
-    padding-bottom: 8px;
-  }
-
-  .trip-header__back {
-    order: 0;
-    width: 32px;
-    min-height: 32px;
-    justify-content: center;
-    flex: none;
-  }
-
-  .trip-header__back span {
-    display: none;
-  }
-
-  .trip-header__identity {
-    order: 1;
-    gap: 8px;
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  .trip-header__cover {
-    display: none;
-  }
-
-  .trip-header__copy {
-    min-width: 0;
-  }
-
-  .trip-header h1 {
-    font-size: 19px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .trip-header__destination {
-    display: none;
-  }
-
-  .trip-header__meta {
-    font-size: 11px;
-    gap: 4px 6px;
-    white-space: nowrap;
-  }
-
-  .trip-header__meta .dot,
-  .trip-header__meta > span:nth-of-type(3) {
-    display: none;
-  }
-
-  .trip-header__meta .role-badge {
-    display: none;
-  }
-
-  .trip-header__actions {
-    order: 2;
-    width: auto;
-    flex: none;
-    justify-content: flex-end;
-    gap: 4px;
-    padding-bottom: 0;
-  }
-
-  .trip-header__members {
-    display: none;
-  }
-
-  .trip-header__actions .button {
-    min-height: 36px;
-  }
-
-  .trip-header__share {
-    padding-inline: 11px;
-  }
-
-  .trip-tabs {
-    padding-inline: 0;
-  }
-
-  .trip-tabs__scroll {
-    gap: 16px;
-    padding-inline: var(--gutter);
-  }
-
-  .trip-tab {
-    min-height: 43px;
-    font-size: 12px;
-  }
-
-  .trip-tab svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  .trip-tabs {
-    border-top: 1px solid var(--line);
-    margin-top: 2px;
-  }
-
-  .map-collapse-button {
-    display: none;
-  }
-
   .workspace-banners {
     padding-top: 10px;
   }
@@ -6853,51 +6531,11 @@ main {
     display: flex;
   }
 
-  .map-collapse-button {
-    display: none !important;
-  }
-
   /* The Itinerary/Map switch floats over the bottom of the page; leave the
      last day clear of it. */
   .itinerary-pane,
   .map-pane {
     padding-bottom: 84px;
-  }
-
-  .mobile-switch {
-    position: fixed;
-    z-index: 70;
-    left: 50%;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    display: flex;
-    gap: 3px;
-    width: min(340px, calc(100vw - 32px));
-    padding: 4px;
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--card);
-    box-shadow: var(--shadow-md);
-    transform: translateX(-50%);
-  }
-
-  .mobile-switch button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    flex: 1;
-    min-height: 44px;
-    border: 0;
-    border-radius: 10px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 12.5px;
-    font-weight: 650;
-  }
-
-  .mobile-switch button.is-active {
-    background: var(--ink);
-    color: var(--paper);
   }
 
   .toast-stack {
@@ -7265,27 +6903,6 @@ main {
 
   .site-header__account .avatar {
     border-width: 1px;
-  }
-
-  .trip-header__top {
-    padding-top: 8px;
-  }
-
-  .trip-header__identity {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  .trip-header__actions {
-    padding-top: 0;
-  }
-
-  .trip-header__members .avatar:nth-child(n+3) {
-    display: none;
-  }
-
-  .trip-tabs__scroll {
-    padding-inline: var(--gutter);
   }
 
   .plan-layout--mobile-map .map-pane {

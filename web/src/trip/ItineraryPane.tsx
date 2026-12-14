@@ -35,8 +35,10 @@ import { distanceKm } from "../lib/route";
 import { googleMapsUrl } from "../lib/exports";
 import { categoryLabels, money, summaryName } from "../lib/format";
 import type { Place, Reservation, TripDay } from "../types";
+import { bookingUrl } from "../lib/tripLinks";
 import { bookingZones } from "../../../worker/shared/bookingZones";
-import { flightsForReservation, reservationDateKey, type TripStore } from "./useTripStore";
+import { reservationDateKey } from "../lib/bookingDates";
+import { flightsForReservation, type TripStore } from "./useTripStore";
 
 interface ItineraryPaneProps {
   store: TripStore;
@@ -347,7 +349,7 @@ export function ItineraryPane({
                         <Link
                           key={event.key}
                           className="booking-event"
-                          to={`/trips/${store.tripId}/bookings#booking-${event.reservation.id}`}
+                          to={bookingUrl(store.tripId, event.reservation.id)}
                         >
                           <ReservationTypeIcon
                             type={event.reservation.type}
@@ -1028,7 +1030,7 @@ function BookingRow({
               ? "Stay"
               : reservation.type[0].toUpperCase() + reservation.type.slice(1)}
           </span>
-          <h3><Link to={`/trips/${store.tripId}/bookings#booking-${reservation.id}`}>{reservation.title}</Link></h3>
+          <h3><Link to={bookingUrl(store.tripId, reservation.id)}>{reservation.title}</Link></h3>
           {privateItem && <OnlyYouBadge />}
           {overridden && <OnlyYouBadge label="Your version" />}
         </div>

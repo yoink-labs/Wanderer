@@ -24,6 +24,7 @@ import { useEffect, useState } from "react";
 import {
   Link,
   useNavigate,
+  useNavigationType,
   useParams,
   useSearchParams,
 } from "react-router-dom";
@@ -34,6 +35,7 @@ import { useToast } from "../components/Toast";
 import {
   dateKeyInZone,
   estimatedTimezone,
+  isValidTimezone,
   fmtDate,
   fmtDateRange,
   timezoneOptions,
@@ -50,6 +52,7 @@ import { FilesView } from "../trip/FilesView";
 import { OverviewPane } from "../trip/OverviewPane";
 import { PlaceDetail } from "../trip/PlaceDetail";
 import { ItineraryPane } from "../trip/ItineraryPane";
+import { dayUrl } from "../lib/tripLinks";
 import { hasCoordinates } from "../lib/route";
 import { MapPane } from "../trip/MapPane";
 import { NotesView } from "../trip/NotesView";
@@ -58,7 +61,8 @@ import { PlaceDialog } from "../trip/PlaceDialog";
 import { ReservationDialog } from "../trip/ReservationDialog";
 import { ShareView } from "../trip/ShareView";
 import { PrintSheet } from "../trip/PrintSheet";
-import { reservationDateKey, useTripStore } from "../trip/useTripStore";
+import { reservationDateKey } from "../lib/bookingDates";
+import { useTripStore } from "../trip/useTripStore";
 import type { Place, Reservation } from "../types";
 
 const WIDE_PLANNER = "(min-width: 1000px)";
@@ -95,6 +99,7 @@ const CURRENCIES = [
 export default function TripWorkspace() {
   const { tripId = "", tool: rawTool } = useParams();
   const [params] = useSearchParams();
+  const navigationType = useNavigationType();
   const tool =
     rawTool === "share"
       ? rawTool
@@ -143,6 +148,10 @@ export default function TripWorkspace() {
       .querySelector(".planner-rail [aria-current=step]")
       ?.scrollIntoView({ block: "nearest" });
   }, [params, tool, store.loading, wide]);
+
+  useEffect(() => {
+    if (navigationType === "POP") setSelectedPlaceId(null);
+  }, [navigationType, params]);
 
   useEffect(() => {
     document.title = trip ? `${trip.title} · Wanderer` : "Wanderer";
@@ -251,14 +260,10 @@ export default function TripWorkspace() {
       : day === "unscheduled" || days.some((d) => d.id === day)
         ? day
         : ((days.find((d) => d.date === today) ?? days[0])?.id ?? null);
-  const dayUrl = (id: string | null) =>
-    `${base}/plan?day=${encodeURIComponent(id ?? "all")}`;
   const dayRoute =
     showMap && tool === "plan" && selectedDayId
       ? googleMapsUrl(
-          store.places.filter(
-            (p) => p.day_id === selectedDayId && hasCoordinates(p),
-          ),
+          store.places.filter((p) => p.day_id === selectedDayId),
         )
       : null;
   const selectedPlace = store.places.find((p) => p.id === selectedPlaceId);
@@ -271,13 +276,13 @@ export default function TripWorkspace() {
 
   function selectDay(dayId: string | null) {
     setSelectedPlaceId(null);
-    navigate(dayUrl(dayId));
+    navigate(dayUrl(tripId, dayId));
   }
 
   function selectPlace(placeId: string) {
     const place = store.places.find((item) => item.id === placeId);
     if (tool === "plan" && place && place.day_id !== selectedDayId) {
-      navigate(dayUrl(place.day_id ?? "unscheduled"));
+      navigate(dayUrl(tripId, place.day_id ?? "unscheduled"));
     }
     setSelectedPlaceId(placeId);
   }
@@ -456,7 +461,7 @@ export default function TripWorkspace() {
                   <Link
                     key={day.id}
                     aria-current={active ? "step" : undefined}
-                    to={dayUrl(day.id)}
+                    to={dayUrl(tripId, day.id)}
                     onClick={() => setSelectedPlaceId(null)}
                   >
                     <span>{day.day_index + 1}</span>
@@ -476,7 +481,7 @@ export default function TripWorkspace() {
               })}
               {hasIdeas && (
                 <Link
-                  to={dayUrl("unscheduled")}
+                  to={dayUrl(tripId, "unscheduled")}
                   aria-current={
                     tool === "plan" && selectedDayId === "unscheduled"
                       ? "step"
@@ -671,6 +676,10 @@ function TripSettingsDialog({
       setError("The end date can't be before the start date.");
       return;
     }
+    if (!isValidTimezone(timezone.trim())) {
+      setError("Choose a valid time zone, such as America/New_York.");
+      return;
+    }
     setSaving(true);
     try {
       await store.updateTrip({
@@ -679,7 +688,7 @@ function TripSettingsDialog({
         start_date: startDate || null,
         end_date: endDate || null,
         currency,
-        timezone,
+        timezone: timezone.trim(),
         ledgerly_id: ledgerly.trim() || null,
         travelers: [...new Set(travelers.split("\n").map(name => name.trim()).filter(Boolean))],
       });

@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSession } from "../auth/session";
 import { createGuestTrip } from "../lib/guest";
-import { dateOnly, estimatedTimezone, timezoneOptions, todayKey } from "../lib/dates";
+import { dateOnly, estimatedTimezone, isValidTimezone, timezoneOptions, todayKey } from "../lib/dates";
 import type { NewTripInput } from "../types";
 import { useToast } from "./Toast";
 
@@ -85,6 +85,10 @@ export function PlanTripDialog({ open, onClose, initialDestination = "" }: { ope
       setError("The end date can't be before the start date.");
       return;
     }
+    if (!isValidTimezone(timezone.trim())) {
+      setError("Choose a valid time zone, such as America/New_York.");
+      return;
+    }
     setSaving(true);
     const input: NewTripInput = {
       title: cleanTitle,
@@ -92,7 +96,7 @@ export function PlanTripDialog({ open, onClose, initialDestination = "" }: { ope
       start_date: startDate,
       end_date: endDate,
       currency: currency || "USD",
-      timezone: timezone || "UTC",
+      timezone: timezone.trim(),
     };
     localStorage.setItem("wanderer.currency", input.currency);
     try {
