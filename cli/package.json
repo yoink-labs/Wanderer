@@ -1,6 +1,6 @@
 {
   "name": "@yoinklabs/wanderer-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Wanderer by Yoink Labs: plan trips, bookings, receipts and flights from the terminal, and connect AI assistants over MCP.",
   "license": "MIT",
   "type": "module",

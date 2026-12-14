@@ -15,7 +15,7 @@ function google(resource, params, cwd) {
   const result = spawnSync('gws', args, {
     cwd, encoding: 'utf8', timeout: 30_000, maxBuffer: 14_000_000, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  if (result.status !== 0) throw fail('Google import failed. Check gws sign-in, file access, and the 10 MB limit.');
+  if (result.status !== 0) throw fail('Google import failed. Check gws sign-in and file access.');
   if (cwd) return;
   try { return JSON.parse(result.stdout); }
   catch { throw fail('Could not read the Google Workspace response.'); }
@@ -31,7 +31,7 @@ export async function googleFile(path, nameHint, limit, { trusted, preview }) {
   if (attachment && !nameHint) throw fail('Provide the attachment filename including its extension.');
   if (preview) return { name: nameHint || 'preview', bytes: Buffer.from('preview'), type: 'application/octet-stream' };
   const checkSize = size => {
-    if (!Number.isSafeInteger(size) || size < 1 || size > limit) throw fail('Choose a nonempty file up to 10 MB.');
+    if (!Number.isSafeInteger(size) || size < 1 || size > limit) throw fail(`Choose a nonempty file up to ${limit / 1_000_000} MB.`);
   };
 
   if (service === 'gmail') {

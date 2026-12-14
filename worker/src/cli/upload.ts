@@ -6,6 +6,7 @@
  */
 import { INLINE_FILE_BYTES } from "../../../cli/lib/catalog.mjs";
 import { MIME_TYPES, asciiHeader, encodeNote, mimeFor } from "../../../cli/lib/mime.mjs";
+import { coverImage } from "../covers";
 import { ApiError, readBodyBytes } from "../http";
 import { enforceRateLimit } from "../rateLimit";
 import type { Ctx } from "./operations";
@@ -34,7 +35,7 @@ function privateHost(hostname: string): boolean {
 /** Decodes content_base64, refusing anything over the inline cap before decoding it. */
 function base64Bytes(value: string): Uint8Array {
   const text = /\s/.test(value) ? value.replace(/\s/g, "") : value;
-  const tooLarge = () => new ApiError(413, "payload_too_large", "content_base64 is limited to 5 MB. Use url, or the CLI with a path.");
+  const tooLarge = () => new ApiError(413, "payload_too_large", "content_base64 is limited to 5 MB. Use a public HTTPS URL or upload with files_add and pass the attachment ID.");
   if (text.length > MAX_BASE64_CHARS) throw tooLarge();
   let bytes: Uint8Array;
   try {
@@ -61,6 +62,14 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function publicFileUrl(value: string): URL {
+  const url = URL.parse(value);
+  if (!url || url.protocol !== "https:" || url.username || url.password || privateHost(url.hostname) || (url.port && url.port !== "443")) {
+    throw new ApiError(400, "invalid_url", "Only public https URLs can be fetched.");
+  }
+  return url;
+}
+
 async function fetchFile(ctx: Ctx, url: URL): Promise<{ bytes: Uint8Array; type: string }> {
   // Counted before any network work, like an upload.
   await enforceRateLimit(ctx.env, `upload-fetch:${ctx.user.id}`, 30, 60);
@@ -84,6 +93,38 @@ async function fetchFile(ctx: Ctx, url: URL): Promise<{ bytes: Uint8Array; type:
     throw error;
   });
   return { bytes, type };
+}
+
+/** Validate the source now, defer network and storage reads until PATCH checks write access. */
+export function prepareCover(ctx: Ctx, b: Bundle, file: Row) {
+  if (ctx.dry && b.members.some(m => m.user_id === ctx.user.id && m.role === "viewer")) {
+    throw new ApiError(403, "read_only", "You have view-only access to this trip.");
+  }
+  if (file.path) {
+    if (ctx.dry) return; // CLI preflight sends a placeholder without a local path or bytes.
+    throw new ApiError(400, "local_path", "A local cover path requires the Wanderer CLI or stdio MCP.");
+  }
+  if (file.attachment_id) {
+    // Only publish an exact match on this trip. Never guess by a partial file name.
+    const attachment = b.attachments.find(f => f.id === file.attachment_id);
+    if (!attachment) throw new ApiError(404, "not_found", "That file was not found on this trip.");
+    if (!attachment.mime_type?.startsWith("image/")) throw new ApiError(415, "unsupported_media", "Choose an image file.");
+    return async () => {
+      const object = await ctx.env.MEDIA.get(attachment.storage_path);
+      if (!object) throw new ApiError(404, "not_found", "That image is no longer available.");
+      if (object.size > MAX_FETCH_BYTES) throw new ApiError(413, "payload_too_large", "That image is larger than 10 MB.");
+      return coverImage(new Uint8Array(await object.arrayBuffer()), attachment.mime_type);
+    };
+  }
+  if (file.url) {
+    const url = publicFileUrl(file.url);
+    return async () => {
+      const { bytes, type } = await fetchFile(ctx, url);
+      return coverImage(bytes, type);
+    };
+  }
+  const image = coverImage(base64Bytes(file.content_base64), file.mime_type);
+  return async () => image;
 }
 
 interface FileLinks {
@@ -116,10 +157,7 @@ export async function uploadFile(ctx: Ctx, b: Bundle, file: Row, links: FileLink
     bytes = base64Bytes(String(file.content_base64));
     name ||= "file";
   } else {
-    const url = new URL(String(file.url));
-    if (url.protocol !== "https:" || url.username || url.password || privateHost(url.hostname) || (url.port && url.port !== "443")) {
-      throw new ApiError(400, "invalid_url", "Only public https URLs can be fetched.");
-    }
+    const url = publicFileUrl(file.url);
     try {
       name ||= decodeURIComponent(url.pathname.split("/").pop() || "") || "file";
     } catch {

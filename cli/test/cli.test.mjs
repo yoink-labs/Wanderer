@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { tools } from '../lib/catalog.mjs';
+import version from '../release/version.json' with { type: 'json' };
 import { findTool, parseToolArgs } from '../wanderer.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/wanderer', import.meta.url));
@@ -65,7 +66,7 @@ test('flags: repeatable lists, numbers, JSON, negation and stdin JSON', async ()
 });
 
 test('help, version, guide and exit codes work offline', async () => {
-  assert.equal((await run(['--version'])).stdout.trim(), 'wanderer 0.1.0');
+  assert.equal((await run(['--version'])).stdout.trim(), `wanderer ${version}`);
   const help = (await run(['--help'])).stdout;
   for (const command of ['trips context', 'reservations import', 'receipts add', 'flights track', 'documents parse', 'mcp install']) assert.match(help, new RegExp(command));
   assert.match((await run(['reservations', 'add', '--help'])).stdout, /--file PATH \.\.\./);
@@ -147,6 +148,25 @@ test('tool calls fill the default trip, upload local files first and send an Ide
   assert.equal(requests.at(-1).headers['idempotency-key'], undefined);
 });
 
+test('trips update accepts a cover URL, attachment or local image without adding a trip file', async t => {
+  const update = tool('trips_update');
+  const url = 'https://images.example/terranea.jpg';
+  assert.deepEqual((await parseToolArgs(update, ['--cover', url])).args.cover, { url });
+  assert.deepEqual((await parseToolArgs(update, ['--cover', '{"attachment_id":"photo"}'])).args.cover, { attachment_id: 'photo' });
+  const { requests, env } = await fakeServer(t, () => [200, { id: 'trip-1' }]);
+  const path = fixture('receipt.jpg');
+  const args = ['trips', 'update', '--trip', 'Terranea', '--cover', path];
+  const preview = await run([...args, '--dry_run'], { env });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(requests.at(-1).json.arguments.cover.content_base64, undefined);
+  const result = await run(args, { env });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(requests.every(r => r.url === '/v1/cli' && !JSON.stringify(r.json).includes(path)));
+  assert.deepEqual(requests.at(-1).json.arguments, {
+    trip: 'trip-1', cover: { mime_type: 'image/jpeg', content_base64: (await readFile(path)).toString('base64') },
+  });
+});
+
 test('--yes on a destructive tool confirms against the preview revision; ambiguity lists candidates', async t => {
   const { requests, env } = await fakeServer(t, ({ json }) => {
     if (json.arguments.place === 'senso') return [409, { error: { code: 'ambiguous', message: '"senso" matches 2 stops.', candidates: [{ id: 'p1', title: 'Senso-ji' }, { id: 'p2', title: 'Senso-ji shop' }] } }];
@@ -211,6 +231,8 @@ test('the stdio bridge adds documents_read, answers it locally and uploads {path
   await mkdir(join(dir, 'wanderer'), { recursive: true });
   const hotel = join(files, 'hotel-confirmation.txt');
   await copyFile(fixture('hotel-confirmation.txt'), hotel);
+  const photo = join(files, 'Terranea.jpg');
+  await copyFile(fixture('receipt.jpg'), photo);
   await copyFile(fixture('hotel-confirmation.txt'), join(files, '.secret', 'hotel.txt'));
   await copyFile(fixture('hotel-confirmation.txt'), join(dir, 'wanderer', 'notes.txt'));
   await writeFile(join(files, 'credentials.json'), '{}');
@@ -224,10 +246,13 @@ test('the stdio bridge adds documents_read, answers it locally and uploads {path
     call(5, 'documents_read', { path: join(dir, 'wanderer', 'notes.txt') }),
     call(6, 'files_add', { trip: 'Lisbon', file: { path: join(files, 'credentials.json') } }),
     call(7, 'files_add', { trip: 'Lisbon', file: { path: '-' } }),
+    call(8, 'trips_update', { trip: 'Lisbon', cover: { path: photo } }),
   ].map(line => JSON.stringify(line)).join('\n') + '\n';
   const result = await run(['mcp'], { env, input: lines });
   const replies = result.stdout.trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(replies.length, 7, result.stderr);
+  assert.equal(replies.length, 8, result.stderr);
+  const cover = JSON.parse(replies[7].result.content[0].text).cover;
+  assert.deepEqual(cover, { mime_type: 'image/jpeg', content_base64: (await readFile(photo)).toString('base64') });
   assert.deepEqual(replies[0].result.tools.map(t => t.name), ['trips_list', 'documents_read']);
   assert.equal(replies[1].result.structuredContent.candidates[0].confirmation_code, 'HS48213');
   assert.deepEqual(JSON.parse(replies[2].result.content[0].text), { trip: 'Lisbon', file: { attachment_id: 'att-5' } });

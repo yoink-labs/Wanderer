@@ -88,10 +88,14 @@ describe("attachments and media", () => {
 
 describe("public media", () => {
   it("serves public cover objects without a signature", async () => {
-    await env.MEDIA.put("public/covers/demo.jpg", new TextEncoder().encode("jpeg"), {
-      httpMetadata: { contentType: "image/jpeg" },
-    });
-    const response = await call("GET", "/media/public/covers/demo.jpg", { token: null });
+    const trip = await createTrip("cover_app");
+    const updated = await json(await call("POST", `/v1/trips/${trip.id}/cover`, {
+      token: token("cover_app"),
+      headers: { "content-type": "image/jpeg" },
+      rawBody: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+    }));
+    expect(updated.title).toBe(trip.title);
+    const response = await call("GET", new URL(updated.cover_url).pathname, { token: null });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/jpeg");
   });

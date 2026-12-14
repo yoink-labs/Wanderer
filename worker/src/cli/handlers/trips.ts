@@ -4,6 +4,7 @@ import { shareBase } from "../../http";
 import { exportTrip } from "../export";
 import { nets, simplify } from "../money";
 import { pick } from "../resolve";
+import { prepareCover } from "../upload";
 import {
   allPlaces,
   allReservations,
@@ -104,7 +105,10 @@ export const tripHandlers: Record<string, Handler> = {
       start_date: a.start ?? (a.end ? b.trip.start_date : undefined),
       end_date: a.end ?? (a.start ? b.trip.end_date : undefined),
     });
-    return ctx.write("PATCH", ctx.base(b), body);
+    if (!a.cover) return ctx.write("PATCH", ctx.base(b), body);
+    const loadCover = prepareCover(ctx, b, a.cover);
+    if (ctx.dry) return ctx.write("PATCH", ctx.base(b), { ...body, cover: "(public image)" });
+    return ctx.request("PATCH", ctx.base(b), { body, loadCover });
   },
   async trips_delete(ctx) {
     const b = await ctx.bundle();

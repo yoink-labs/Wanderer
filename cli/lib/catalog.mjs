@@ -46,6 +46,18 @@ export const fileInput = {
   },
   additionalProperties: false,
 };
+export const coverInput = {
+  ...fileInput,
+  description: 'Public trip image. Choose one source, e.g. {"url":"https://..."}, {"content_base64":"..."} (up to 5 MB), {"attachment_id":"..."} from this trip, or {"path":"photo.jpg"} through the local CLI or stdio MCP. Anyone with the cover URL can view the copy.',
+  properties: {
+    ...fileInput.properties,
+    name: text('Optional image file name, e.g. Terranea.jpg.', 180),
+    mime_type: text('Optional image content type, e.g. image/jpeg.', 100),
+    attachment_id: text('Exact image attachment ID from files_list on this trip.', 80),
+    content_base64: { ...fileInput.properties.content_base64, description: 'Image bytes in base64, up to 5 MB decoded.' },
+  },
+  oneOf: ['url', 'content_base64', 'attachment_id', 'path'].map(key => ({ required: [key] })),
+};
 const files = description => ({ type: 'array', description, items: fileInput, minItems: 1, maxItems: 10 });
 
 const dryRun = { dry_run: flag('Validate and show the requests that would be made, without changing anything.') };
@@ -149,12 +161,12 @@ export const tools = [
     travelers: { type: 'array', description: 'Replace the list of non-account traveler names. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
     currency, timezone: text('IANA timezone, e.g. Europe/Lisbon. Defaults to UTC.', 64), notes: text('Trip notes.', 20000), budget: number('Spending target in the trip currency.', { minimum: 0 }),
   }, ['title']),
-  op('trips_update', 'Change a trip\'s title, destination, dates (days follow), currency, timezone, notes or budget.', {
-    trip, title: text('Trip title.', 200), destination: clearable('Destination.', 200), start: date('First day.'), end: date('Last day.'),
+  op('trips_update', 'Change a trip\'s title, destination, dates (days follow), currency, timezone, notes, budget or cover photo.', {
+    trip, cover: coverInput, title: text('Trip title.', 200), destination: clearable('Destination.', 200), start: date('First day.'), end: date('Last day.'),
     ledgerly_id: clearable('Ledgerly trip ID.', 120),
     travelers: { type: 'array', description: 'Replace the list of non-account traveler names. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
     currency, timezone: text('IANA timezone.', 64), notes: clearable('Trip notes.', 20000), budget: number('Spending target, 0 to clear.', { minimum: 0 }),
-  }, ['trip']),
+  }, ['trip'], { openWorld: true }),
   op('trips_delete', 'Delete a trip and everything in it (owner only). Returns a preview first.', { trip }, ['trip'], D),
   op('trips_export', 'Export a trip as json (the full bundle), ics (calendar of bookings and timed stops) or markdown (readable itinerary). Returns {filename, mime_type, content}.', {
     trip, format: enumeration('Defaults to markdown.', ['json', 'ics', 'markdown']),

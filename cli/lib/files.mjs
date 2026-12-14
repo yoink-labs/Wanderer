@@ -6,10 +6,10 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { fileInput, INLINE_IMAGE_BYTES, tools } from './catalog.mjs';
+import { coverInput, fileInput, INLINE_FILE_BYTES, INLINE_IMAGE_BYTES, tools } from './catalog.mjs';
 import { googleFile } from './googleFiles.mjs';
 import { configDir, WandererError } from './client.mjs';
-import { LOCAL_FILE_EXTENSIONS, asciiHeader, extensionOf, mimeFor } from './mime.mjs';
+import { LOCAL_FILE_EXTENSIONS, asciiHeader, coverImageType, extensionOf, mimeFor } from './mime.mjs';
 
 const UPLOAD_LIMIT = 10_000_000;
 /** macOS's own image tool, by absolute path so nothing on PATH can stand in for it. */
@@ -48,17 +48,22 @@ export async function checkLocalPath(path, { trusted = false } = {}) {
   return real;
 }
 
-async function readStdin() {
+async function readStdin(limit) {
   const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of process.stdin) {
+    total += chunk.length;
+    if (total > limit) throw refuse(`Piped files are limited to ${limit / 1_000_000} MB.`);
+    chunks.push(chunk);
+  }
   return Buffer.concat(chunks);
 }
 
 /** Bytes, name and type for a path ("-" = stdin). HEIC/oversized photos go through sips when present. */
-async function readLocalFile(path, nameHint, { trusted }) {
+async function readLocalFile(path, nameHint, { trusted, limit = UPLOAD_LIMIT }) {
   if (path === '-') {
     if (!trusted) throw refuse('Only a person can pipe a file in.');
-    const bytes = await readStdin();
+    const bytes = await readStdin(limit);
     const name = nameHint || 'stdin';
     return { bytes, name, type: mimeFor(name) };
   }
@@ -69,7 +74,7 @@ async function readLocalFile(path, nameHint, { trusted }) {
   const name = nameHint || basename(full);
   const type = mimeFor(name);
   const isHeic = type === 'image/heic' || type === 'image/heif';
-  if ((isHeic || (type.startsWith('image/') && info.size > UPLOAD_LIMIT)) && hasSips()) {
+  if ((isHeic || (type.startsWith('image/') && info.size > limit)) && hasSips()) {
     const dir = await mkdtemp(join(tmpdir(), 'wanderer-photo-'));
     try {
       const out = join(dir, 'photo.jpg');
@@ -77,11 +82,11 @@ async function readLocalFile(path, nameHint, { trusted }) {
         const result = spawnSync(SIPS, ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality), '-Z', String(size), full, '--out', out], { stdio: 'ignore' });
         if (result.status !== 0) break;
         const bytes = await readFile(out);
-        if (bytes.length <= UPLOAD_LIMIT) return { bytes, name: name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg' };
+        if (bytes.length <= limit) return { bytes, name: name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg' };
       }
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
-  if (info.size > UPLOAD_LIMIT) throw refuse(path + ' is larger than 10 MB. Shrink or split it first.');
+  if (info.size > limit) throw refuse(path + ' is larger than ' + limit / 1_000_000 + ' MB. Shrink or split it first.');
   return { bytes: await readFile(full), name, type };
 }
 
@@ -95,7 +100,7 @@ const isLocal = value => value && typeof value === 'object' && typeof value.path
 
 /** True when the tool call carries local {path} files. */
 export function hasLocalFiles(args) {
-  return isLocal(args?.file) || (Array.isArray(args?.files) && args.files.some(isLocal));
+  return isLocal(args?.cover) || isLocal(args?.file) || (Array.isArray(args?.files) && args.files.some(isLocal));
 }
 
 /**
@@ -107,18 +112,21 @@ export function hasLocalFiles(args) {
 export async function resolveFileArgs(c, name, args, resolveTrip, { trusted = false } = {}) {
   if (!hasLocalFiles(args)) return args;
   const fields = tools.find(tool => tool.name === name)?.inputSchema.properties;
-  if ((isLocal(args.file) && fields?.file !== fileInput) ||
+  if ((isLocal(args.cover) && fields?.cover !== coverInput) ||
+      (isLocal(args.file) && fields?.file !== fileInput) ||
       (Array.isArray(args.files) && args.files.some(isLocal) && fields?.files?.items !== fileInput)) {
     throw refuse('This tool does not accept a file upload.');
   }
   if (args.private) throw refuse('Files can be attached to shared bookings only.');
   const preview = args.dry_run === true || (name === 'reservations_import' && args.yes !== true);
   const tripId = preview ? null : await resolveTrip(args.trip);
+  const coverPreview = { path: '(local image)' };
   // Resolve booking duplicates and shared links before any local bytes are
   // read or uploaded. Never pass local paths or Google IDs in the dry run.
   if (!preview) {
     const placeholder = file => isLocal(file) ? { name: 'preview.txt', content_base64: 'cHJldmlldw==' } : file;
     const check = { ...args, trip: tripId, dry_run: true };
+    if (isLocal(args.cover)) check.cover = coverPreview;
     if (args.file) check.file = placeholder(args.file);
     if (Array.isArray(args.files)) check.files = args.files.map(placeholder);
     const plan = await c.request('/v1/cli', { json: { name, arguments: check }, write: true });
@@ -126,6 +134,21 @@ export async function resolveFileArgs(c, name, args, resolveTrip, { trusted = fa
       const { file, ...withoutFile } = args;
       return withoutFile;
     }
+  }
+  // Send the image inline so changing a cover never adds a shared trip file.
+  if (isLocal(args.cover)) {
+    const { path, name: hint, ...extra } = args.cover;
+    if (Object.keys(extra).some(key => key !== 'mime_type')) throw refuse('Give the cover exactly one source.');
+    const google = /^(gmail|drive):/.test(path);
+    const source = google
+      ? await googleFile(path, hint, INLINE_FILE_BYTES, { trusted, preview })
+      : await readLocalFile(path, hint, { trusted, limit: INLINE_FILE_BYTES });
+    if (google && preview) return { ...args, cover: coverPreview };
+    const type = coverImageType(source.bytes);
+    if (!type) throw refuse('Choose a JPEG, PNG, WebP, GIF or HEIC/HEIF cover image.');
+    if (source.bytes.length > INLINE_FILE_BYTES) throw refuse('Cover uploads are limited to 5 MB.');
+    if (preview) return { ...args, cover: coverPreview };
+    return { ...args, trip: tripId, cover: { mime_type: type, content_base64: source.bytes.toString('base64') } };
   }
   const convert = async file => {
     if (!isLocal(file)) return file;

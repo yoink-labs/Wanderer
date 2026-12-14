@@ -28,3 +28,15 @@ export const asciiHeader = value =>
  * as plain text (older clients sent ASCII).
  */
 export const encodeNote = note => encodeURIComponent(String(note));
+
+/** Recognize the raster formats served inline before publishing a cover. */
+export function coverImageType(bytes) {
+  const header = String.fromCharCode(...bytes.subarray(0, 12));
+  if (header.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (header.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (header.startsWith('RIFF') && header.slice(8) === 'WEBP') return 'image/webp';
+  if (/^GIF8[79]a/.test(header)) return 'image/gif';
+  if (/^ftyp(heic|heix|hevc|hevx)$/.test(header.slice(4))) return 'image/heic';
+  if (/^ftyp(mif1|msf1)$/.test(header.slice(4))) return 'image/heif';
+  return null;
+}
