@@ -34,7 +34,7 @@ export function DayRail({ store, days, places, reservations, selectedDayId, onSe
           const dayPlaces = places.filter((place) => place.day_id === day.id);
           const dayBookings = reservations.filter((reservation) => {
             if (!reservation.start_at || !day.date) return false;
-            return dateKeyInZone(reservation.start_at, store.bundle?.trip.timezone ?? "UTC") === day.date;
+            return dateKeyInZone(reservation.start_at, String(reservation.metadata?.departure_timezone || store.bundle?.trip.timezone || "UTC")) === day.date;
           });
           const selected = selectedDayId === day.id;
           return (

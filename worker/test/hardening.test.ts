@@ -185,14 +185,14 @@ describe("reservation metadata", () => {
 });
 
 describe("tool request limits", () => {
-  it("caps inline files at 1 MiB and lets the web app's origins use /mcp", async () => {
+  it("caps inline files at 5 MB and lets the web app's origins use /mcp", async () => {
     const trip = await createTrip("inline_owner");
     const wnd = await login("inline_owner");
-    // 1,398,104 base64 characters pass the length pre-check but decode to 1 MiB + 2 bytes.
-    const big = "A".repeat(1_398_104);
+    // 6,666,668 base64 characters without padding decode to 5 MB + 1 byte.
+    const big = "A".repeat(6_666_668);
     const response = await call("POST", "/v1/cli", { token: wnd, body: { name: "files_add", arguments: { trip: trip.id, file: { content_base64: big, name: "big.bin" } } } });
     expect(response.status).toBe(413);
-    const fits = btoa("x".repeat(1000));
+    const fits = btoa("x".repeat(1_100_000));
     expect((await call("POST", "/v1/cli", { token: wnd, body: { name: "files_add", arguments: { trip: trip.id, file: { content_base64: fits, name: "ok.txt" } } } })).status).toBe(200);
 
     const headers = { accept: "application/json, text/event-stream", origin: "https://www.wanderer.yoinklabs.dev" };
@@ -206,9 +206,9 @@ describe("bounded bodies", () => {
     const tooBig = JSON.stringify({ name: "x".repeat(5000) });
     expect((await call("POST", "/v1/device/start", { token: null, rawBody: tooBig, headers: { "content-type": "application/json" } })).status).toBe(413);
     const wnd = await login("stream_owner");
-    const streamed = await call("POST", "/v1/cli", { token: wnd, rawBody: endless(3 * 1024 * 1024), headers: { "content-type": "application/json" } });
+    const streamed = await call("POST", "/v1/cli", { token: wnd, rawBody: endless(7_000_001), headers: { "content-type": "application/json" } });
     expect(streamed.status).toBe(413);
-    const declared = await call("POST", "/v1/cli", { token: wnd, rawBody: "{}", headers: { "content-type": "application/json", "content-length": String(5 * 1024 * 1024) } });
+    const declared = await call("POST", "/v1/cli", { token: wnd, rawBody: "{}", headers: { "content-type": "application/json", "content-length": String(7_000_001) } });
     expect(declared.status).toBe(413);
   });
 

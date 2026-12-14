@@ -138,8 +138,10 @@ export class WandererApi {
     return this.request(`/v1/trips/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
-  bundle(id: string): Promise<Bundle> {
-    return this.request(`/v1/trips/${encodeURIComponent(id)}/bundle`);
+  async bundle(id: string): Promise<Bundle> {
+    const bundle = await this.request<Bundle>(`/v1/trips/${encodeURIComponent(id)}/bundle`);
+    for (const expense of bundle.expenses) if (expense.subcategory) expense.category = expense.subcategory;
+    return bundle;
   }
 
   shareLink(id: string): Promise<{ share_token: string }> {

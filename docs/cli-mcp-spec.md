@@ -84,8 +84,8 @@ tool on top of it.
    write (the Worker already replays them). `/v1/cli` and `/mcp` honour it.
 9. **Files without base64 limits.** Local callers pass a path; the CLI/bridge
    uploads through the REST attachment route and passes the attachment id.
-   Remote MCP callers may send `content_base64` (<= 1 MiB decoded, so decoding
-   fits the Worker's CPU budget; a tool call is at most 2 MiB) or a public
+   Remote MCP callers may send `content_base64` (up to 5 MB decoded,
+   with a 7 MB request limit) or a public
    `https` `url` the Worker fetches (10 MB cap enforced while streaming,
    content-type allowlist, no private/loopback hosts, rate-limited like
    uploads). `files_get` returns image content for images up to 1 MiB and the

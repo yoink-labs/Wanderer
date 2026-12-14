@@ -1,3 +1,4 @@
+import { bookingZones } from "../shared/bookingZones";
 /**
  * Cross-trip feeds for people and bots: `/v1/updates` (what changed) and
  * `/v1/agenda` (what is coming up). Both only ever read rows the caller can
@@ -5,6 +6,7 @@
  * bookings and stops. Hidden items in their personal layer are left out.
  */
 import { flightReference, parseCached, readCaches } from "./flights";
+import { parseMetadata } from "./reservationImport";
 import { ApiError, normalizeId } from "./http";
 import { toLocal, validTimeZone, localDate, fromLocal } from "./time";
 
@@ -17,6 +19,7 @@ interface VisibleReservation {
   trip_id: string;
   trip_title: string;
   timezone: string;
+  arrivalZone: string;
   type: string;
   title: string;
   start_at: string | null;
@@ -58,7 +61,10 @@ async function visibleReservations(env: FeedEnv, userId: string, trip: string | 
     .bind(userId, trip ?? "")
     .all<VisibleReservation>();
   const hidden = await hiddenItems(env, userId);
-  return (rows.results ?? []).filter((row) => row.private || !hidden.has(`reservation:${row.id}`));
+  return (rows.results ?? []).filter(row => row.private || !hidden.has(`reservation:${row.id}`)).map(row => {
+    const zones = bookingZones({ ...row, metadata: parseMetadata(row.metadata) }, row.timezone);
+    return { ...row, timezone: zones.departure, arrivalZone: zones.arrival };
+  });
 }
 
 function clampInt(value: string | null, fallback: number, min: number, max: number): number {
@@ -178,7 +184,7 @@ export async function updatesFor(
       });
     }
     if (row.type === "lodging" && row.end_at) {
-      const zone = validTimeZone(row.timezone);
+      const zone = validTimeZone(row.arrivalZone);
       const today = localDate(now, zone);
       if (toLocal(row.end_at, zone)?.slice(0, 10) === today && Date.parse(row.end_at) > now) {
         const dayStart = fromLocal(`${today}T00:00`, zone) ?? new Date(now).toISOString();
@@ -288,7 +294,7 @@ export async function agendaFor(env: FeedEnv, userId: string, url: URL): Promise
       items.push({ ...base(row), kind: startKind, at: row.start_at!, local: toLocal(row.start_at, row.timezone), title: row.title, location: row.start_location });
     }
     if (endKind && inWindow(row.end_at)) {
-      items.push({ ...base(row), kind: endKind, at: row.end_at!, local: toLocal(row.end_at, row.timezone), title: row.title, location: row.end_location ?? row.start_location });
+      items.push({ ...base(row), timezone: row.arrivalZone, kind: endKind, at: row.end_at!, local: toLocal(row.end_at, row.arrivalZone), title: row.title, location: row.end_location ?? row.start_location });
     }
   }
 

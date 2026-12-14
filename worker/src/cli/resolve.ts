@@ -64,6 +64,13 @@ export function pick(rows: Row[], ref: string, options: PickOptions): Row {
 
 /** Trips: also "next" = the soonest trip that is in progress or upcoming. */
 export function pickTrip(trips: Row[], ref: string, today: string): Row {
+  if (/^ledgerly:/i.test(ref)) {
+    const key = ref.slice(9).trim();
+    const matches = trips.filter(t => key && t.ledgerly_id === key);
+    if (!matches.length) throw new ApiError(404, "not_found", "No trip matches this Ledgerly ID.");
+    if (matches.length > 1) throw new ApiError(409, "ambiguous", "Multiple trips have this Ledgerly ID. Use a trip ID.");
+    return matches[0];
+  }
   return pick(trips, ref, {
     what: "trip",
     names: (row) => [row.title],

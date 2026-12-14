@@ -1,6 +1,13 @@
+import { flightReference } from "../src/flights";
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call, createTrip, json, token } from "./helpers";
+
+it("uses the departure date at the airport for overnight UTC rollovers", () => {
+  const booking = { id: "overnight", type: "flight", title: "AA123", start_at: "2026-12-16T00:07:00Z", start_location: "RDU" };
+  expect(flightReference(booking)?.date).toBe("2026-12-15");
+  expect(flightReference({ ...booking, metadata: { flight_date: "2026-12-16" } })?.date).toBe("2026-12-16");
+});
 
 const HOST = "aerodatabox.p.rapidapi.com";
 

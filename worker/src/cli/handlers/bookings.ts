@@ -1,6 +1,8 @@
+import { bookingZones } from "../../../shared/bookingZones";
 /** Bookings (shared and private), importing them from documents, and flights. */
 import { normalizeFlightNumber } from "../../flights";
 import { ApiError } from "../../http";
+import { importKey } from "../../reservationImport";
 import { fromLocal } from "../../time";
 import {
   allReservations,
@@ -22,20 +24,27 @@ import {
 import { uploadAll, uploadFile } from "../upload";
 
 function reservationBody(b: Bundle, a: Row, existing?: Row): Row {
-  const metadata = a.metadata === undefined ? undefined : { ...(existing ? meta(existing) : {}), ...a.metadata };
+  const patch = defined({ ...a.metadata, ...defined({
+    departure_timezone: a.departure_timezone, arrival_timezone: a.arrival_timezone, important_note: clear(a.important_note),
+  }) });
+  const metadata = { ...(existing ? meta(existing) : {}), ...patch };
+  const { departure, arrival } = bookingZones({
+    type: a.type ?? existing?.type, title: a.title ?? existing?.title,
+    start_location: a.from ?? existing?.start_location, end_location: a.to ?? existing?.end_location, metadata,
+  }, tz(b));
   return defined({
     type: a.type,
     title: a.title,
     provider: clear(a.provider),
     confirmation_code: clear(a.confirmation),
-    start_at: when(a.start, b, "start"),
-    end_at: when(a.end, b, "end"),
+    start_at: when(a.start, b, "start", departure),
+    end_at: when(a.end, b, "end", arrival),
     start_location: clear(a.from),
     end_location: clear(a.to),
     cost: a.cost,
     currency: a.currency?.toUpperCase() ?? (existing ? undefined : a.cost !== undefined ? b.trip.currency : undefined),
     notes: clear(a.notes),
-    metadata,
+    metadata: Object.keys(patch).length ? metadata : undefined,
   });
 }
 
@@ -53,7 +62,7 @@ export const bookingHandlers: Record<string, Handler> = {
     return allReservations(b)
       .filter((r) => !a.type || r.type === a.type)
       .sort((x, y) => String(x.start_at ?? "9999").localeCompare(String(y.start_at ?? "9999")))
-      .map((r) => reservationView(b, r));
+      .map((r) => reservationView(b, r, true));
   },
   async reservations_show(ctx, a) {
     const b = await ctx.bundle();
@@ -65,6 +74,13 @@ export const bookingHandlers: Record<string, Handler> = {
     const b = await ctx.bundle();
     const body = reservationBody(b, a);
     body.type ??= "other";
+    if (!a.allow_duplicate) {
+      const keys = new Set(importKey(body));
+      const match = allReservations(b).find(r => importKey(r).some(key => keys.has(key)));
+      if (match) throw new ApiError(409, "duplicate_booking", "Possible duplicate. Check the booking or set allow_duplicate to add another.", {
+        candidates: [{ id: match.id, title: match.title }],
+      });
+    }
     if (a.private && a.files) throw new ApiError(400, "invalid_files", "Files can be attached to shared bookings only.");
     const row = await ctx.write("POST", `${ctx.base(b)}/${a.private ? "personal/reservations" : "reservations"}`, body);
     const files = await uploadAll(ctx, b, a.files, { kind: "confirmation", reservation_id: row.id === "(dry-run)" ? undefined : row.id });

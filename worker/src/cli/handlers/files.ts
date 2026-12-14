@@ -1,5 +1,5 @@
 /** Trip files (attachments) and receipts. */
-import { INLINE_FILE_BYTES } from "../../../../cli/lib/catalog.mjs";
+import { INLINE_IMAGE_BYTES } from "../../../../cli/lib/catalog.mjs";
 import {
   clear,
   defined,
@@ -55,10 +55,10 @@ export const fileHandlers: Record<string, Handler> = {
     const { url } = await ctx.get(`${ctx.base(b)}/attachments/${f.id}/url`);
     const result: Row = { ...fileView(b, f), url, url_expires_in: 3600 };
     // Small images come back inline as image content; larger ones only as the link.
-    if (String(f.mime_type ?? "").startsWith("image/") && Number(f.size_bytes ?? 0) <= INLINE_FILE_BYTES) {
+    if (String(f.mime_type ?? "").startsWith("image/") && Number(f.size_bytes ?? 0) <= INLINE_IMAGE_BYTES) {
       // Access was checked by the REST call above; read the bytes for image content.
       const object = await ctx.env.MEDIA.get(f.storage_path);
-      if (object && object.size <= INLINE_FILE_BYTES) result.data_base64 = bytesToBase64(new Uint8Array(await object.arrayBuffer()));
+      if (object && object.size <= INLINE_IMAGE_BYTES) result.data_base64 = bytesToBase64(new Uint8Array(await object.arrayBuffer()));
     }
     return result;
   },

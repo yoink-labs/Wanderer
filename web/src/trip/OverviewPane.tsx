@@ -43,6 +43,7 @@ export function OverviewPane({
       p.photo_credit &&
       trip.cover_url?.includes(p.photo_url.split("/").at(-2)!),
   );
+  const names = [...store.bundle!.members.map(m => m.display_name || m.email || "Traveler"), ...(trip.travelers ?? [])];
   const flights = store.reservations.filter((r) => r.type === "flight").length;
   const stays = store.reservations.filter((r) => r.type === "lodging").length;
   function placeCard(p: Place) {
@@ -95,14 +96,10 @@ export function OverviewPane({
           {fmtDateRange(trip.start_date, trip.end_date)}
         </p>
         <div className="overview-travelers">
-          <AvatarStack
-            names={store.bundle!.members.map(
-              (m) => m.display_name || m.email || "Traveler",
-            )}
-          />
+          <AvatarStack names={names} />
           <span>
-            {store.bundle!.members.length}{" "}
-            {store.bundle!.members.length === 1 ? "traveler" : "travelers"} ·{" "}
+            {names.length}{" "}
+            {names.length === 1 ? "traveler" : "travelers"} ·{" "}
             {store.bundle!.days.length} days
           </span>
         </div>

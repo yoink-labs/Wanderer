@@ -329,22 +329,9 @@ body:has(.planner-workspace) .site-header__inner {
   border-left: 0;
   border-top: 1px dashed var(--line);
   padding: 12px 16px;
-  display: block;
-}
-.overview-section .ticket__stub > div {
-  display: none;
-}
-.overview-section .ticket__stub:has(.ticket__notes):not(:has(.ticket__cost)) {
-  background: transparent;
 }
 .overview-section .ticket__mark {
   font-size: 27px;
-}
-.overview-section .ticket__notes {
-  white-space: pre-wrap;
-  font-size: 12px;
-  line-height: 1.65;
-  max-width: none;
 }
 .overview-section .ticket__point {
   min-width: 0;
@@ -949,3 +936,97 @@ body:has(.planner-workspace) .site-header__inner {
   font-size: 12px;
   color: var(--ink);
 }
+
+/* Keep confirmations and local times visible, with transaction history on demand. */
+.ticket:not(:has(.ticket__stub)) { grid-template-columns: minmax(0, 1fr); }
+.ticket__title-row, .ticket__stub, .ticket-highlight, .payment-details { overflow-wrap: anywhere; }
+.ticket__place:empty, .payment-details p:empty { display: none; }
+.ticket__time { font-size: 12px; line-height: 1.5; margin-top: 5px; }
+.ticket-highlight {
+  margin: 10px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--sea);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.overview-section .ticket__stub, .ticket__stub {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  align-content: center;
+  gap: 10px 18px;
+  min-width: 0;
+}
+.overview-section .ticket__stub > div { display: grid; gap: 3px; }
+.ticket__stub .ticket__code { font-size: 16px; letter-spacing: .055em; }
+.ticket__stub .ticket__files { margin: 0; }
+.ticket-details, .record-details { font-size: 13px; min-width: 0; }
+.ticket-details[open] { flex-basis: 100%; }
+.ticket-details p, .payment-details p, .record-details p {
+  margin: 6px 0 0;
+  color: var(--ink-soft);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ticket-details summary, .record-details summary {
+  cursor: pointer;
+  color: var(--sea);
+  font-weight: 650;
+  padding-block: 6px;
+}
+.record-details { padding-top: 8px; border-top: 1px solid var(--line); }
+.record-details > :not(summary) { margin-top: 12px; }
+.record-details textarea { width: 100%; }
+.ledger-stack { display: grid; min-width: 0; gap: 18px; }
+.ledger-stack .balances-panel > h2 { font-size: 18px; margin: 0; }
+.ledger-entry { border-bottom: 1px solid var(--line); }
+.ledger-entry:last-child, .ledger-entry .expense-row { border-bottom: 0; }
+.ledger-panel .expense-row { flex-wrap: nowrap; gap: 10px; padding-block: 10px; }
+.ledger-panel .expense-row__copy { flex: 1 1 0; text-align: left; gap: 4px; }
+.ledger-panel .expense-row__copy strong { font-size: 14px; }
+.expense-row__copy[aria-expanded="true"] svg { transform: rotate(180deg); }
+.payment-details { padding: 0 0 16px 40px; font-size: 13px; }
+.payment-actions { display: flex; gap: 18px; margin-top: 12px; }
+.payment-breakdown { display: grid; gap: 14px; margin: 18px 0 0; font-size: 13px; }
+.payment-breakdown > div { display: flex; gap: 10px; justify-content: space-between; }
+.payment-breakdown dt { color: var(--ink-soft); }
+.payment-breakdown dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; }
+.budget-hero__balance { padding-left: 0; }
+.budget-hero__total > span:last-child, .budget-hero__balance > span:last-child {
+  color: var(--navy-text);
+  opacity: .85;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.file-preview .dialog__header h2 { font-size: 18px; overflow-wrap: anywhere; }
+.file-preview .dialog__body { padding: 0 16px 16px; background: var(--paper); }
+.file-preview img, .file-preview canvas { display: block; max-width: 100%; height: auto; margin: 12px auto 0; }
+.file-preview pre { white-space: pre-wrap; font: inherit; overflow-wrap: anywhere; line-height: 1.6; }
+.pdf-pages {
+  display: flex;
+  position: sticky;
+  top: 0;
+  justify-content: center;
+  gap: 20px;
+  padding: 10px;
+  background: var(--paper);
+  font-size: 14px;
+}
+@media (max-width: 540px) {
+  .ticket__route, .overview-section .ticket__route { grid-template-columns: minmax(0,1fr) 32px minmax(0,1fr); gap: 6px; }
+  .ticket__stub .ticket__code { font-size: 14px; }
+  .payment-details { padding-left: 0; }
+  .ledger-panel .expense-row__icon { display: none; }
+  .file-preview { width: calc(100vw - 12px); }
+}
+.planner-workspace--records { grid-template-columns: minmax(0, 1fr); }
+.planner-workspace--records .planner-scroll { padding-bottom: 24px; }
+.planner-workspace--records .tool-page { max-width: 1120px; }
+.planner-workspace--records .bookings-page, .planner-workspace--records .files-page { max-width: 960px; }
+.planner-workspace--records .tool-heading { align-items: center; margin-bottom: 20px; gap: 14px; }
+.planner-workspace--records .section-heading h2 { font-size: 19px; }
+.planner-workspace--records .tool-heading .context-line { display: none; }
+button.expense-row__copy { border: 0; padding: 4px 0; background: transparent; cursor: pointer; }
+button.expense-row__copy svg { display: inline-block; vertical-align: middle; }
+button.expense-row__copy:hover strong { color: var(--sea); }

@@ -14,8 +14,8 @@ import { ApiError, DEFAULT_WEB_ORIGINS, canonicalPath, configuredOrigins, isReco
 import type { Dispatch, User } from "../index";
 import { operate, type OpsEnv } from "./operations";
 
-/** One tool call: room for one inline file (content_base64 is at most 1 MiB decoded) plus its arguments. */
-const TOOL_REQUEST_LIMIT = 2 * 1024 * 1024;
+/** One tool call: room for one base64-encoded 5 MB file plus its arguments. */
+const TOOL_REQUEST_LIMIT = 7_000_000;
 
 interface RouteEnv extends OpsEnv {
   WEB_ORIGINS?: string;

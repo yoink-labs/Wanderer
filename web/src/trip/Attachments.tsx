@@ -1,4 +1,5 @@
-import { ExternalLink, FileText, Image as ImageIcon, LoaderCircle, Paperclip, Trash2 } from "lucide-react";
+import { PreviewButton } from "./FilePreview";
+import { FileText, Image as ImageIcon, LoaderCircle, Paperclip, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
@@ -136,17 +137,7 @@ export function FileRows({
             </span>
           ) : (
             <span className="file-row__actions">
-              <button
-                type="button"
-                className="icon-button icon-button--quiet"
-                onClick={() =>
-                  void store.openFile(file.id).catch((caught) => toast(caught instanceof Error ? caught.message : "Couldn't open this file.", "error"))
-                }
-                aria-label={`Open ${file.name}`}
-                title="Open"
-              >
-                <ExternalLink size={15} />
-              </button>
+              <PreviewButton file={file} store={store} />
               <button
                 type="button"
                 className="icon-button icon-button--quiet is-danger"

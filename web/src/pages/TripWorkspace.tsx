@@ -1,3 +1,4 @@
+import { tripCosts } from "../../../worker/shared/tripCosts";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -32,6 +33,7 @@ import { ErrorState, TripSkeleton } from "../components/States";
 import { useToast } from "../components/Toast";
 import {
   countdownLabel,
+  dateKeyInZone,
   estimatedTimezone,
   fmtDate,
   fmtDateLong,
@@ -112,6 +114,7 @@ export default function TripWorkspace() {
   // A three-pane workspace needs room for three readable columns. Below
   // ~1100px the map starts collapsed and the button brings it back, instead
   // of squeezing the itinerary into a narrow strip.
+  const records = ["bookings", "budget", "files"].includes(tool);
   const [mapVisible, setMapVisible] = useState(true);
   const [mobileView, setMobileView] = useState<"itinerary" | "map">(
     "itinerary",
@@ -375,14 +378,14 @@ export default function TripWorkspace() {
               );
             })}
           </div>
-          <button
+          {!records && <button
             type="button"
             className={`button button--secondary button--small map-collapse-button ${!mapVisible ? "is-visible" : ""}`}
             onClick={() => setMapVisible((current) => !current)}
             aria-pressed={!mapVisible}
           >
             <Map size={15} /> {mapVisible ? "Hide map" : "Show map"}
-          </button>
+          </button>}
         </nav>
       </header>
 
@@ -447,9 +450,9 @@ export default function TripWorkspace() {
       )}
 
       <div
-        className={`planner-workspace planner-workspace--mobile-${mobileView} ${!mapVisible ? "planner-workspace--no-map" : ""}`}
+        className={records ? "planner-workspace planner-workspace--records" : `planner-workspace planner-workspace--mobile-${mobileView} ${!mapVisible ? "planner-workspace--no-map" : ""}`}
       >
-        <nav className="planner-rail" aria-label="Planner navigation">
+        {!records && <nav className="planner-rail" aria-label="Planner navigation">
           <Link
             className={tool === "overview" ? "is-active" : ""}
             to={`/trips/${trip.id}`}
@@ -503,7 +506,7 @@ export default function TripWorkspace() {
             <Wallet size={17} />
             Budget
           </Link>
-        </nav>
+        </nav>}
         <div className="planner-scroll" key={tool}>
           {tool === "overview" && (
             <OverviewPane
@@ -540,7 +543,7 @@ export default function TripWorkspace() {
           {tool === "files" && <FilesView store={store} />}
           {tool === "share" && <ShareView store={store} />}
         </div>
-        <div className="planner-map">
+        {!records && <div className="planner-map">
           <MapPane
             places={store.places}
             days={days}
@@ -563,8 +566,8 @@ export default function TripWorkspace() {
               Directions for this day
             </a>
           )}
-        </div>
-        {selectedPlaceId &&
+        </div>}
+        {!records && selectedPlaceId &&
           store.places.find((p) => p.id === selectedPlaceId) && (
             <PlaceDetail
               place={store.places.find((p) => p.id === selectedPlaceId)!}
@@ -574,7 +577,7 @@ export default function TripWorkspace() {
             />
           )}
       </div>
-      <div
+      {!records && <div
         className="mobile-switch"
         role="group"
         aria-label="Switch between planner and map"
@@ -593,7 +596,7 @@ export default function TripWorkspace() {
           <Map size={16} />
           Map
         </button>
-      </div>
+      </div>}
 
       <PlaceDialog
         open={placeDialog.open}
@@ -655,6 +658,8 @@ function TripSettingsDialog({
   const [destination, setDestination] = useState(trip?.destination ?? "");
   const [startDate, setStartDate] = useState(trip?.start_date ?? "");
   const [endDate, setEndDate] = useState(trip?.end_date ?? "");
+  const [ledgerly, setLedgerly] = useState("");
+  const [travelers, setTravelers] = useState("");
   const [currency, setCurrency] = useState(trip?.currency ?? "USD");
   const [timezone, setTimezone] = useState(
     trip?.timezone ?? estimatedTimezone(),
@@ -670,6 +675,8 @@ function TripSettingsDialog({
     setStartDate(trip.start_date ?? "");
     setEndDate(trip.end_date ?? "");
     setCurrency(trip.currency);
+    setLedgerly(trip.ledgerly_id ?? "");
+    setTravelers((trip.travelers ?? []).join("\n"));
     setTimezone(trip.timezone);
     setError(null);
   }, [open, trip]);
@@ -696,6 +703,8 @@ function TripSettingsDialog({
         end_date: endDate || null,
         currency,
         timezone,
+        ledgerly_id: ledgerly.trim() || null,
+        travelers: [...new Set(travelers.split("\n").map(name => name.trim()).filter(Boolean))],
       });
       toast("Trip settings saved", "success");
       onClose();
@@ -799,6 +808,15 @@ function TripSettingsDialog({
             </datalist>
           </label>
         </div>
+        <label className="field">
+          <span className="field__label">Travelers without accounts</span>
+          <textarea rows={2} value={travelers} onChange={e => setTravelers(e.target.value)} />
+          <span className="field__hint">One name per line. Available for tickets and payments, without giving access.</span>
+        </label>
+        <label className="field">
+          <span className="field__label">Ledgerly trip ID</span>
+          <input maxLength={120} value={ledgerly} onChange={e => setLedgerly(e.target.value)} />
+        </label>
         <p className="field__hint">
           Changing the dates adds or removes days at the end. Stops keep their
           day until that day is removed.
@@ -817,14 +835,7 @@ function PrintSheet({ store }: { store: ReturnType<typeof useTripStore> }) {
   const bundle = store.bundle;
   if (!bundle) return null;
   const timezone = bundle.trip.timezone;
-  const expensesTotal = bundle.expenses.reduce(
-    (sum, expense) => sum + expense.amount,
-    0,
-  );
-  const bookingTotal = bundle.reservations.reduce(
-    (sum, reservation) => sum + (reservation.cost ?? 0),
-    0,
-  );
+  const costs = tripCosts(bundle.expenses, bundle.reservations, store.currentUserId, bundle.trip.currency);
   return (
     <section className="print-sheet" aria-hidden="true">
       <header className="print-sheet__header">
@@ -841,12 +852,7 @@ function PrintSheet({ store }: { store: ReturnType<typeof useTripStore> }) {
         const bookings = store.reservations.filter(
           (reservation) =>
             reservation.start_at &&
-            new Intl.DateTimeFormat("en-CA", {
-              timeZone: timezone,
-              year: "numeric",
-              month: "2-digit",
-              day: "2-digit",
-            }).format(new Date(reservation.start_at)) === day.date,
+            dateKeyInZone(reservation.start_at, String(reservation.metadata?.departure_timezone || timezone)) === day.date,
         );
         return (
           <section className="print-day" key={day.id}>
@@ -878,6 +884,7 @@ function PrintSheet({ store }: { store: ReturnType<typeof useTripStore> }) {
                 <span>★</span>
                 <div>
                   <strong>{booking.title}</strong>
+                  {typeof booking.metadata?.important_note === "string" && <small>{booking.metadata.important_note}</small>}
                   <small>
                     {booking.provider}{" "}
                     {booking.confirmation_code
@@ -888,7 +895,8 @@ function PrintSheet({ store }: { store: ReturnType<typeof useTripStore> }) {
                 <span>
                   {booking.start_at
                     ? new Intl.DateTimeFormat(undefined, {
-                        timeZone: timezone,
+                        timeZone: String(booking.metadata?.departure_timezone || timezone),
+                        timeZoneName: "short",
                         hour: "numeric",
                         minute: "2-digit",
                       }).format(new Date(booking.start_at))
@@ -906,7 +914,7 @@ function PrintSheet({ store }: { store: ReturnType<typeof useTripStore> }) {
         <span>
           {plural(store.places.length, "place")} ·{" "}
           {plural(store.reservations.length, "booking")} ·{" "}
-          {money(expensesTotal + bookingTotal, bundle.trip.currency)} documented
+          {money(costs.trip_total, bundle.trip.currency)} planned and paid{costs.unconverted && ` (excludes ${costs.unconverted.join(", ")})`}
           cost
         </span>
         <span>Printed from Wanderer</span>

@@ -150,6 +150,50 @@ totals. Low-confidence candidates are shown but only imported with
 fills in `--items`. Duplicates (same confirmation code, same flight and date,
 or same title and start) are skipped.
 
+## Tickets and payments
+
+```sh
+wanderer trips update --trip California --ledgerly_id LD-93 --travelers Sam
+wanderer use ledgerly:LD-93
+wanderer reservations add --title "RDU to LAX" --type flight --confirmation ABC123 --cost 500 \
+  --start 2026-12-20T19:07 --departure_timezone America/New_York \
+  --end 2026-12-20T22:12 --arrival_timezone America/Los_Angeles --important_note "Seat 14C"
+wanderer expenses add --title Airfare --reservation ABC123 --amount 500 --external_payer Work \
+  --category flights --passenger Sam --ticket_number 001
+wanderer expenses add --title Exchange --reservation ABC123 --amount 61.19 --payer me \
+  --category flights --passenger Sam --ticket_number 002 --exchanged_ticket_number 001 \
+  --credit_applied 500 --card_label "Visa 1234" --reimbursement pending
+wanderer spend summary --by payer
+```
+
+`trip_total` includes shared booking estimates until linked expenses replace
+them. `spent` in the budget and `total` in spending summaries count cash
+payments only. Record just the new charge on an exchange, including zero
+for a fully credited fare. Use `credit_issued` and `credit_reference` for
+a future eCredit. Outside coverage creates no settlement debt. A full
+reimbursement reduces out-of-pocket spend when set to `reimbursed`.
+Trip members can read all payment details. Use only a card nickname or last
+four. `travelers` replaces the list of names and grants no access.
+
+## Google receipts
+
+With the Google Workspace CLI (`gws`) installed and signed in locally with
+read access, use the source ID wherever a tool accepts `--file`.
+
+```sh
+wanderer receipts add --expense Airfare --file drive:FILE_ID
+wanderer files add --reservation ABC123 --file gmail:MESSAGE_ID
+wanderer receipts add --expense Exchange --file '{"path":"gmail:MESSAGE_ID:ATTACHMENT_ID","name":"receipt.pdf"}'
+```
+
+A message uploads the full original email, including its attachments, to
+everyone on the trip. Use the attachment form for just one file. Drive
+Docs, Sheets and Slides export as PDFs. The 10 MB attachment limit applies.
+Dry runs skip Google. The local MCP bridge accepts the same path syntax
+only when launched with `WANDERER_MCP_GOOGLE_FILES=1`. Enable it only for
+a trusted assistant as it can copy files the local Google account can read
+to a shared trip. Remote MCP has no access to local Google sign-in.
+
 ## MCP
 
 ### Local (stdio)
@@ -173,7 +217,7 @@ extension.
 
 Server URL `https://wanderer-api.yoinklabs.dev/mcp`, header
 `Authorization: Bearer wnd_…` (a bot token). Streamable HTTP, stateless, JSON
-responses. Files are passed as `{"content_base64": …, "name": …}` (up to 1 MiB; a call is at most 2 MiB)
+responses. Files are passed as `{"content_base64": …, "name": …}` (up to 5 MB decoded, 7 MB per call)
 or `{"url": "https://…"}` (public https only, up to 10 MB, PDF/images/text
 types).
 

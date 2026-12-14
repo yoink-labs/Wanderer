@@ -9,7 +9,7 @@ const flag = description => ({ type: 'boolean', description });
 const strings = (description, item = text('Value.'), max = 50) => ({ type: 'array', description, items: item, minItems: 1, maxItems: max });
 
 const ref = (what, extra = '') => text(`${what}: full id, a unique id prefix (6+ characters), or a unique case-insensitive name.${extra}`);
-const trip = ref('Trip', ' "next" picks your soonest upcoming or current trip. The CLI fills this from `wanderer use`.');
+const trip = ref('Trip', ' ledgerly:ID looks up an exact Ledgerly ID. "next" picks your soonest upcoming or current trip. The CLI fills this from `wanderer use`.');
 const day = ref('Day', ' Also a 1-based day number or a YYYY-MM-DD date.');
 const place = ref('Stop (place)');
 const reservation = ref('Booking (reservation)');
@@ -25,19 +25,20 @@ const amount = number('Amount in major units, e.g. 84.20.', { minimum: 0, maximu
 // The one source for these lists: the tools below and the Worker's REST validation both use them.
 export const RESERVATION_TYPES = ['flight', 'lodging', 'car', 'restaurant', 'train', 'other'];
 export const PLACE_CATEGORIES = ['sight', 'food', 'lodging', 'activity', 'transport', 'shopping', 'note'];
-export const EXPENSE_CATEGORIES = ['food', 'lodging', 'transport', 'activities', 'shopping', 'other'];
+export const EXPENSE_CATEGORIES = ['food', 'lodging', 'transport', 'flights', 'activities', 'shopping', 'other'];
 export const SPLIT_MODES = ['equal', 'exact', 'percent', 'shares'];
 export const ATTACHMENT_KINDS = ['receipt', 'confirmation', 'ticket', 'boarding_pass', 'insurance', 'id', 'document'];
-/** Largest file sent inline as content_base64 (decoded), and largest image returned inline by files_get. */
-export const INLINE_FILE_BYTES = 1024 * 1024;
+/** Largest file sent inline as content_base64 (decoded), kept separate from the image response limit. */
+export const INLINE_FILE_BYTES = 5_000_000;
+export const INLINE_IMAGE_BYTES = 1024 * 1024;
 
 /** A file to upload. Exactly one source. `path` only works through the local CLI or `wanderer mcp`. */
 export const fileInput = {
   type: 'object',
-  description: 'A file: {"path":"~/x.pdf"} (local CLI/`wanderer mcp` only), {"content_base64":"...","name":"x.pdf"} (≤ 1 MiB), {"url":"https://..."} (public https, fetched by Wanderer), or {"attachment_id":"..."} for a file already on the trip.',
+  description: 'A file: {"path":"~/x.pdf"} (local CLI/`wanderer mcp` only), {"content_base64":"...","name":"x.pdf"} (≤ 5 MB), {"url":"https://..."} (public https, fetched by Wanderer), or {"attachment_id":"..."} for a file already on the trip.',
   properties: {
-    path: text('Local file path. Uploaded by the CLI or the local MCP bridge.', 4096),
-    content_base64: { type: 'string', description: 'Base64 file contents, at most 1 MiB decoded. Larger files: url, or a path through the CLI.', minLength: 4, maxLength: 1_500_000 },
+    path: text('Local path, drive:FILE_ID or gmail:MESSAGE_ID[:ATTACHMENT_ID]. Google requires local gws and explicit opt-in for stdio MCP.', 4096),
+    content_base64: { type: 'string', description: 'Base64 file contents, at most 5 MB decoded. Larger files: url, or a path through the CLI.', minLength: 4, maxLength: Math.ceil(INLINE_FILE_BYTES / 3) * 4 },
     url: { ...text('Public https URL to fetch.', 2000), pattern: '^https://' },
     attachment_id: text('A file already uploaded to this trip.', 80),
     name: text('File name, e.g. booking.pdf.', 180),
@@ -69,6 +70,9 @@ const placeFields = {
 };
 
 const reservationFields = {
+  departure_timezone: text('IANA zone for start, e.g. America/New_York. Defaults to trip timezone.', 64),
+  arrival_timezone: text('IANA zone for end, e.g. America/Los_Angeles. Defaults to trip timezone.', 64),
+  important_note: clearable('Short note visible on the ticket. Other notes stay in details.', 180),
   type: enumeration('Booking type. Finer kinds (bus, ferry, tour, event, insurance) go in metadata.subtype.', RESERVATION_TYPES),
   title: text('Title, e.g. "BA 123 London → Lisbon" or the hotel name.', 200),
   provider: clearable('Airline, hotel, company.', 200),
@@ -93,6 +97,16 @@ const expenseFields = {
   currency,
   category: enumeration('Category.', EXPENSE_CATEGORIES),
   payer: member,
+  external_payer: text('Name of a sponsor such as Work or Parents, instead of payer. No member split.', 100),
+  card_label: clearable('Card nickname or last four only. Shared with trip members.', 100),
+  reimbursement: enumeration('Full outside reimbursement. Pending and reimbursed charges do not create member debt.', ['none', 'pending', 'reimbursed']),
+  reservation: text('Shared booking reference, or "none" to unlink. Payments replace the planned cost.', 200),
+  passenger: clearable('Passenger name.', 100),
+  ticket_number: clearable('Ticket number, including leading zeros.', 100),
+  exchanged_ticket_number: clearable('Previous ticket exchanged for this one.', 100),
+  credit_reference: clearable('Airline eCredit reference.', 100),
+  credit_applied: number('Credit used. Enter only the new cash charge in amount.', { minimum: 0 }),
+  credit_issued: number('Credit issued for later use. Does not change cash paid.', { minimum: 0 }),
   date: text('When: YYYY-MM-DD or a time (trip timezone).', 40),
   split: enumeration('How to split. Defaults to equal.', SPLIT_MODES),
   with: strings('Who shares it (member references). Defaults to every member.', member),
@@ -131,10 +145,14 @@ export const tools = [
   op('trips_context', 'Everything about one trip in one compact call: days with stops, bookings with files and live flight status, money summary, checklist, members and your private layer. Start here before editing a trip.', { trip }, ['trip'], R),
   op('trips_create', 'Create a trip. Days are created from the start and end dates.', {
     title: text('Trip title.', 200), destination: text('Destination.', 200), start: date('First day.'), end: date('Last day.'),
+    ledgerly_id: clearable('Ledgerly trip ID.', 120),
+    travelers: { type: 'array', description: 'Replace the list of non-account traveler names. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
     currency, timezone: text('IANA timezone, e.g. Europe/Lisbon. Defaults to UTC.', 64), notes: text('Trip notes.', 20000), budget: number('Spending target in the trip currency.', { minimum: 0 }),
   }, ['title']),
   op('trips_update', 'Change a trip\'s title, destination, dates (days follow), currency, timezone, notes or budget.', {
     trip, title: text('Trip title.', 200), destination: clearable('Destination.', 200), start: date('First day.'), end: date('Last day.'),
+    ledgerly_id: clearable('Ledgerly trip ID.', 120),
+    travelers: { type: 'array', description: 'Replace the list of non-account traveler names. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
     currency, timezone: text('IANA timezone.', 64), notes: clearable('Trip notes.', 20000), budget: number('Spending target, 0 to clear.', { minimum: 0 }),
   }, ['trip']),
   op('trips_delete', 'Delete a trip and everything in it (owner only). Returns a preview first.', { trip }, ['trip'], D),
@@ -175,12 +193,12 @@ export const tools = [
   op('lists_delete', 'Delete a list. Its stops stay on the trip without a list.', { trip, list }, ['trip', 'list'], D),
 
   // Reservations
-  op('reservations_list', 'List bookings in time order, with local times in the trip timezone and file counts. Includes your private bookings.', {
+  op('reservations_list', 'List bookings in time order, with local departure and arrival times and file counts. Includes your private bookings.', {
     trip, type: enumeration('Only this type.', RESERVATION_TYPES),
   }, ['trip'], R),
   op('reservations_show', 'One booking in full: fields, metadata, linked files and live flight status (cached).', { trip, reservation }, ['trip', 'reservation'], R),
   op('reservations_add', 'Add a booking. Attach confirmation files with files. For a flight, set metadata.flight_number and flight_date (or use flights_track). To file a booking document you have read, prefer reservations_import (dedupes).', {
-    trip, ...reservationFields, private: flag('Only you see this booking.'), files: files('Confirmation, ticket or boarding pass files to attach.'),
+    trip, ...reservationFields, allow_duplicate: flag('Confirm a possible duplicate.'), private: flag('Only you see this booking.'), files: files('Confirmation, ticket or boarding pass files to attach.'),
   }, ['trip', 'title']),
   op('reservations_update', 'Change a booking\'s fields (shared or private).', { trip, reservation, ...reservationFields }, ['trip', 'reservation']),
   op('reservations_remove', 'Delete a booking (shared or private).', { trip, reservation }, ['trip', 'reservation'], D),
@@ -204,7 +222,7 @@ export const tools = [
 
   // Money
   op('expenses_list', 'List expenses, newest first, with payer name, split and receipt count.', {
-    trip, category: enumeration('Only this category.', EXPENSE_CATEGORIES), payer: member,
+    trip, category: enumeration('Only this category.', EXPENSE_CATEGORIES), payer: member, external_payer: expenseFields.external_payer,
   }, ['trip'], R),
   op('expenses_show', 'One expense with per-person shares and receipts.', { trip, expense }, ['trip', 'expense'], R),
   op('expenses_add', 'Record an expense and how it is split. Attach receipt photos or PDFs with files.', {
@@ -219,8 +237,8 @@ export const tools = [
   op('settlements_list', 'List recorded payments between members.', { trip }, ['trip'], R),
   op('budget_show', 'The trip budget, total spent (converted to the trip currency) and what is left.', { trip }, ['trip'], R),
   op('budget_set', 'Set the trip\'s spending target in the trip currency. 0 clears it.', { trip, amount }, ['trip', 'amount']),
-  op('spend_summary', 'Spending grouped by category, day or person, converted to the trip currency (free FX rates from Frankfurter).', {
-    trip, by: enumeration('Defaults to category.', ['category', 'day', 'person']),
+  op('spend_summary', 'Spending grouped by category, day, person or payer, converted to the trip currency (free FX rates from Frankfurter).', {
+    trip, by: enumeration('Defaults to category.', ['category', 'day', 'person', 'payer']),
   }, ['trip'], { readOnly: true, openWorld: true }),
 
   // Files

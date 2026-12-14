@@ -121,6 +121,7 @@ export class Ctx {
     if (!bundle) {
       bundle = await this.get<Bundle>(`/v1/trips/${id}/bundle`);
       bundle.attachments ??= [];
+      for (const expense of bundle.expenses) if (expense.subcategory) expense.category = expense.subcategory;
       this.session.bundles.set(id, bundle);
     }
     return bundle;

@@ -273,6 +273,7 @@ interface ResourceSpec {
   transform?: (row: Record<string, unknown>) => Record<string, unknown>;
   /** Coerce a validated client body before binding (booleans, arrays). */
   prepare?: (values: Record<string, unknown>, mode: "create" | "update") => void;
+  validate?: (env: Env, target: SideTarget, values: Record<string, unknown>) => Promise<void>;
   /** Body fields that are not columns. They go to `sideStatements`, and a PATCH may carry only them. */
   sideFields?: string[];
   /**
@@ -408,7 +409,8 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
         const row: Record<string, unknown> = { id: crypto.randomUUID(), ...pickWritable(spec, item) };
         row.trip_id = params.tripId;
         if (spec.createdBy) row[spec.createdBy] = user.id;
-        const side = spec.sideStatements && hasSide(item)
+        await spec.validate?.(env, { id: String(row.id), tripId: params.tripId, members }, row);
+        const side = spec.sideStatements
           ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members }, item, "create")
           : [];
         groups.push([insertStatement(env, spec.table, row), ...side]);
@@ -438,8 +440,10 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
       const side = hasSide(body);
       if (keys.length === 0 && !side) throw new ApiError(400, "empty_update", "Nothing to update.");
       // Side fields are validated before anything is written.
-      const sideStatements = side && spec.sideStatements
-        ? await spec.sideStatements(env, { id: params.id, tripId: params.tripId, members: memberLoader(env, params.tripId) }, body, "update")
+      const target = { id: params.id, tripId: params.tripId, members: memberLoader(env, params.tripId) };
+      await spec.validate?.(env, target, values);
+      const sideStatements = spec.sideStatements
+        ? await spec.sideStatements(env, target, body, "update")
         : [];
       const main = keys.length === 0
         ? env.DB.prepare(`SELECT * FROM ${spec.table} WHERE id = ? AND trip_id = ?`).bind(params.id, params.tripId)
@@ -622,8 +626,12 @@ on("GET", "/v1/trips", async ({ env, user }) => {
   )
     .bind(user.id, user.id)
     .all<Record<string, unknown>>();
-  return json(rows.results ?? []);
+  return json((rows.results ?? []).map(tripView));
 });
+
+function tripView(row: Record<string, unknown>) {
+  return { ...row, travelers: JSON.parse(String(row.travelers ?? "[]")) };
+}
 
 const tripWritable = [
   "title",
@@ -635,10 +643,19 @@ const tripWritable = [
   "notes",
   "timezone",
   "budget",
+  "ledgerly_id",
+  "travelers",
 ];
 
-/** Optional spending target in the trip currency. */
-function checkBudget(values: Record<string, unknown>): void {
+function checkTripFields(values: Record<string, unknown>): void {
+  if (values.ledgerly_id !== undefined) values.ledgerly_id = optionalText(values.ledgerly_id, "ledgerly_id", 120)?.trim() || null;
+  if (values.travelers !== undefined) {
+    if (!Array.isArray(values.travelers) || values.travelers.length > 100 ||
+        values.travelers.some(name => typeof name !== "string" || !name.trim() || name.length > 100)) {
+      throw new ApiError(400, "invalid_travelers", "Send up to 100 traveler names, each up to 100 characters.");
+    }
+    values.travelers = JSON.stringify([...new Set(values.travelers.map(name => name.trim()))]);
+  }
   if (values.budget === undefined || values.budget === null) return;
   const budget = Number(values.budget);
   if (typeof values.budget === "boolean" || !Number.isFinite(budget) || budget < 0) {
@@ -673,7 +690,7 @@ on("POST", "/v1/trips", async ({ env, request, user }) => {
   ) {
     throw new ApiError(400, "invalid_range", "The end date cannot be before the start date.");
   }
-  checkBudget(values);
+  checkTripFields(values);
   if (values.currency === undefined) values.currency = "USD";
   if (values.timezone === undefined) values.timezone = "UTC";
 
@@ -685,7 +702,7 @@ on("POST", "/v1/trips", async ({ env, request, user }) => {
   const dayCount = numberOfDays(body, values);
   if (dayCount > 0) await createDays(env, String(trip.id), String(values.start_date), dayCount);
 
-  return json(trip, 201);
+  return json(tripView(trip), 201);
 });
 
 function numberOfDays(body: Record<string, unknown>, values: Record<string, unknown>): number {
@@ -722,7 +739,7 @@ on("GET", "/v1/trips/:tripId", async ({ env, user, params }) => {
     .bind(params.tripId)
     .first();
   if (!row) throw new ApiError(404, "not_found", "That trip was not found.");
-  return json(row);
+  return json(tripView(row));
 });
 
 on("PATCH", "/v1/trips/:tripId", async ({ env, request, user, params }) => {
@@ -741,7 +758,7 @@ on("PATCH", "/v1/trips/:tripId", async ({ env, request, user, params }) => {
   if (values.end_date !== undefined && values.end_date !== null) {
     values.end_date = assertDateOnly(values.end_date, "end_date");
   }
-  checkBudget(values);
+  checkTripFields(values);
   const keys = Object.keys(values);
   if (keys.length === 0) throw new ApiError(400, "empty_update", "Nothing to update.");
 
@@ -757,7 +774,7 @@ on("PATCH", "/v1/trips/:tripId", async ({ env, request, user, params }) => {
     const count = numberOfDays({}, values);
     await syncDays(env, access.tripId, values.start_date, count);
   }
-  return json(row);
+  return json(tripView(row));
 });
 
 async function syncDays(env: Env, tripId: string, start: string, count: number): Promise<void> {
@@ -802,8 +819,8 @@ on("POST", "/v1/trips/:tripId/cover", async ({ env, request, user, params }) => 
   await env.MEDIA.put(key, bytes, { httpMetadata: { contentType } });
   const row = await env.DB.prepare("UPDATE trips SET cover_url = ?, updated_at = ? WHERE id = ? RETURNING *")
     .bind(mediaUrl(key, new URL(request.url).origin), new Date().toISOString(), params.tripId)
-    .first();
-  return json(row);
+    .first<Record<string, unknown>>();
+  return json(row ? tripView(row) : null);
 });
 
 on("GET", "/v1/places/search", async ({ env, url }) => searchPlaces(env.DB,url.searchParams.get('q')??'',env.PLACE_SEARCH_URL));
@@ -1009,6 +1026,9 @@ const reservationSpec: ResourceSpec = {
   // Clients send metadata as an object (or JSON text of one); D1 stores the text.
   prepare: (values) => {
     if (values.metadata !== undefined) values.metadata = metadataText(values.metadata);
+    if (values.cost != null && (typeof values.cost !== "number" || !Number.isFinite(values.cost) || values.cost < 0)) {
+      throw new ApiError(400, "invalid_cost", "The booking cost must be zero or more.");
+    }
   },
   transform: (row) => ({ ...row, metadata: parseMetadata(row.metadata) }),
 };
@@ -1048,16 +1068,20 @@ function splitWithList(value: unknown): unknown[] {
   return Array.isArray(list) ? list : [];
 }
 
+const paymentText = ["external_payer", "card_label", "passenger", "ticket_number", "exchanged_ticket_number", "credit_reference"];
+
 // Expenses carry their splits in the same request; both are written in one batch.
 registerTripResource(routes, "expenses", {
   table: "expenses",
-  choices: { category: EXPENSE_CATEGORIES, split_mode: SPLIT_MODES },
+  choices: { category: EXPENSE_CATEGORIES, split_mode: SPLIT_MODES, reimbursement: ["none", "pending", "reimbursed"] },
   writable: [
     "title",
     "amount",
     "currency",
     "category",
     "paid_by",
+    ...paymentText,
+    "reimbursement", "reservation_id", "credit_applied", "credit_issued",
     "split_with",
     "split_mode",
     "spent_at",
@@ -1069,6 +1093,25 @@ registerTripResource(routes, "expenses", {
   orderDir: "desc",
   createdBy: "created_by",
   prepare: (values, mode) => {
+    for (const key of paymentText) {
+      if (values[key] !== undefined) values[key] = optionalText(values[key], key, 100)?.trim() || null;
+    }
+    if (typeof values.card_label === "string" && /(?:\d[ -]*){12}/.test(values.card_label)) {
+      throw new ApiError(400, "invalid_card", "Use a card nickname or last four digits only.");
+    }
+    if (values.external_payer && values.paid_by) throw new ApiError(400, "invalid_payer", "Choose one payer.");
+    if (values.external_payer) {
+      values.paid_by = null;
+      values.split_with = [];
+      values.split_mode = "equal";
+    } else if (values.paid_by) values.external_payer = null;
+    for (const key of ["credit_applied", "credit_issued"]) {
+      if (!optionalNumber(values[key])) throw new ApiError(400, "invalid_credit", "Credit amounts must be zero or more.");
+    }
+    if (values.category !== undefined) {
+      values.subcategory = values.category === "flights" ? "flights" : null;
+      if (values.subcategory) values.category = "transport";
+    }
     // spent_at is NOT NULL: an expense sent without one happened now.
     if (mode === "create" && (values.spent_at === undefined || values.spent_at === null || values.spent_at === "")) {
       values.spent_at = new Date().toISOString();
@@ -1082,6 +1125,16 @@ registerTripResource(routes, "expenses", {
         throw new ApiError(400, "invalid_amount", "The amount must be zero or more.");
       }
       values.amount = amount;
+    }
+  },
+  async validate(env, target, values) {
+    if (values.paid_by != null && !(await target.members()).has(String(values.paid_by))) {
+      throw new ApiError(400, "invalid_payer", "Choose a trip member or name an external payer.");
+    }
+    if (values.reservation_id != null && (typeof values.reservation_id !== "string" ||
+        !await env.DB.prepare("SELECT id FROM reservations WHERE id = ? AND trip_id = ?")
+          .bind(values.reservation_id, target.tripId).first())) {
+      throw new ApiError(400, "invalid_link", "Select a shared booking on this trip.");
     }
   },
   transform: (row) => ({ ...row, split_with: splitWithList(row.split_with) }),
@@ -1100,6 +1153,10 @@ async function splitStatements(
   body: Record<string, unknown>,
   mode: "create" | "update",
 ): Promise<D1PreparedStatement[]> {
+  if (typeof body.external_payer === "string" && body.external_payer.trim()) {
+    body = { ...body, splits: [] };
+  }
+  if (body.splits === undefined) return [];
   if (!Array.isArray(body.splits)) {
     throw new ApiError(400, "invalid_splits", '"splits" must be a list of {"user_id", "amount", "weight"}.');
   }
@@ -1525,7 +1582,7 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
   const trip = trips.results[0];
   if (!trip) throw new ApiError(404, "not_found", "That trip was not found.");
   return json({
-    trip,
+    trip: tripView(trip),
     days: days.results ?? [],
     places: places.results ?? [],
     lists: lists.results ?? [],

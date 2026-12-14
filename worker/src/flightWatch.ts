@@ -55,9 +55,9 @@ export async function watchFlights(env: FlightEnv, scheduledTime = Date.now()): 
       (start_at IS NOT NULL AND start_at >= ? AND start_at <= ?)
       OR (start_at IS NULL AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.flight_date') END BETWEEN ? AND ?))`;
   const rows = await env.DB.prepare(
-    `SELECT type, title, start_at, metadata FROM reservations WHERE ${where}
+    `SELECT type, title, start_at, start_location, metadata FROM reservations WHERE ${where}
      UNION ALL
-     SELECT type, title, start_at, metadata FROM private_reservations WHERE ${where}`,
+     SELECT type, title, start_at, start_location, metadata FROM private_reservations WHERE ${where}`,
   )
     .bind(from.toISOString(), to.toISOString(), fromDay, toDay, from.toISOString(), to.toISOString(), fromDay, toDay)
     .all<FlightRow>();

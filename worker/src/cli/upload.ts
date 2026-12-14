@@ -34,7 +34,7 @@ function privateHost(hostname: string): boolean {
 /** Decodes content_base64, refusing anything over the inline cap before decoding it. */
 function base64Bytes(value: string): Uint8Array {
   const text = /\s/.test(value) ? value.replace(/\s/g, "") : value;
-  const tooLarge = () => new ApiError(413, "payload_too_large", "content_base64 is limited to 1 MiB. Use url, or the CLI with a path.");
+  const tooLarge = () => new ApiError(413, "payload_too_large", "content_base64 is limited to 5 MB. Use url, or the CLI with a path.");
   if (text.length > MAX_BASE64_CHARS) throw tooLarge();
   let bytes: Uint8Array;
   try {

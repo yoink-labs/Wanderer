@@ -29,6 +29,7 @@ export function equalShares(amount: number, userIds: string[]): Array<{ user_id:
 }
 
 export function sharesForExpense(expense: Expense, splits: ExpenseSplit[]): Array<{ user_id: string; amount: number }> {
+  if (expense.external_payer || (expense.reimbursement && expense.reimbursement !== "none")) return [];
   const stored = splits.filter((split) => split.expense_id === expense.id);
   if (stored.length && stored.some((split) => split.amount > 0)) {
     return stored.map((split) => ({ user_id: split.user_id, amount: split.amount }));
@@ -59,6 +60,7 @@ export function memberNets(
   for (const member of members) net.set(member.user_id, 0);
 
   for (const expense of expenses) {
+    if (expense.external_payer || (expense.reimbursement && expense.reimbursement !== "none")) continue;
     if (expense.paid_by) {
       net.set(expense.paid_by, (net.get(expense.paid_by) ?? 0) + expense.amount);
     }

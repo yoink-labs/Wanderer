@@ -1,3 +1,4 @@
+import { bookingZones } from "../../shared/bookingZones";
 /**
  * What the tool handlers share: the trip bundle type, small value helpers,
  * name resolution for each kind of thing, and the compact views tools return.
@@ -37,10 +38,10 @@ export function defined<T extends Row>(row: T): T {
 }
 
 /** A local or ISO time in the trip timezone -> ISO. "" clears. */
-export function when(value: string | undefined, b: Bundle, field: string): string | null | undefined {
+export function when(value: string | undefined, b: Bundle, field: string, zone = tz(b)): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === "") return null;
-  const parsed = fromLocal(value, tz(b));
+  const parsed = fromLocal(value, zone);
   if (!parsed) throw new ApiError(400, "invalid_time", `"${field}" must look like 2026-12-20T14:30 or an ISO time.`);
   return parsed;
 }
@@ -91,7 +92,7 @@ export const reservationRef = (b: Bundle, ref: string) =>
   pick(allReservations(b), ref, {
     what: "booking",
     names: (r) => [r.title, r.confirmation_code, meta(r).flight_number],
-    label: (r) => `${r.title}${r.start_at ? ` (${toLocal(r.start_at, tz(b))})` : ""}`,
+    label: (r) => `${r.title}${r.start_at ? ` (${toLocal(r.start_at, bookingZones(r, tz(b)).departure)})` : ""}`,
   });
 /** Shared (not private) stops and bookings: what expenses, files and the personal layer can point at. */
 export const sharedPlaceRef = (b: Bundle, ref: string) => pick(b.places, ref, { what: "shared stop", names: (r) => [r.name] });
@@ -141,8 +142,9 @@ export function placeView(b: Bundle, p: Row): Row {
   });
 }
 
-export function reservationView(b: Bundle, r: Row): Row {
+export function reservationView(b: Bundle, r: Row, compact = false): Row {
   const files = b.attachments.filter((f) => f.reservation_id === r.id);
+  const zones = bookingZones(r, tz(b));
   return defined({
     id: r.id,
     type: r.type,
@@ -150,15 +152,19 @@ export function reservationView(b: Bundle, r: Row): Row {
     provider: r.provider ?? undefined,
     confirmation_code: r.confirmation_code ?? undefined,
     start_at: r.start_at ?? null,
-    start_local: toLocal(r.start_at, tz(b)),
+    start_local: toLocal(r.start_at, zones.departure),
     end_at: r.end_at ?? null,
-    end_local: toLocal(r.end_at, tz(b)),
+    end_local: toLocal(r.end_at, zones.arrival),
     start_location: r.start_location ?? undefined,
     end_location: r.end_location ?? undefined,
+    departure_timezone: zones.departure,
+    arrival_timezone: zones.arrival,
+    expense_ids: b.expenses.filter(e => e.reservation_id === r.id).map(e => e.id),
     cost: r.cost ?? undefined,
     currency: r.currency ?? undefined,
-    notes: r.notes ?? undefined,
-    metadata: Object.keys(meta(r)).length ? meta(r) : undefined,
+    important_note: meta(r).important_note ?? undefined,
+    notes: compact ? undefined : r.notes ?? undefined,
+    metadata: !compact && Object.keys(meta(r)).length ? meta(r) : undefined,
     files: files.length || undefined,
     private: r._private ? true : undefined,
     hidden_for_you: hiddenSet(b).has(`reservation:${r.id}`) ? true : undefined,

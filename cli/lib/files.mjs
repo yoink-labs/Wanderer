@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { INLINE_FILE_BYTES } from './catalog.mjs';
+import { INLINE_IMAGE_BYTES } from './catalog.mjs';
+import { googleFile } from './googleFiles.mjs';
 import { configDir, WandererError } from './client.mjs';
 import { LOCAL_FILE_EXTENSIONS, asciiHeader, extensionOf, mimeFor } from './mime.mjs';
 
@@ -85,8 +86,7 @@ async function readLocalFile(path, nameHint, { trusted }) {
 }
 
 /** Uploads through POST /v1/trips/:id/attachments and returns the attachment row. */
-async function uploadPath(c, tripId, path, name, options) {
-  const file = await readLocalFile(path, name, options);
+async function uploadFile(c, tripId, file) {
   const headers = { 'content-type': file.type, 'x-file-name': asciiHeader(file.name) };
   return c.request('/v1/trips/' + encodeURIComponent(tripId) + '/attachments', { method: 'POST', raw: file.bytes, headers });
 }
@@ -110,16 +110,22 @@ export async function resolveFileArgs(c, name, args, resolveTrip, { trusted = fa
   const tripId = preview ? null : await resolveTrip(args.trip);
   const convert = async file => {
     if (!isLocal(file)) return file;
+    if (/^(gmail|drive):/.test(file.path)) {
+      const source = await googleFile(file.path, file.name, UPLOAD_LIMIT, { trusted, preview });
+      if (preview) return { name: source.name, content_base64: source.bytes.toString('base64') };
+      const row = await uploadFile(c, tripId, source);
+      return { attachment_id: row.id };
+    }
     if (preview) {
       if (name === 'reservations_import') {
         await checkLocalPath(file.path, { trusted });
         return { name: file.name ?? basename(file.path), content_base64: 'cHJldmlldw==' };
       }
       const local = await readLocalFile(file.path, file.name, { trusted });
-      if (local.bytes.length > INLINE_FILE_BYTES) return { name: local.name, content_base64: 'cHJldmlldw==' };
+      if (local.bytes.length > INLINE_IMAGE_BYTES) return { name: local.name, content_base64: 'cHJldmlldw==' };
       return { name: local.name, mime_type: local.type, content_base64: local.bytes.toString('base64') };
     }
-    const row = await uploadPath(c, tripId, file.path, file.name, { trusted });
+    const row = await uploadFile(c, tripId, await readLocalFile(file.path, file.name, { trusted }));
     return { attachment_id: row.id };
   };
   const next = { ...args };

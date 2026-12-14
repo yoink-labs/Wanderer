@@ -1,54 +1,83 @@
 import { Check, FileText, LoaderCircle, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { categoryLabels, money, summaryName } from "../lib/format";
 import { equalShares, roundMoney } from "../lib/money";
 import { todayKey } from "../lib/dates";
-import type { ExpenseCategory, SplitMode } from "../types";
+import type { Expense, ExpenseCategory, Reservation, SplitMode } from "../types";
 import { FilePickerButton, formatBytes, uploadAll } from "./Attachments";
 import { UPLOAD_LIMIT_BYTES } from "./useTripFiles";
 import type { TripStore } from "./useTripStore";
 
-const CATEGORIES: ExpenseCategory[] = ["food", "lodging", "transport", "activities", "shopping", "other"];
+const CATEGORIES: ExpenseCategory[] = ["food", "flights", "lodging", "transport", "activities", "shopping", "other"];
 
-export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose: () => void; store: TripStore }) {
+function bookingCategory(booking?: Reservation): ExpenseCategory {
+  switch (booking?.type) {
+    case "flight": return "flights";
+    case "lodging": return "lodging";
+    case "restaurant": return "food";
+    case "car": case "train": return "transport";
+    default: return booking ? "other" : "food";
+  }
+}
+
+interface Props {
+  onClose: () => void;
+  store: TripStore;
+  expense?: Expense;
+  booking?: Reservation;
+}
+
+export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
   const { toast } = useToast();
-  const currency = store.bundle?.trip.currency ?? "USD";
-  const members = store.bundle?.members ?? [];
-  const currentUserId = store.currentUserId ?? members[0]?.user_id ?? null;
-  const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState("");
-  const [category, setCategory] = useState<ExpenseCategory>("food");
-  const [paidBy, setPaidBy] = useState(currentUserId ?? "");
-  const [splitMode, setSplitMode] = useState<"equal" | "exact">("equal");
-  const [participants, setParticipants] = useState<string[]>(members.map((member) => member.user_id));
-  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>({});
-  const [spentAt, setSpentAt] = useState(todayKey());
-  const [notes, setNotes] = useState("");
+  const bundle = store.bundle!;
+  const members = bundle.members;
+  const currentUserId = store.currentUserId ?? members[0]?.user_id;
+  const [reservationId, setReservationId] = useState(expense?.reservation_id ?? booking?.id ?? "");
+  const [currency, setCurrency] = useState(expense?.currency || booking?.currency || bundle.trip.currency);
+  const [title, setTitle] = useState(expense?.title ?? booking?.title ?? "");
+  const hasPayment = (id?: string) => Boolean(id && bundle.expenses.some(e => e.reservation_id === id));
+  const estimate = (r?: Reservation) => hasPayment(r?.id) ? "" : String(r?.cost ?? "");
+  const [amount, setAmount] = useState(String(expense?.amount ?? estimate(booking)));
+  const [category, setCategory] = useState<ExpenseCategory>(expense?.category ?? bookingCategory(booking));
+  const [paidBy, setPaidBy] = useState(expense?.external_payer ? "external" : expense?.paid_by ?? (expense ? "" : currentUserId));
+  const [sponsor, setSponsor] = useState(expense?.external_payer ?? "");
+  const [card, setCard] = useState(expense?.card_label ?? "");
+  const [reimbursement, setReimbursement] = useState(expense?.reimbursement ?? "none");
+  const [passenger, setPassenger] = useState(expense?.passenger ?? "");
+  const [ticket, setTicket] = useState(expense?.ticket_number ?? "");
+  const [previous, setPrevious] = useState(expense?.exchanged_ticket_number ?? "");
+  const [reference, setReference] = useState(expense?.credit_reference ?? "");
+  const [applied, setApplied] = useState(String(expense?.credit_applied ?? ""));
+  const [issued, setIssued] = useState(String(expense?.credit_issued ?? ""));
+  const [splitMode, setSplitMode] = useState<SplitMode>(expense?.split_mode ?? "equal");
+  const [participants, setParticipants] = useState(expense?.split_with.length ? expense.split_with : members.map(m => m.user_id));
+  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(bundle.expense_splits.filter(s => s.expense_id === expense?.id).map(s => [s.user_id, String(s.amount)])));
+  const [spentAt, setSpentAt] = useState(expense?.spent_at.slice(0, 10) ?? todayKey());
+  const [notes, setNotes] = useState(expense?.notes ?? "");
   const [receipts, setReceipts] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const external = paidBy === "external";
+  const covered = external || reimbursement !== "none";
+  const weighted = splitMode === "percent" || splitMode === "shares";
+  const total = Number(amount);
+  const shares = equalShares(total || 0, participants);
 
-  useEffect(() => {
-    if (!open) return;
-    setTitle("");
-    setAmount("");
-    setCategory("food");
-    setPaidBy(currentUserId ?? "");
-    setSplitMode("equal");
-    setParticipants(members.map((member) => member.user_id));
-    setExactAmounts({});
-    setSpentAt(todayKey());
-    setNotes("");
-    setReceipts([]);
-    setError(null);
-  }, [open, currentUserId, members.map((member) => member.user_id).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const total = Number(amount) || 0;
-  const shares = useMemo(() => equalShares(total, participants), [total, participants]);
-
-  if (!open) return null;
+  function link(id: string) {
+    setReservationId(id);
+    const item = bundle.reservations.find(r => r.id === id);
+    if (!item || expense) return;
+    const previous = bundle.reservations.find(r => r.id === reservationId);
+    if (!title || title === previous?.title) setTitle(item.title);
+    if (!amount || amount === estimate(previous)) {
+      setCurrency(item.currency || bundle.trip.currency);
+      setAmount(estimate(item));
+    }
+    setCategory(bookingCategory(item));
+  }
 
   function toggleParticipant(userId: string) {
     setParticipants((current) =>
@@ -63,31 +92,39 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
       setError("Name this expense.");
       return;
     }
-    if (!Number.isFinite(total) || total <= 0) {
-      setError("Add an amount greater than zero.");
+    if (!amount.trim() || !Number.isFinite(total) || total < 0 || (!total && !Number(applied) && !Number(issued))) {
+      setError("Enter the cash paid. Zero is allowed for a credit.");
       return;
     }
-    if (!paidBy) {
+    if (!paidBy || (external && !sponsor.trim())) {
       setError("Choose who paid.");
       return;
     }
-    if (!participants.length) {
+    if (/(?:\d[ -]*){12}/.test(card)) {
+      setError("Use a card nickname or last four digits only.");
+      return;
+    }
+    const ids = covered ? (external ? [] : [paidBy]) : participants;
+    if (!external && !ids.length) {
       setError("Choose at least one person to split with.");
       return;
     }
-    let splits: Array<{ user_id: string; amount: number }>;
-    if (splitMode === "exact") {
-      splits = participants.map((userId) => ({
-        user_id: userId,
-        amount: roundMoney(Number(exactAmounts[userId] ?? 0)),
-      }));
+    let splits: Array<{ user_id: string; amount: number }> | undefined;
+    if (!covered && weighted) {
+      if (total !== expense?.amount) {
+        setError("Choose equal or exact shares before changing the amount.");
+        return;
+      }
+      // Keep the original weighted rows when editing other details.
+    } else if (!covered && splitMode === "exact") {
+      splits = ids.map(user_id => ({ user_id, amount: roundMoney(Number(exactAmounts[user_id] || 0)) }));
       const sum = roundMoney(splits.reduce((value, split) => value + split.amount, 0));
-      if (Math.abs(sum - total) > 0.011) {
-        setError(`The exact shares add up to ${money(sum, currency)}, not ${money(total, currency)}.`);
+      if (splits.some(s => !Number.isFinite(s.amount) || s.amount < 0) || sum !== roundMoney(total)) {
+        setError(`Enter non-negative shares totaling ${money(total, currency)}.`);
         return;
       }
     } else {
-      splits = equalShares(total, participants);
+      splits = equalShares(total, ids);
     }
     const tooLarge = receipts.find((file) => file.size > UPLOAD_LIMIT_BYTES);
     if (tooLarge) {
@@ -96,27 +133,33 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
     }
     setSaving(true);
     try {
-      const created = await store.addExpense({
+      const created = await store.saveExpense({
         title: title.trim(),
         amount: roundMoney(total),
         currency,
         category,
-        paid_by: paidBy,
-        split_with: participants,
-        split_mode: splitMode,
-        spent_at: spentAt,
-        notes: notes.trim() || null,
+        paid_by: external ? null : paidBy,
+        external_payer: external ? sponsor.trim() : null,
+        card_label: card.trim() || null, reimbursement,
+        reservation_id: reservationId || null,
+        passenger: passenger.trim() || null, ticket_number: ticket.trim() || null,
+        exchanged_ticket_number: previous.trim() || null, credit_reference: reference.trim() || null,
+        credit_applied: applied ? Number(applied) : null, credit_issued: issued ? Number(issued) : null,
+        split_with: ids,
+        split_mode: covered ? "equal" : splitMode,
+        spent_at: expense?.spent_at.slice(0, 10) === spentAt ? expense.spent_at : spentAt,
+        notes: expense && expense.notes === notes ? notes : notes.trim() || null,
         splits,
-      });
+      }, expense?.id);
       if (created && receipts.length) {
         const result = await uploadAll(store, receipts, { expense_id: created.id, kind: "receipt" });
         if (result.failed.length) {
-          toast(`Expense added, but a receipt didn't upload. ${result.failed.join(" ")}`, "error");
+          toast(`Expense saved, but a receipt didn't upload. ${result.failed.join(" ")}`, "error");
         } else {
-          toast(receipts.length === 1 ? "Expense added with its receipt" : `Expense added with ${receipts.length} receipts`, "success");
+          toast(receipts.length === 1 ? "Expense saved with its receipt" : `Expense saved with ${receipts.length} receipts`, "success");
         }
       } else {
-        toast("Expense added", "success");
+        toast(expense ? "Expense updated" : "Expense added", "success");
       }
       onClose();
     } catch (caught) {
@@ -128,17 +171,17 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
 
   return (
     <Dialog
-      open={open}
+      open
       onClose={onClose}
-      title="Add an expense"
-      description={`Recorded in ${currency}. Split it equally or enter exact amounts.`}
+      title={expense ? "Edit expense" : "Add an expense"}
+      description="Payment and ticket details are shared with trip members."
       wide
       footer={
         <>
           <button type="button" className="button button--secondary" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="submit" form="expense-form" className="button button--primary" disabled={saving || !store.canWrite}>
             {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
-            {saving ? "Saving…" : "Add expense"}
+            {saving ? "Saving…" : expense ? "Save changes" : "Add expense"}
           </button>
         </>
       }
@@ -158,27 +201,31 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
           </label>
         </div>
 
-        <fieldset className="field field--fieldset">
-          <legend className="field__label">Category</legend>
-          <div className="category-grid">
-            {CATEGORIES.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={`category-choice ${category === item ? "is-active" : ""}`}
-                onClick={() => setCategory(item)}
-                aria-pressed={category === item}
-              >
-                {categoryLabels[item]}
-              </button>
-            ))}
-          </div>
-        </fieldset>
+        <div className="field-row">
+          <label className="field">
+            <span className="field__label">Category</span>
+            <select value={category} onChange={e => setCategory(e.target.value as ExpenseCategory)}>
+              {CATEGORIES.map(item => <option value={item} key={item}>{categoryLabels[item]}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">Booking</span>
+            <select value={reservationId} onChange={e => link(e.target.value)}>
+              <option value="">None</option>
+              {bundle.reservations.map(r => <option key={r.id} value={r.id}>{r.title}{r.confirmation_code && ` · ${r.confirmation_code}`}</option>)}
+            </select>
+          </label>
+        </div>
 
+        {!expense && hasPayment(reservationId) && (
+          <p className="quiet-note">This booking already has a payment. Enter only the new charge.</p>
+        )}
         <div className="field-row">
           <label className="field">
             <span className="field__label">Paid by</span>
             <select value={paidBy} onChange={(event) => setPaidBy(event.target.value)}>
+              {!paidBy && <option value="">Choose a payer</option>}
+              <option value="external">Someone else…</option>
               {members.map((member) => (
                 <option value={member.user_id} key={member.user_id}>
                   {member.user_id === currentUserId ? "You" : summaryName(member.display_name, member.email)}
@@ -188,10 +235,34 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
           </label>
           <label className="field">
             <span className="field__label">Date</span>
-            <input type="date" value={spentAt} onChange={(event) => setSpentAt(event.target.value)} />
+            <input type="date" required value={spentAt} onChange={(event) => setSpentAt(event.target.value)} />
           </label>
         </div>
 
+        {external && (
+          <label className="field">
+            <span className="field__label">Who covered it?</span>
+            <input list="trip-travelers" maxLength={100} value={sponsor} onChange={e => setSponsor(e.target.value)} placeholder="Work, Parents…" />
+          </label>
+        )}
+        <datalist id="trip-travelers">
+          {[...new Set([...(bundle.trip.travelers ?? []), ...members.map(m => summaryName(m.display_name, m.email))])].map(name => <option key={name} value={name} />)}
+        </datalist>
+        <div className="field-row">
+          <label className="field">
+            <span className="field__label">Card nickname or last four</span>
+            <input autoComplete="off" maxLength={100} value={card} onChange={e => setCard(e.target.value)} placeholder="Visa •1234" />
+          </label>
+          <label className="field">
+            <span className="field__label">Reimbursement</span>
+            <select value={reimbursement} onChange={e => setReimbursement(e.target.value as typeof reimbursement)}>
+              <option value="none">None</option>
+              <option value="pending">Pending</option>
+              <option value="reimbursed">Reimbursed</option>
+            </select>
+          </label>
+        </div>
+        {covered ? <p className="field__hint">Covered outside the group. No split or settlement.</p> : members.length > 1 && (
         <fieldset className="field field--fieldset">
           <legend className="field__label">Split</legend>
           <div className="segmented segmented--compact">
@@ -202,7 +273,7 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
               Exact amounts
             </button>
           </div>
-          <div className="split-list">
+          {weighted ? <p className="field__hint">Keeping existing weighted shares.</p> : <div className="split-list">
             {members.map((member) => {
               const chosen = participants.includes(member.user_id);
               const equalShare = shares.find((share) => share.user_id === member.user_id)?.amount ?? 0;
@@ -230,14 +301,46 @@ export function ExpenseDialog({ open, onClose, store }: { open: boolean; onClose
                 </div>
               );
             })}
-          </div>
+          </div>}
         </fieldset>
+        )}
+        <details className="record-details" open={category === "flights" || Boolean(passenger || ticket || previous || reference || applied || issued)}>
+          <summary>Ticket &amp; exchange</summary>
+          <div className="field-row">
+            <label className="field"><span className="field__label">Passenger</span>
+              <input list="trip-travelers" maxLength={100} value={passenger} onChange={e => setPassenger(e.target.value)} />
+            </label>
+            <label className="field"><span className="field__label">Ticket number</span>
+              <input maxLength={100} value={ticket} onChange={e => setTicket(e.target.value)} />
+            </label>
+          </div>
+          <div className="field-row">
+            <label className="field"><span className="field__label">Previous ticket number</span>
+              <input maxLength={100} value={previous} onChange={e => setPrevious(e.target.value)} />
+            </label>
+            <label className="field"><span className="field__label">eCredit reference</span>
+              <input maxLength={100} value={reference} onChange={e => setReference(e.target.value)} />
+            </label>
+          </div>
+          <div className="field-row">
+            <label className="field"><span className="field__label">Credit applied ({currency})</span>
+              <input type="number" min="0" step="0.01" value={applied} onChange={e => setApplied(e.target.value)} />
+            </label>
+            <label className="field"><span className="field__label">Credit issued ({currency})</span>
+              <input type="number" min="0" step="0.01" value={issued} onChange={e => setIssued(e.target.value)} />
+            </label>
+          </div>
+          <p className="field__hint">Enter only the new charge in Amount. Credits stay on the ticket and don’t count as cash.</p>
+        </details>
 
+        <details className="record-details">
+          <summary>Notes</summary>
         <label className="field">
           <span className="field__label">Notes <span className="field__optional">optional</span></span>
           <input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Cash, shared taxi, who had the extra glass…" />
         </label>
 
+        </details>
         {store.filesAvailable && (
           <div className="field">
             <span className="field__label">Receipt <span className="field__optional">optional</span></span>
