@@ -195,7 +195,7 @@ REST changes:
 - `GET /v1/agenda?days=14&trip=ID` -> time-ordered upcoming items across the
   user's trips: flights (with live status when cached), check-ins/outs,
   other reservations, timed stops; each with `trip_id`, `trip_title`,
-  local time in the trip timezone and UTC.
+  local time at the booking endpoint (trip zone for stops) and UTC.
 
 ## 5. Flights and "keep me up to date" (free)
 
@@ -243,8 +243,11 @@ alerts are out of scope here; note them in the README as follow-ups.
 Names use underscores; the CLI spells them with spaces
 (`reservations_add` -> `wanderer reservations add`). `R` read-only,
 `D` destructive (preview, then `yes` + `revision`). All writes take `dry_run`.
-Times accept `2026-12-20T14:30` (trip timezone) or a full ISO instant; results
-carry both `*_at` (UTC) and `*_local`.
+Times accept `2026-12-20T14:30` or a full ISO instant. Local booking times use
+the explicit endpoint zone, the inferred flight airport zone, then the trip
+zone. Other times use the trip zone. Results carry both `*_at` (UTC) and
+`*_local`. Use `allow_duplicate` when intentionally adding another copy
+with `reservations_add` or `flights_track`.
 
 | Area | Tools |
 | --- | --- |

@@ -129,6 +129,15 @@ Every refresh (cron or on demand) diffs the old and new payload and writes
 events older than 30 days are deleted. A booking whose `metadata` is not JSON
 cannot break the cron's query.
 
+## Shared booking costs
+
+Apply `0009_trip_costs.sql` before deploying the matching API. It adds trip
+references and travelers, payment and ticket fields, and an optional link
+to a shared booking. Old expenses keep their existing amounts and payer.
+A flight is stored as transport with a flights subcategory so existing iOS
+clients can still decode it. The website and CLI read the subcategory.
+See [the CLI examples](../cli/README.md) for the payment and credit rules.
+
 ## Local development
 
 ```bash

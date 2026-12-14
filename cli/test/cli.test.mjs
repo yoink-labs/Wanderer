@@ -164,8 +164,10 @@ test('--yes on a destructive tool confirms against the preview revision; ambigui
 });
 
 test('documents import previews without uploading, then uploads with --yes', async t => {
+  let alreadyImported = false;
   const { requests, env } = await fakeServer(t, ({ url, json }) => {
     if (url === '/v1/cli' && json.name === 'trips_show') return [200, { id: 'trip-9' }];
+    if (json?.arguments?.dry_run) return [200, { dry_run: true, result: { would_create: alreadyImported ? [] : json.arguments.items } }];
     if (url.endsWith('/attachments')) return [201, { id: 'att-9', name: 'trip.ics' }];
     return [200, json.arguments.yes ? { created: [{ id: 'r1' }], skipped: [] } : { preview: true, would_create: json.arguments.items }];
   });
@@ -176,6 +178,11 @@ test('documents import previews without uploading, then uploads with --yes', asy
   const done = JSON.parse((await run(['documents', 'import', fixture('trip.ics'), '--trip', 'Spain', '--yes', '--json'], { env })).stdout);
   assert.deepEqual(done.created, [{ id: 'r1' }]);
   assert.deepEqual(requests.at(-1).json.arguments.file, { attachment_id: 'att-9' });
+  alreadyImported = true;
+  const repeat = await run(['documents', 'import', fixture('trip.ics'), '--trip', 'Spain', '--yes', '--json'], { env });
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.equal(requests.filter(r => r.url.endsWith('/attachments')).length, 1, 'a duplicate must not upload another copy');
+  assert.equal(requests.at(-1).json.arguments.file, undefined);
 });
 
 test('login --token-stdin saves a verified token without it touching argv', async t => {
