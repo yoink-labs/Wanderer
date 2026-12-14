@@ -1,13 +1,16 @@
 # Wanderer for the web
 
-A web trip-planning workspace with an Overview, a day-by-day Itinerary, and
-Budget. A slim date rail and independently scrolling document sit beside a
-persistent map. At phone widths, a Planner/Map toggle and day picker keep the
-same workflow usable at 390px. Light and dark appearance follow the Atlas
-palette used by iOS; the web layout is designed for the browser.
+The trip sidebar links to each section and itinerary day. On smaller screens,
+use the section picker and the itinerary day picker. Day and booking links
+open the matching entry directly, including after a refresh.
 
-Overview gathers the cover, travelers, reservations, notes, and named saved-place
-lists. Select any stop or pin to open its details and edit notes. Times use the
+Overview shows the trip cover, up to four booking previews, travelers, trip
+notes and named saved-place lists. Open a preview to see its full ticket.
+The map is available in Overview and Itinerary when a place has coordinates.
+It starts open on wide itineraries. If the selected day has no pins, the map
+shows all pinned places and explains why.
+
+Select any stop or pin to open its details and edit notes. Times use the
 trip timezone for stops and each airport's timezone for flight reservations.
 Dashed map lines are straight-line connections, not driving routes. Travel labels
 estimate walking at 4.5 km/h from great-circle distances and say so explicitly.

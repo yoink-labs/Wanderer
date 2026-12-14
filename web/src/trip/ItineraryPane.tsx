@@ -15,6 +15,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { Fragment, forwardRef, useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { Menu, type MenuEntry } from "../components/Menu";
 import { useToast } from "../components/Toast";
@@ -39,8 +40,9 @@ import { flightsForReservation, reservationDateKey, type TripStore } from "./use
 
 interface ItineraryPaneProps {
   store: TripStore;
+  wide: boolean;
   selectedDayId: string | null;
-  onSelectDay: (dayId: string | null, options?: { scroll?: boolean }) => void;
+  onSelectDay: (dayId: string | null) => void;
   selectedPlaceId: string | null;
   onSelectPlace: (placeId: string) => void;
   onAddPlace: (dayId: string | null) => void;
@@ -63,15 +65,14 @@ function scrollPlannerNode(
       delta -
       (block === "center"
         ? container.clientHeight / 2 - node.clientHeight / 2
-        : window.innerWidth < 900
-          ? 72
-          : 16),
-    behavior: "smooth",
+        : (container.querySelector<HTMLElement>(".itinerary-day-picker")?.offsetHeight || 16)),
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
   });
 }
 
 export function ItineraryPane({
   store,
+  wide,
   selectedDayId,
   onSelectDay,
   selectedPlaceId,
@@ -82,6 +83,7 @@ export function ItineraryPane({
   onOpenOnlyYou,
 }: ItineraryPaneProps) {
   const days = store.bundle?.days ?? [];
+  const { key: navigationKey } = useLocation();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [movePlace, setMovePlace] = useState<Place | null>(null);
   const [moveDayId, setMoveDayId] = useState<string>("");
@@ -94,7 +96,10 @@ export function ItineraryPane({
   const timezone = store.bundle?.trip.timezone ?? "UTC";
 
   useEffect(() => {
-    if (!selectedDayId) return;
+    if (!selectedDayId) {
+      document.querySelector(".planner-scroll")?.scrollTo({ top: 0 });
+      return;
+    }
     if (selectedDayId === "unscheduled") {
       scrollPlannerNode(document.getElementById("itinerary-unscheduled"));
       return;
@@ -105,7 +110,7 @@ export function ItineraryPane({
       return next;
     });
     scrollPlannerNode(document.getElementById(`itinerary-${selectedDayId}`));
-  }, [selectedDayId]);
+  }, [selectedDayId, navigationKey, wide]);
 
   useEffect(() => {
     if (!selectedPlaceId) return;
@@ -174,7 +179,7 @@ export function ItineraryPane({
           )}
           {days.map((day) => (
             <option key={day.id} value={day.id}>
-              {fmtDateLong(day.date)}
+              {day.date ? fmtDateLong(day.date) : `Day ${day.day_index + 1}`}
             </option>
           ))}
         </select>
@@ -249,7 +254,9 @@ export function ItineraryPane({
             });
           return items;
         });
-        const isCollapsed = collapsed.has(day.id);
+        const count = dayPlaces.length + dayReservations.length + events.length;
+        const empty = !count && !day.notes && selectedDayId !== day.id;
+        const isCollapsed = empty || collapsed.has(day.id);
         const mapUrl = googleMapsUrl(dayPlaces);
         return (
           <section
@@ -262,7 +269,7 @@ export function ItineraryPane({
               <button
                 type="button"
                 className="day-section__collapse"
-                onClick={() => toggle(day.id)}
+                onClick={() => empty ? onSelectDay(day.id) : toggle(day.id)}
                 aria-expanded={!isCollapsed}
                 aria-label={`${isCollapsed ? "Expand" : "Collapse"} day ${day.day_index + 1}`}
               >
@@ -281,16 +288,9 @@ export function ItineraryPane({
                     {day.title || `Day ${day.day_index + 1}`}
                   </span>
                 </span>
-                {dayPlaces.length + dayReservations.length + events.length >
-                  0 && (
+                {count > 0 && (
                   <span className="day-section__summary">
-                    {dayPlaces.length + dayReservations.length + events.length}{" "}
-                    {dayPlaces.length +
-                      dayReservations.length +
-                      events.length ===
-                    1
-                      ? "plan"
-                      : "plans"}
+                    {count} {count === 1 ? "plan" : "plans"}
                   </span>
                 )}
                 {isCollapsed ? (
@@ -311,14 +311,7 @@ export function ItineraryPane({
                   >
                     <ExternalLink size={16} />
                   </a>
-                ) : (
-                  <span
-                    className="icon-button icon-button--quiet is-disabled"
-                    title="Add two places with coordinates for a route"
-                  >
-                    <ExternalLink size={16} />
-                  </span>
-                )}
+                ) : null}
                 <button
                   type="button"
                   className="icon-button icon-button--quiet"
@@ -332,17 +325,13 @@ export function ItineraryPane({
               </div>
             </header>
 
-            {!isCollapsed &&
-              (dayPlaces.length + dayReservations.length + events.length > 0 ||
-                selectedDayId === day.id) && (
+            {!isCollapsed && (
                 <div className="day-section__body">
                   <DayNote store={store} day={day} />
-                  {dayPlaces.length === 0 &&
-                  dayReservations.length === 0 &&
-                  events.length === 0 ? (
+                  {count === 0 ? (
                     <div className="day-empty">
                       <span className="day-empty__line" aria-hidden="true" />
-                      <p>Nothing pinned yet. Give the day a shape.</p>
+                      <p>No stops planned for this day.</p>
                       <button
                         type="button"
                         className="button button--secondary button--small"
@@ -355,12 +344,10 @@ export function ItineraryPane({
                   ) : (
                     <div className="stop-list">
                       {events.map((event) => (
-                        <button
+                        <Link
                           key={event.key}
                           className="booking-event"
-                          onClick={() =>
-                            onEditReservation(event.reservation, false)
-                          }
+                          to={`/trips/${store.tripId}/bookings#booking-${event.reservation.id}`}
                         >
                           <ReservationTypeIcon
                             type={event.reservation.type}
@@ -374,7 +361,7 @@ export function ItineraryPane({
                               ? timeRangeInZone(event.time, null, bookingZones(event.reservation, timezone)[event.time === event.reservation.start_at ? "departure" : "arrival"])
                               : event.reservation.start_location}
                           </span>
-                        </button>
+                        </Link>
                       ))}
                       {dayPlaces.map((place, index) => (
                         <Fragment key={place.id}>
@@ -449,7 +436,7 @@ export function ItineraryPane({
         bookingsWithoutDate.length > 0 ||
         selectedDayId === "unscheduled") && (
         <section
-          className="day-section day-section--unscheduled"
+          className={`day-section day-section--unscheduled ${selectedDayId === "unscheduled" ? "is-focused" : ""}`}
           id="itinerary-unscheduled"
         >
           <header className="day-section__header">
@@ -844,7 +831,7 @@ const PlaceRow = forwardRef<HTMLDivElement, PlaceRowProps>(function PlaceRow(
             onSelect();
           }
         }}
-        aria-label={`${place.name}${time ? `, ${time}` : ""}${place.address ? `, ${place.address}` : ""}. Select on map.`}
+        aria-label={`${place.name}${time ? `, ${time}` : ""}${place.address ? `, ${place.address}` : ""}. View place details.`}
       >
         <div className="place-row__top">
           <span
@@ -1041,7 +1028,7 @@ function BookingRow({
               ? "Stay"
               : reservation.type[0].toUpperCase() + reservation.type.slice(1)}
           </span>
-          <h3>{reservation.title}</h3>
+          <h3><Link to={`/trips/${store.tripId}/bookings#booking-${reservation.id}`}>{reservation.title}</Link></h3>
           {privateItem && <OnlyYouBadge />}
           {overridden && <OnlyYouBadge label="Your version" />}
         </div>

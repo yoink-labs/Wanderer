@@ -11,8 +11,7 @@ import {
   MoreHorizontal,
   NotebookPen,
   Paperclip,
-  Pencil,
-  Plus,
+  LayoutDashboard,
   Printer,
   RefreshCw,
   Settings2,
@@ -21,17 +20,19 @@ import {
   UserRound,
   Wallet,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
-import { useSession } from "../auth/session";
-import { AvatarStack } from "../components/Avatar";
-import { CoverArt } from "../components/CoverArt";
+import { useEffect, useState } from "react";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { Menu, type MenuEntry } from "../components/Menu";
 import { ErrorState, TripSkeleton } from "../components/States";
 import { useToast } from "../components/Toast";
 import {
-  countdownLabel,
+  dateKeyInZone,
   estimatedTimezone,
   fmtDate,
   fmtDateRange,
@@ -42,7 +43,6 @@ import {
   downloadText,
   googleMapsUrl,
 } from "../lib/exports";
-import { summaryName } from "../lib/format";
 import { BookingsView } from "../trip/BookingsView";
 import { BudgetView } from "../trip/BudgetView";
 import { ChecklistView } from "../trip/ChecklistView";
@@ -50,6 +50,7 @@ import { FilesView } from "../trip/FilesView";
 import { OverviewPane } from "../trip/OverviewPane";
 import { PlaceDetail } from "../trip/PlaceDetail";
 import { ItineraryPane } from "../trip/ItineraryPane";
+import { hasCoordinates } from "../lib/route";
 import { MapPane } from "../trip/MapPane";
 import { NotesView } from "../trip/NotesView";
 import { OnlyYouPanel } from "../trip/OnlyYouPanel";
@@ -57,23 +58,14 @@ import { PlaceDialog } from "../trip/PlaceDialog";
 import { ReservationDialog } from "../trip/ReservationDialog";
 import { ShareView } from "../trip/ShareView";
 import { PrintSheet } from "../trip/PrintSheet";
-import { useTripStore } from "../trip/useTripStore";
+import { reservationDateKey, useTripStore } from "../trip/useTripStore";
 import type { Place, Reservation } from "../types";
 
-const TOOLS = new Set([
-  "overview",
-  "plan",
-  "bookings",
-  "budget",
-  "checklist",
-  "notes",
-  "files",
-  "share",
-]);
+const WIDE_PLANNER = "(min-width: 1000px)";
 
 const TABS = [
-  { id: "overview", label: "Overview", icon: NotebookPen },
-  { id: "plan", label: "Itinerary", icon: Map },
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "plan", label: "Itinerary", icon: CalendarDays },
   { id: "bookings", label: "Bookings", icon: Ticket },
   { id: "budget", label: "Budget", icon: Wallet },
   { id: "checklist", label: "Checklist", icon: ListChecks },
@@ -102,21 +94,30 @@ const CURRENCIES = [
 
 export default function TripWorkspace() {
   const { tripId = "", tool: rawTool } = useParams();
-  const tool = TOOLS.has(rawTool ?? "") ? (rawTool as string) : "overview";
+  const [params] = useSearchParams();
+  const tool =
+    rawTool === "share"
+      ? rawTool
+      : (TABS.find((tab) => tab.id === rawTool)?.id ?? "overview");
   const store = useTripStore(tripId);
-  const session = useSession();
   const navigate = useNavigate();
   const { toast } = useToast();
-  const [selectedDayId, setSelectedDayId] = useState<string | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
-  // A three-pane workspace needs room for three readable columns. Below
-  // ~1100px the map starts collapsed and the button brings it back, instead
-  // of squeezing the itinerary into a narrow strip.
-  const records = ["bookings", "budget", "files"].includes(tool);
-  const [mapVisible, setMapVisible] = useState(true);
-  const [mobileView, setMobileView] = useState<"itinerary" | "map">(
-    "itinerary",
+  const [wide, setWide] = useState(
+    () => window.matchMedia(WIDE_PLANNER).matches,
   );
+  const [mapVisible, setMapVisible] = useState<boolean | null>(null);
+  const [mobileMap, setMobileMap] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia(WIDE_PLANNER);
+    const resize = () => {
+      setWide(media.matches);
+      setMobileMap(false);
+    };
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+
   const [placeDialog, setPlaceDialog] = useState<{
     open: boolean;
     place: Place | null;
@@ -133,32 +134,26 @@ export default function TripWorkspace() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const initializedDay = useRef<string | null>(null);
-
   const trip = store.bundle?.trip;
   const days = store.bundle?.days ?? [];
-  const members = store.bundle?.members ?? [];
-  const memberNames = members.map((member) =>
-    summaryName(member.display_name, member.email),
-  );
+
+  useEffect(() => {
+    // Keep the active date in view on long trips and after following a deep link.
+    document
+      .querySelector(".planner-rail [aria-current=step]")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [params, tool, store.loading, wide]);
 
   useEffect(() => {
     document.title = trip ? `${trip.title} · Wanderer` : "Wanderer";
   }, [trip]);
 
   useEffect(() => {
-    if (!store.bundle || initializedDay.current === store.bundle.trip.id)
-      return;
-    initializedDay.current = store.bundle.trip.id;
-    const today = new Date().toISOString().slice(0, 10);
-    const current = store.bundle.days.find((day) => day.date === today);
-    setSelectedDayId(current?.id ?? store.bundle.days[0]?.id ?? null);
-  }, [store.bundle]);
-
-  useEffect(() => {
+    if (tool !== "plan") setMobileMap(false);
+    setSelectedPlaceId(null);
     setPlaceDialog((current) => ({ ...current, open: false }));
     setReservationDialog((current) => ({ ...current, open: false }));
-  }, [tool]);
+  }, [tool, tripId]);
 
   if (store.loading) {
     return (
@@ -225,9 +220,9 @@ export default function TripWorkspace() {
           } as MenuEntry,
         ]
       : []),
-    { separator: true },
     ...(store.role === "owner"
       ? [
+          { separator: true } as MenuEntry,
           {
             label: "Delete trip",
             icon: <AlertTriangle size={15} />,
@@ -236,24 +231,55 @@ export default function TripWorkspace() {
           } as MenuEntry,
         ]
       : []),
-  ].filter((entry) => !("separator" in entry) || true) as MenuEntry[];
+  ];
 
-  const dayPlaces =
-    selectedDayId && selectedDayId !== "unscheduled"
-      ? store.places.filter((place) => place.day_id === selectedDayId)
-      : [];
-  const dayRoute = googleMapsUrl(dayPlaces);
+  const base = `/trips/${trip.id}`;
+  const sectionUrl = (id: string) =>
+    id === "overview" ? base : `${base}/${id}`;
+  const tabs = TABS.filter(
+    (tab) => tab.id !== "files" || store.filesAvailable || tool === "files",
+  );
+  const planner = tool === "overview" || tool === "plan";
+  const canMap = planner && store.places.some(hasCoordinates);
+  const showMap =
+    canMap && (wide ? (mapVisible ?? tool === "plan") : mobileMap);
+  const today = dateKeyInZone(new Date().toISOString(), trip.timezone);
+  const day = params.get("day");
+  const selectedDayId =
+    day === "all"
+      ? null
+      : day === "unscheduled" || days.some((d) => d.id === day)
+        ? day
+        : ((days.find((d) => d.date === today) ?? days[0])?.id ?? null);
+  const dayUrl = (id: string | null) =>
+    `${base}/plan?day=${encodeURIComponent(id ?? "all")}`;
+  const dayRoute =
+    showMap && tool === "plan" && selectedDayId
+      ? googleMapsUrl(
+          store.places.filter(
+            (p) => p.day_id === selectedDayId && hasCoordinates(p),
+          ),
+        )
+      : null;
+  const selectedPlace = store.places.find((p) => p.id === selectedPlaceId);
+  const hasIdeas =
+    store.places.some((p) => !p.day_id) ||
+    store.reservations.some((r) => !r.start_at);
+  const bookingDates = new Set(
+    store.reservations.map((r) => reservationDateKey(r, trip.timezone)),
+  );
 
-  function selectDay(dayId: string | null, options?: { scroll?: boolean }) {
-    setSelectedDayId(dayId);
-    if (!options?.scroll) return;
-    if (window.innerWidth < 900) setMobileView("itinerary");
+  function selectDay(dayId: string | null) {
+    setSelectedPlaceId(null);
+    navigate(dayUrl(dayId));
   }
 
   function selectPlace(placeId: string) {
-    setSelectedPlaceId(placeId);
     const place = store.places.find((item) => item.id === placeId);
-    if (place?.day_id) setSelectedDayId(place.day_id);
+    if (tool === "plan" && place && place.day_id !== selectedDayId) {
+      navigate(dayUrl(place.day_id ?? "unscheduled"));
+    }
+    setSelectedPlaceId(placeId);
   }
 
   function openAddPlace(dayId: string | null, listId?: string) {
@@ -303,99 +329,6 @@ export default function TripWorkspace() {
 
   return (
     <div className={`workspace-page ${store.offline ? "is-offline" : ""}`}>
-      <header className="trip-header">
-        <div className="trip-header__top page-shell">
-          <Link to="/" className="trip-header__back" aria-label="Back to trips">
-            <ArrowLeft size={17} />
-            <span>Trips</span>
-          </Link>
-          <div className="trip-header__identity">
-            <CoverArt
-              seed={trip.id}
-              destination={trip.destination}
-              imageUrl={trip.cover_url}
-              variant="rail"
-              showMark={false}
-              className="trip-header__cover"
-            />
-            <div className="trip-header__copy">
-              <span className="trip-header__destination">
-                {trip.destination || "Somewhere new"}
-              </span>
-              <h1>{trip.title}</h1>
-              <div className="trip-header__meta">
-                <span>
-                  <CalendarDays size={14} />{" "}
-                  {fmtDateRange(trip.start_date, trip.end_date)}
-                </span>
-                <span className="dot" />
-                <span>{countdownLabel(trip.start_date, trip.end_date)}</span>
-              </div>
-            </div>
-          </div>
-          <div className="trip-header__actions">
-            <div
-              className="trip-header__members"
-              title={memberNames.join(", ")}
-            >
-              <AvatarStack names={memberNames} max={4} />
-            </div>
-            <Link
-              to={`/trips/${trip.id}/share`}
-              className="button button--primary button--small trip-header__share"
-            >
-              <Share2 size={15} /> Share
-            </Link>
-            <Menu
-              entries={exportEntries.filter(
-                (entry) => !("separator" in entry) || true,
-              )}
-              label="Trip actions and exports"
-              trigger={
-                <>
-                  <MoreHorizontal size={17} />
-                  <span className="sr-only">More actions</span>
-                </>
-              }
-              triggerClassName="button button--secondary button--small"
-            />
-          </div>
-        </div>
-
-        <nav className="trip-tabs page-shell" aria-label="Trip sections">
-          <div className="trip-tabs__scroll">
-            {TABS.filter((tab) => tab.id !== "files" || store.filesAvailable || tool === "files").map((tab) => {
-              const Icon = tab.icon;
-              const to =
-                tab.id === "overview"
-                  ? `/trips/${trip.id}`
-                  : `/trips/${trip.id}/${tab.id}`;
-              return (
-                <NavLink
-                  key={tab.id}
-                  to={to}
-                  end={tab.id === "overview"}
-                  className={({ isActive }) =>
-                    `trip-tab ${isActive ? "is-active" : ""}`
-                  }
-                >
-                  <Icon size={16} />
-                  {tab.label}
-                </NavLink>
-              );
-            })}
-          </div>
-          {!records && <button
-            type="button"
-            className={`button button--secondary button--small map-collapse-button ${!mapVisible ? "is-visible" : ""}`}
-            onClick={() => setMapVisible((current) => !current)}
-            aria-pressed={!mapVisible}
-          >
-            <Map size={15} /> {mapVisible ? "Hide map" : "Show map"}
-          </button>}
-        </nav>
-      </header>
-
       {(store.offline || store.role === "viewer" || store.isGuest) && (
         <div className="workspace-banners page-shell">
           {store.offline && (
@@ -440,80 +373,139 @@ export default function TripWorkspace() {
               <UserRound size={18} />
               <div>
                 <strong>Guest plan on this device</strong>
-                <p>
-                  Sign in to sync and invite friends.
-                </p>
+                <p>Sign in to sync and invite friends.</p>
               </div>
-              <button
-                type="button"
-                className="button button--ink button--small"
-                onClick={session.signIn}
-              >
-                Sign in
-              </button>
             </div>
           )}
         </div>
       )}
 
       <div
-        className={records ? "planner-workspace planner-workspace--records" : `planner-workspace planner-workspace--mobile-${mobileView} ${!mapVisible ? "planner-workspace--no-map" : ""}`}
+        className={`planner-workspace ${showMap ? "has-map" : ""} ${planner ? "" : "planner-workspace--records"}`}
       >
-        {!records && <nav className="planner-rail" aria-label="Planner navigation">
-          <Link
-            className={tool === "overview" ? "is-active" : ""}
-            to={`/trips/${trip.id}`}
-          >
-            <NotebookPen size={17} />
-            Overview
+        <nav className="planner-rail" aria-label="Trip sections">
+          <Link className="planner-back" to="/" aria-label="Back to trips">
+            <ArrowLeft size={18} />
           </Link>
-          {tool === "overview" && (
-            <div className="planner-rail__sub">
-              <a href="#overview-notes">Trip notes</a>
-              <a href="#overview-reservations">Reservations</a>
-              <a href="#overview-places">Places to visit</a>
+          {tool !== "overview" && (
+            <Link className="planner-title" to={base}>
+              <strong>{trip.title}</strong>
+              <span>{fmtDateRange(trip.start_date, trip.end_date)}</span>
+            </Link>
+          )}
+          <label className="planner-mobile-section">
+            {tool !== "overview" && <span>{trip.title}</span>}
+            <select
+              className="planner-picker"
+              aria-label="Trip section"
+              value={tool}
+              onChange={(e) => {
+                setMobileMap(false);
+                navigate(sectionUrl(e.target.value));
+              }}
+            >
+              {tabs.map((tab) => (
+                <option key={tab.id} value={tab.id}>
+                  {tab.label}
+                </option>
+              ))}
+              {tool === "share" && <option value="share">Share</option>}
+            </select>
+          </label>
+          <div className="planner-links">
+            {tabs.map(({ id, label, icon: Icon }) => (
+              <Link
+                key={id}
+                aria-current={tool === id ? "page" : undefined}
+                to={sectionUrl(id)}
+              >
+                <Icon size={17} /> {label}
+              </Link>
+            ))}
+          </div>
+          {canMap && (
+            <button
+              type="button"
+              className="planner-map-toggle"
+              aria-expanded={showMap}
+              onClick={() => {
+                setSelectedPlaceId(null);
+                if (wide) setMapVisible(!showMap);
+                else setMobileMap(!showMap);
+              }}
+            >
+              <Map size={17} />{" "}
+              {wide
+                ? showMap
+                  ? "Hide map"
+                  : "Show map"
+                : showMap
+                  ? "List"
+                  : "Map"}
+            </button>
+          )}
+          {(days.length > 0 || hasIdeas) && (
+            <div className="planner-rail__days">
+              <h2>Jump to day</h2>
+              {days.map((day) => {
+                const active = tool === "plan" && selectedDayId === day.id;
+                const count = store.places.filter(
+                  (p) => p.day_id === day.id && p.category !== "note",
+                ).length;
+                return (
+                  <Link
+                    key={day.id}
+                    aria-current={active ? "step" : undefined}
+                    to={dayUrl(day.id)}
+                    onClick={() => setSelectedPlaceId(null)}
+                  >
+                    <span>{day.day_index + 1}</span>
+                    {day.date
+                      ? fmtDate(day.date, { weekday: "short" })
+                      : day.title || `Day ${day.day_index + 1}`}
+                    {day.date && bookingDates.has(day.date) && (
+                      <Ticket size={14} aria-label="Booking" />
+                    )}
+                    {count > 0 && (
+                      <small>
+                        {count} <MapPin size={12} aria-label="stops" />
+                      </small>
+                    )}
+                  </Link>
+                );
+              })}
+              {hasIdeas && (
+                <Link
+                  to={dayUrl("unscheduled")}
+                  aria-current={
+                    tool === "plan" && selectedDayId === "unscheduled"
+                      ? "step"
+                      : undefined
+                  }
+                  onClick={() => setSelectedPlaceId(null)}
+                >
+                  <MapPin size={16} /> Unscheduled
+                </Link>
+              )}
             </div>
           )}
-          <Link
-            className={tool === "plan" ? "is-active" : ""}
-            to={`/trips/${trip.id}/plan`}
-          >
-            <CalendarDays size={17} />
-            Itinerary
-          </Link>
-          <div className="planner-rail__days">
-            {days.map((day) => {
-              const active = tool === "plan" && selectedDayId === day.id;
-              const count = store.places.filter(
-                (place) => place.day_id === day.id && place.category !== "note",
-              ).length;
-              return (
-                <Link
-                  key={day.id}
-                  className={active ? "is-active" : ""}
-                  aria-current={active ? "step" : undefined}
-                  to={`/trips/${trip.id}/plan`}
-                  onClick={() => selectDay(day.id, { scroll: true })}
-                >
-                  <span aria-hidden="true">{day.day_index + 1}</span>
-                  <strong>
-                    {day.date
-                      ? fmtDate(day.date, { weekday: "short", month: "short", day: "numeric" })
-                      : `Day ${day.day_index + 1}`}
-                  </strong>
-                  <small>{count} {count === 1 ? "stop" : "stops"}</small>
-                </Link>
-              );
-            })}
+          <div className="planner-actions">
+            <Link
+              to={sectionUrl("share")}
+              aria-label="Share trip"
+              className="button button--primary"
+            >
+              <Share2 size={16} />
+              <span>Share</span>
+            </Link>
+            <Menu
+              entries={exportEntries}
+              label="Trip actions and exports"
+              trigger={<MoreHorizontal size={18} />}
+              triggerClassName="button button--secondary"
+            />
           </div>
-          <Link
-            className={tool === "budget" ? "is-active" : ""}
-            to={`/trips/${trip.id}/budget`}
-          >
-            <Wallet size={17} />
-            Budget
-          </Link>
-        </nav>}
+        </nav>
         <div className="planner-scroll" key={tool}>
           {tool === "overview" && (
             <OverviewPane
@@ -521,12 +513,12 @@ export default function TripWorkspace() {
               onAdd={(listId) => openAddPlace(null, listId)}
               onSelect={selectPlace}
               onAddBooking={openAddReservation}
-              onEditBooking={openEditReservation}
             />
           )}
           {tool === "plan" && (
             <ItineraryPane
               store={store}
+              wide={wide}
               selectedDayId={selectedDayId}
               onSelectDay={selectDay}
               selectedPlaceId={selectedPlaceId}
@@ -550,60 +542,38 @@ export default function TripWorkspace() {
           {tool === "files" && <FilesView store={store} />}
           {tool === "share" && <ShareView store={store} />}
         </div>
-        {!records && <div className="planner-map">
-          <MapPane
-            places={store.places}
-            days={days}
-            focusDayId={tool === "plan" ? selectedDayId : null}
-            onFocusDay={(dayId) => {
-              setSelectedDayId(dayId);
-              if (dayId) navigate(`/trips/${trip.id}/plan`);
-            }}
-            selectedPlaceId={selectedPlaceId}
-            onSelectPlace={selectPlace}
-          />
-          {dayRoute && tool === "plan" && (
-            <a
-              className="planner-directions"
-              href={dayRoute}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <MapPin size={14} />
-              Directions for this day
-            </a>
-          )}
-        </div>}
-        {!records && selectedPlaceId &&
-          store.places.find((p) => p.id === selectedPlaceId) && (
-            <PlaceDetail
-              place={store.places.find((p) => p.id === selectedPlaceId)!}
-              store={store}
-              onClose={() => setSelectedPlaceId(null)}
-              onEdit={openEditPlace}
+        {showMap && (
+          <div className="planner-map">
+            <MapPane
+              places={store.places}
+              days={days}
+              focusDayId={tool === "plan" ? selectedDayId : null}
+              onFocusDay={selectDay}
+              selectedPlaceId={selectedPlaceId}
+              onSelectPlace={selectPlace}
             />
-          )}
+            {dayRoute && (
+              <a
+                className="planner-directions"
+                href={dayRoute}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <MapPin size={14} />
+                Directions for this day
+              </a>
+            )}
+          </div>
+        )}
+        {planner && selectedPlace && (
+          <PlaceDetail
+            place={selectedPlace}
+            store={store}
+            onClose={() => setSelectedPlaceId(null)}
+            onEdit={openEditPlace}
+          />
+        )}
       </div>
-      {!records && <div
-        className="mobile-switch"
-        role="group"
-        aria-label="Switch between planner and map"
-      >
-        <button
-          className={mobileView === "itinerary" ? "is-active" : ""}
-          onClick={() => setMobileView("itinerary")}
-        >
-          <ListChecks size={16} />
-          Planner
-        </button>
-        <button
-          className={mobileView === "map" ? "is-active" : ""}
-          onClick={() => setMobileView("map")}
-        >
-          <Map size={16} />
-          Map
-        </button>
-      </div>}
 
       <PlaceDialog
         open={placeDialog.open}
