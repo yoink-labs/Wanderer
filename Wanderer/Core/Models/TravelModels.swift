@@ -403,10 +403,13 @@ struct SettlementRecord: Codable, Identifiable, Hashable {
 }
 
 struct MemberBalance: Identifiable, Hashable {
-    let member: TripMemberProfile
+    let userId: UUID
+    let displayName: String
+    let initials: String
     let net: Double
 
-    var id: UUID { member.userId }
+    static func formerName(_ id: UUID) -> String { "Former member · \(id.uuidString.prefix(6))" }
+    var id: UUID { userId }
     var isOwed: Bool { net > 0.005 }
     var owes: Bool { net < -0.005 }
 }

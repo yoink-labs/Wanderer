@@ -161,6 +161,8 @@ function cleanReservationOverride(patch: Partial<ReservationInput>): Record<stri
   return Object.fromEntries(Object.entries(patch).filter(([key, value]) => allowed.includes(key) && value !== undefined));
 }
 
+type SaveExpenseArgs = [input: ExpenseInput] | [input: Partial<ExpenseInput>, id: string];
+
 export interface TripStore extends TripFiles {
   tripId: string;
   isGuest: boolean;
@@ -186,6 +188,7 @@ export interface TripStore extends TripFiles {
   overriddenPlaces: Place[];
   overriddenReservations: Reservation[];
   reload: () => Promise<void>;
+  refresh: (signal?: AbortSignal) => Promise<void>;
   refreshFlights: () => Promise<void>;
   updateTrip: (patch: Partial<Bundle["trip"]>) => Promise<void>;
   removeMember: (userId: string) => Promise<void>;
@@ -205,7 +208,7 @@ export interface TripStore extends TripFiles {
   savePersonalVersion: (itemType: "place" | "reservation", itemId: string, data: Record<string, unknown>) => Promise<void>;
   restorePersonal: (itemType: "place" | "reservation", itemId: string) => Promise<void>;
   /** Resolves to the created expense for signed-in trips, null for guest plans. */
-  saveExpense: (input: ExpenseInput, id?: string) => Promise<Expense | null>;
+  saveExpense: (...args: SaveExpenseArgs) => Promise<Expense | null>;
   deleteExpense: (id: string) => Promise<void>;
   addSettlement: (input: { from_user: string; to_user: string; amount: number; currency: string; settled_at?: string; note?: string | null }) => Promise<void>;
   addChecklistItem: (title: string) => Promise<void>;
@@ -262,6 +265,18 @@ export function useTripStore(tripId: string): TripStore {
     }
   }, [isGuest, session.api, session.isSignedIn, tripId]);
 
+  // A revoked trip must disappear even when the browser blocks storage.
+  const clearRevokedTrip = useCallback((caught: unknown, email?: string | null) => {
+    if (!(caught instanceof ApiRequestError) || ![401, 403, 404].includes(caught.status)) return;
+    setBundle(null);
+    setError(caught.message);
+    try {
+      localStorage.removeItem(cacheKey(tripId, email));
+    } catch {
+      // Storage is optional.
+    }
+  }, [tripId]);
+
   const load = useCallback(async () => {
     if (mounted.current) {
       setLoading(true);
@@ -308,11 +323,8 @@ export function useTripStore(tripId: string): TripStore {
       void loadFlights();
     } catch (caught) {
       const email = profileResult?.email ?? session.user?.email;
-      // A revoked trip returns 404. Only use the offline copy for network failures.
-      if (caught instanceof ApiRequestError && [401, 403, 404].includes(caught.status)) {
-        localStorage.removeItem(cacheKey(tripId, email));
-        setBundle(null);
-      }
+      if (!mounted.current) return;
+      clearRevokedTrip(caught, email);
       const cached = isNetworkError(caught) ? readCache(tripId, email) : null;
       if (cached) {
         if (!mounted.current) return;
@@ -328,7 +340,7 @@ export function useTripStore(tripId: string): TripStore {
       setError(caught instanceof Error ? caught.message : "Couldn't open this trip.");
       setLoading(false);
     }
-  }, [isGuest, loadFlights, session.api, session.user?.email, tripId]);
+  }, [clearRevokedTrip, isGuest, loadFlights, session.api, session.user?.email, tripId]);
 
   useEffect(() => {
     void load();
@@ -422,7 +434,7 @@ export function useTripStore(tripId: string): TripStore {
     if (role === "viewer") throw new Error("You have view-only access to this trip.");
   }, [offline, role]);
 
-  const refreshQuietly = useCallback(async () => {
+  const refreshQuietly = useCallback(async (signal?: AbortSignal) => {
     if (isGuest) {
       const local = guestBundle(tripId);
       if (local && mounted.current) {
@@ -433,7 +445,7 @@ export function useTripStore(tripId: string): TripStore {
     }
     try {
       const next = await session.api.bundle(tripId);
-      if (!mounted.current) return;
+      if (!mounted.current || signal?.aborted) return;
       const savedAt = writeCache(tripId, profile?.email ?? session.user?.email, next);
       noteBundle(next);
       setBundle(next);
@@ -441,10 +453,12 @@ export function useTripStore(tripId: string): TripStore {
       setOffline(false);
       setError(null);
     } catch (caught) {
-      if (isNetworkError(caught) && mounted.current) setOffline(true);
+      if (!mounted.current || signal?.aborted) return;
+      clearRevokedTrip(caught, profile?.email ?? session.user?.email);
+      if (isNetworkError(caught)) setOffline(true);
       throw caught;
     }
-  }, [isGuest, profile?.email, session.api, session.user?.email, tripId]);
+  }, [clearRevokedTrip, isGuest, profile?.email, session.api, session.user?.email, tripId]);
 
   const guestMutate = useCallback(
     (mutate: (local: Bundle) => void) => {
@@ -465,6 +479,19 @@ export function useTripStore(tripId: string): TripStore {
   const updateTrip = useCallback(
     async (patch: Partial<Bundle["trip"]>) => {
       ensureWritable();
+      if (patch.travelers) {
+        const names = patch.travelers.map(name => name.trim().toLowerCase());
+        if (names.length > 100 || names.some(name => !name || name.length > 100)) {
+          throw new Error("Add up to 100 travelers, with up to 100 characters per name.");
+        }
+        // Older lists allowed case variants. Always let people remove names from them.
+        const previous = bundle?.trip.travelers ?? [];
+        const onlyRemoving = names.length < previous.length && new Set(patch.travelers).size === names.length
+          && patch.travelers.every(name => previous.includes(name));
+        if (!onlyRemoving && new Set(names).size !== names.length) {
+          throw new Error("That name is already on the trip. Use a last name or initial to tell two people apart.");
+        }
+      }
       if (isGuest) {
         const updated = updateGuestTrip(tripId, patch);
         if (!updated) throw new Error("That guest trip isn't on this device anymore.");
@@ -759,7 +786,8 @@ export function useTripStore(tripId: string): TripStore {
   );
 
   const saveExpense = useCallback(
-    async (input: ExpenseInput, id?: string) => {
+    async (...args: SaveExpenseArgs) => {
+      const [input, id] = args;
       ensureWritable();
       if (isGuest) {
         guestMutate((local) => {
@@ -784,7 +812,9 @@ export function useTripStore(tripId: string): TripStore {
         });
         return null;
       }
-      const created = id ? await session.api.updateExpense(tripId, id, input) : await session.api.addExpense(tripId, input);
+      const created = args.length === 1
+        ? await session.api.addExpense(tripId, args[0])
+        : await session.api.updateExpense(tripId, args[1], args[0]);
       await afterMutation();
       return created ?? null;
     },
@@ -905,6 +935,7 @@ export function useTripStore(tripId: string): TripStore {
     overriddenPlaces: merged.overriddenPlaces,
     overriddenReservations: merged.overriddenReservations,
     reload: load,
+    refresh: refreshQuietly,
     refreshFlights: loadFlights,
     updateTrip,
     removeMember,

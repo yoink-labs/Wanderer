@@ -173,11 +173,11 @@ export interface Member {
   trip_id?: string;
   user_id: string;
   role: TripRole;
-  profile_id?: string;
+  profile_id?: string | null;
   display_name: string | null;
   email: string | null;
   joined_at?: string;
-  profiles?: { id: string; display_name: string | null; email: string | null };
+  profiles?: { id: string; display_name: string | null; email: string | null } | null;
 }
 
 export interface PersonalOverride {

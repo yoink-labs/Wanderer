@@ -9,7 +9,7 @@ export interface DirectedDebt {
 }
 
 export interface MemberNet {
-  member: Member;
+  userId: string;
   name: string;
   net: number;
 }
@@ -19,6 +19,7 @@ export function roundMoney(value: number): number {
 }
 
 export function equalShares(amount: number, userIds: string[]): Array<{ user_id: string; amount: number }> {
+  userIds = [...new Set(userIds.filter(id => typeof id === "string" && id.length > 0))];
   if (!userIds.length) return [];
   const totalCents = Math.round(amount * 100);
   const base = Math.floor(totalCents / userIds.length);
@@ -51,6 +52,10 @@ export function sharesForExpense(expense: Expense, splits: ExpenseSplit[]): Arra
   return equalShares(expense.amount, expense.split_with);
 }
 
+export function formerMemberName(id: string) {
+  return `Former member · ${id.slice(0, 6).toUpperCase()}`;
+}
+
 export function memberNets(
   expenses: Expense[],
   splits: ExpenseSplit[],
@@ -74,16 +79,19 @@ export function memberNets(
     net.set(settlement.to_user, (net.get(settlement.to_user) ?? 0) - settlement.amount);
   }
 
-  return members.map((member) => ({
-    member,
-    name: summaryName(member.display_name, member.email),
-    net: roundMoney(net.get(member.user_id) ?? 0),
-  }));
+  // Past payments and debts survive access changes. Keep former members
+  // out of the active roster and the pickers for new expenses.
+  const active = new Map(members.map(member => [member.user_id, member]));
+  return Array.from(net, ([userId, value]) => {
+    const member = active.get(userId);
+    const name = member ? summaryName(member.display_name, member.email) : formerMemberName(userId);
+    return { userId, name, net: roundMoney(value) };
+  });
 }
 
 export function simplifyDebts(nets: MemberNet[]): DirectedDebt[] {
-  const debtors = nets.filter((net) => net.net < -0.005).map((net) => ({ id: net.member.user_id, amount: -net.net }));
-  const creditors = nets.filter((net) => net.net > 0.005).map((net) => ({ id: net.member.user_id, amount: net.net }));
+  const debtors = nets.filter((net) => net.net < -0.005).map((net) => ({ id: net.userId, amount: -net.net }));
+  const creditors = nets.filter((net) => net.net > 0.005).map((net) => ({ id: net.userId, amount: net.net }));
   debtors.sort((a, b) => b.amount - a.amount);
   creditors.sort((a, b) => b.amount - a.amount);
   const debts: DirectedDebt[] = [];

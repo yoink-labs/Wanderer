@@ -66,35 +66,48 @@ export function ShareView({ store }: { store: TripStore }) {
   const [pendingRemove, setPendingRemove] = useState<Removal | null>(null);
   const [removing, setRemoving] = useState(false);
 
-  const [loadingInvites, setLoadingInvites] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const { refresh, tripId, isGuest } = store;
   const canInvite = store.canWrite && !store.isGuest && session.isSignedIn;
-  const busy = inviting || removing;
-  const pending = invites.filter((invite) => !invite.accepted_at && (!invite.expires_at || Date.parse(invite.expires_at) > Date.now()));
+  const busy = inviting || removing || refreshing;
+  const activeEmails = new Set(members.map(member => member.email?.toLowerCase()));
+  const pending = invites.filter(invite => !invite.accepted_at && !activeEmails.has(invite.email.toLowerCase())
+    && (!invite.expires_at || Date.parse(invite.expires_at) > Date.now()));
 
   useEffect(() => {
     setToken(trip?.share_token ?? null);
   }, [trip?.share_token]);
 
   useEffect(() => {
-    if (!canInvite) return;
+    if (isGuest || !session.isSignedIn) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setInvitesError(null);
-    setLoadingInvites(true);
-    let cancelled = false;
-    session.api
-      .invites(store.tripId)
-      .then((rows) => {
-        if (!cancelled) setInvites(rows);
-      })
-      .catch((caught) => {
-        if (!cancelled) setInvitesError(caught instanceof Error ? caught.message : "Invites couldn't load.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingInvites(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [canInvite, session.api, store.tripId]);
+    setRefreshing(true);
+    async function loadPeople() {
+      if (canInvite) {
+        try {
+          const rows = await session.api.invites(tripId);
+          if (!signal.aborted) setInvites(rows);
+        } catch (caught) {
+          if (!signal.aborted) setInvitesError(caught instanceof Error ? caught.message : "Invites couldn't load.");
+        }
+      }
+      // Someone may have joined since the workspace opened. Load the roster
+      // after invitations so an accepted invite never disappears between reads.
+      if (signal.aborted) return;
+      try {
+        await refresh(signal);
+      } catch (caught) {
+        if (!signal.aborted) setInvitesError(caught instanceof Error ? caught.message : "People couldn't load.");
+      } finally {
+        if (!signal.aborted) setRefreshing(false);
+      }
+    }
+    void loadPeople();
+    return () => controller.abort();
+  }, [canInvite, isGuest, refresh, refreshCount, session.api, session.isSignedIn, tripId]);
 
   const publicLink = shareUrl(token);
   const owner = canInvite && store.role === "owner";
@@ -131,10 +144,6 @@ export function ShareView({ store }: { store: TripStore }) {
     if (byName) {
       const trimmed = name.trim();
       if (!trimmed) return setInviteError("Enter a traveler’s name.");
-      if (guests.some(item => item.toLowerCase() === trimmed.toLowerCase())) {
-        return setInviteError("That name is already on the trip. Use a last name or initial to tell two people apart.");
-      }
-      if (guests.length >= 100) return setInviteError("A trip can have up to 100 travelers by name.");
       setInviting(true);
       try {
         await store.updateTrip({ travelers: [...guests, trimmed] });
@@ -147,13 +156,13 @@ export function ShareView({ store }: { store: TripStore }) {
       }
       return;
     }
-    if (!canInvite || loadingInvites) return;
+    if (!canInvite) return;
     const clean = email.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean)) {
       setInviteError("Enter a valid email address.");
       return;
     }
-    if (members.some(member => member.email?.toLowerCase() === clean)) {
+    if (activeEmails.has(clean)) {
       return setInviteError("That person already has access to this trip.");
     }
     if (pending.some(invite => invite.email.toLowerCase() === clean)) {
@@ -199,7 +208,7 @@ export function ShareView({ store }: { store: TripStore }) {
     } catch (caught) {
       toast(caught instanceof Error ? caught.message : "Couldn't remove this person.", "error");
       if (caught instanceof ApiRequestError && ["invite_not_pending", "member_not_found"].includes(caught.code)) {
-        await store.reload();
+        setRefreshCount(count => count + 1);
       }
     } finally {
       setPendingRemove(null);
@@ -257,7 +266,7 @@ export function ShareView({ store }: { store: TripStore }) {
                     </label>
                   </>
                 )}
-                <button type="submit" className="button button--primary" disabled={busy || (!byName && loadingInvites)}>
+                <button type="submit" className="button button--primary" disabled={busy}>
                   {byName ? <UserPlus size={16} /> : <Send size={16} />}
                   {byName ? inviting ? "Adding…" : "Add traveler" : inviting ? "Inviting…" : "Send invite"}
                 </button>
@@ -322,7 +331,10 @@ export function ShareView({ store }: { store: TripStore }) {
               </div>
             </section>
           )}
-          {canInvite && invitesError && <p className="inline-error">{invitesError}</p>}
+          {invitesError && <p className="inline-error" role="alert">
+            {invitesError} <button type="button" className="text-link" disabled={busy}
+              onClick={() => setRefreshCount(count => count + 1)}>Refresh people</button>
+          </p>}
         </div>
         {store.isGuest ? (
           <div className="share-guest-card">

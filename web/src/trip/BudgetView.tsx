@@ -5,7 +5,7 @@ import { ConfirmDialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { fmtDate } from "../lib/dates";
 import { categoryLabels, money, plural, summaryName } from "../lib/format";
-import { categoryTotals, memberNets, roundMoney, sharesForExpense, simplifyDebts } from "../lib/money";
+import { categoryTotals, formerMemberName, memberNets, roundMoney, sharesForExpense, simplifyDebts } from "../lib/money";
 import type { Expense, Reservation } from "../types";
 import { LinkedFilesDialog } from "./Attachments";
 import { ExpenseDialog } from "./ExpenseDialog";
@@ -50,7 +50,7 @@ export function BudgetView({ store }: { store: TripStore }) {
   const memberById = new Map(members.map((member) => [member.user_id, member]));
   function memberName(id: string): string {
     const member = memberById.get(id);
-    return id === currentUserId ? "You" : member ? summaryName(member.display_name, member.email) : "Traveler";
+    return id === currentUserId ? "You" : member ? summaryName(member.display_name, member.email) : formerMemberName(id);
   }
 
   async function removeExpense() {
@@ -232,7 +232,7 @@ export function BudgetView({ store }: { store: TripStore }) {
             {costs.reimbursed > 0 && <div><dt>Reimbursed to you</dt><dd>{money(costs.reimbursed, currency)}</dd></div>}
           </dl>
         </aside>
-        {members.length > 1 && <aside className="balances-panel" aria-labelledby="balances-heading">
+        {nets.length > 1 && <aside className="balances-panel" aria-labelledby="balances-heading">
           <div className="section-heading section-heading--compact">
             <div>
               <h2 id="balances-heading">To settle · {money(outstanding, currency)}</h2>
@@ -240,11 +240,11 @@ export function BudgetView({ store }: { store: TripStore }) {
           </div>
           <div className="balance-list">
             {nets.map((net) => (
-              <div className="balance-row" key={net.member.user_id}>
+              <div className="balance-row" key={net.userId}>
                 <span className={`balance-row__avatar ${net.net < -0.005 ? "owes" : net.net > 0.005 ? "owed" : ""}`}>
-                  {summaryName(net.member.display_name, net.member.email).slice(0, 1).toUpperCase()}
+                  {net.name.slice(0, 1).toUpperCase()}
                 </span>
-                <span className="balance-row__name">{net.member.user_id === currentUserId ? "You" : net.name}</span>
+                <span className="balance-row__name">{net.userId === currentUserId ? "You" : net.name}</span>
                 <span className={`balance-row__amount ${net.net < -0.005 ? "owes" : net.net > 0.005 ? "owed" : ""}`}>
                   {net.net > 0.005 ? `+${money(net.net, currency)}` : net.net < -0.005 ? money(net.net, currency) : "Settled"}
                 </span>
@@ -264,7 +264,7 @@ export function BudgetView({ store }: { store: TripStore }) {
                 {debts.map((debt) => (
                   <div className="settle-row" key={`${debt.from}-${debt.to}`}>
                     <span className="settle-row__text">
-                      <strong>{memberName(debt.from)}</strong> pays <strong>{memberName(debt.to)}</strong>
+                      <strong>{memberName(debt.from)}</strong> {debt.from === currentUserId ? "pay" : "pays"} <strong>{memberName(debt.to)}</strong>
                     </span>
                     <span className="settle-row__amount">{money(debt.amount, currency)}</span>
                     <button

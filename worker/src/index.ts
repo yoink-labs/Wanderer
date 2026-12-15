@@ -1,6 +1,7 @@
 import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
+import { claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
 import { expenseSpec, splitWithList } from "./expenses";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { publishCover, type CoverLoader } from "./covers";
@@ -1486,15 +1487,6 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
 
 // --- members ---------------------------------------------------------------
 
-function tripMembers(env: Env, tripId: string) {
-  return env.DB.prepare(
-    `SELECT m.trip_id, m.user_id, m.role, m.joined_at, p.id AS profile_id, p.display_name, p.email
-       FROM trip_members m LEFT JOIN profiles p ON p.id = m.user_id
-      WHERE m.trip_id = ?
-      ORDER BY m.role = 'owner' DESC, m.joined_at ASC`,
-  ).bind(tripId);
-}
-
 on("GET", "/v1/trips/:tripId/members", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");
   const rows = await tripMembers(env, params.tripId).all<Record<string, unknown>>();
@@ -1519,17 +1511,7 @@ on("DELETE", "/v1/trips/:tripId/members/:id", async ({ env, user, params }) => {
   if (user.id !== ownerId || id === ownerId) {
     throw new ApiError(403, "owner_only", "Only the trip owner can remove another member.");
   }
-  // Revoke any outstanding invitation in the same transaction. Keep the
-  // account and all historical expenses, splits and payments intact.
-  const [, removed] = await env.DB.batch([
-    env.DB.prepare(
-      `DELETE FROM trip_invites WHERE trip_id = ?1 AND accepted_at IS NULL
-         AND lower(email) = (SELECT lower(i.email) FROM identities i
-           JOIN trip_members m ON m.user_id = i.profile_id WHERE m.trip_id = ?1 AND m.user_id = ?2)`,
-    ).bind(tripId, id),
-    env.DB.prepare("DELETE FROM trip_members WHERE trip_id = ? AND user_id = ?").bind(tripId, id),
-  ]);
-  if (!removed.meta.changes) throw new ApiError(404, "member_not_found", "This person is no longer on the trip.");
+  await revokeMembership(env, tripId, id);
   return json({ deleted: true });
 });
 
@@ -1559,20 +1541,12 @@ on("POST", "/v1/trips/:tripId/invites", async ({ env, request, user, params }) =
   const trip = await env.DB.prepare("SELECT title FROM trips WHERE id = ?")
     .bind(params.tripId)
     .first<{ title: string }>();
-  const inviteId = crypto.randomUUID();
   const token = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
-  const row = await env.DB.prepare(
-    `INSERT INTO trip_invites (id, trip_id, email, role, token, expires_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6
-     WHERE NOT EXISTS (SELECT 1 FROM trip_members m JOIN identities i ON i.profile_id = m.user_id
-                       WHERE m.trip_id = ?2 AND lower(i.email) = ?3)
-     ON CONFLICT (trip_id, email) DO UPDATE SET role = excluded.role, token = excluded.token, expires_at = excluded.expires_at, accepted_at = NULL
-     RETURNING id, trip_id, email, role, token, expires_at, accepted_at`,
-  )
-    .bind(inviteId, params.tripId, email, role, token, expiresAt)
-    .first<Record<string, unknown>>();
-  if (!row) throw new ApiError(409, "already_member", "That person already has access to this trip.");
+  const row = await saveInvite(env, params.tripId, user.id, email, role, token);
+  if (!row) {
+    await requireTrip(env, user.id, params.tripId, "write");
+    throw new ApiError(409, "already_member", "That person already has access to this trip.");
+  }
 
   const link = `${shareBase(env)}/invite/${token}`;
   const delivered = await sendInviteEmail(env, {
@@ -1616,35 +1590,6 @@ on("POST", "/v1/invites/:token/accept", async ({ env, user, params }) => {
   if (!accepted) throw new ApiError(409, "invite_not_pending", "This invitation is no longer pending.");
   return json(accepted);
 });
-
-// Both paths check the live invite inside the write transaction. An invite
-// withdrawn or replaced while a claim is in flight must not restore access.
-async function claimInvites(env: Env, userId: string, email: string, token: string | null = null) {
-  const pending = `lower(email) = ?1 AND accepted_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)
-                   AND (?3 IS NULL OR token = ?3)`;
-  const now = new Date().toISOString();
-  const [, accepted] = await env.DB.batch<{ trip_id: string; role: string }>([
-    env.DB.prepare(
-      `INSERT INTO trip_members (trip_id, user_id, role)
-       SELECT trip_id, ?4, role FROM trip_invites WHERE ${pending}
-       ON CONFLICT (trip_id, user_id) DO NOTHING`,
-    ).bind(email, now, token, userId),
-    env.DB.prepare(`UPDATE trip_invites SET accepted_at = ?2 WHERE ${pending} RETURNING trip_id, role`)
-      .bind(email, now, token),
-  ]);
-  return accepted.results;
-}
-
-/**
- * The email Clerk verified for this person's identity (kept current on every
- * sign-in). Invites are matched against it, never against the profile.
- */
-async function verifiedEmail(env: Env, userId: string): Promise<string> {
-  const row = await env.DB.prepare("SELECT email FROM identities WHERE profile_id = ?")
-    .bind(userId)
-    .first<{ email: string | null }>();
-  return (row?.email ?? "").toLowerCase();
-}
 
 // Accepts every pending, unexpired invite sent to the signed-in person's
 // email. The app calls this after sign-in, so an invite works without the

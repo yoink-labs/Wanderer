@@ -29,7 +29,7 @@ struct ExpensesView: View {
             totalCard
                 .tripToolListRow()
 
-            if store.members.count > 1 {
+            if store.memberBalances.count > 1 {
                 balancesCard
                     .tripToolListRow()
             }
@@ -194,7 +194,7 @@ struct ExpensesView: View {
     private func name(_ id: UUID?) -> String {
         guard let id else { return "Someone" }
         if id == store.currentUserId { return "You" }
-        return store.members.first(where: { $0.userId == id })?.displayName ?? "Trip member"
+        return store.members.first(where: { $0.userId == id })?.displayName ?? MemberBalance.formerName(id)
     }
 
     private func money(_ value: Double) -> String {
@@ -390,13 +390,13 @@ struct ExpensesView: View {
     }
 
     private func balanceRow(_ balance: MemberBalance) -> some View {
-        let isYou = balance.member.userId == store.currentUserId
+        let isYou = balance.userId == store.currentUserId
         let status: String = balance.isOwed
             ? (isYou ? "get back" : "gets back")
             : (balance.owes ? (isYou ? "owe" : "owes") : "settled up")
 
         return HStack(spacing: 10) {
-            Text(balance.member.initials)
+            Text(balance.initials)
                 .font(.ligga(.caption, weight: .bold))
                 .foregroundStyle(WandererTheme.ink)
                 .frame(width: 34, height: 34)
@@ -404,7 +404,7 @@ struct ExpensesView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(isYou ? "You" : balance.member.displayName)
+                Text(isYou ? "You" : balance.displayName)
                     .font(.ligga(.subheadline, weight: .semibold))
                     .foregroundStyle(WandererTheme.ink)
                     .lineLimit(1)
@@ -423,8 +423,8 @@ struct ExpensesView: View {
         .padding(.vertical, 7)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(balance.isOwed || balance.owes
-                            ? "\(isYou ? "You" : balance.member.displayName) \(status) \(money(abs(balance.net)))"
-                            : "\(isYou ? "You" : balance.member.displayName), settled up")
+                            ? "\(isYou ? "You" : balance.displayName) \(status) \(money(abs(balance.net)))"
+                            : "\(isYou ? "You" : balance.displayName), settled up")
     }
 
     private func suggestionRow(_ suggestion: SuggestedPayment) -> some View {
@@ -787,8 +787,8 @@ struct SettlePrefill: Identifiable {
 }
 
 struct SuggestedPayment: Identifiable, Hashable {
-    let from: TripMemberProfile
-    let to: TripMemberProfile
+    let from: MemberBalance
+    let to: MemberBalance
     let amount: Double
 
     var id: String { "\(from.userId.uuidString)->\(to.userId.uuidString)" }
@@ -799,13 +799,13 @@ enum SettleSuggestions {
     /// the largest creditor and pay the smaller of the two amounts. Works in
     /// whole cents so rounding residue never produces a $0.00 payment.
     static func payments(from balances: [MemberBalance]) -> [SuggestedPayment] {
-        var debtors: [(member: TripMemberProfile, cents: Int)] = balances.compactMap { balance in
+        var debtors: [(member: MemberBalance, cents: Int)] = balances.compactMap { balance in
             let cents = Int((-balance.net * 100).rounded())
-            return cents > 0 ? (balance.member, cents) : nil
+            return cents > 0 ? (balance, cents) : nil
         }
-        var creditors: [(member: TripMemberProfile, cents: Int)] = balances.compactMap { balance in
+        var creditors: [(member: MemberBalance, cents: Int)] = balances.compactMap { balance in
             let cents = Int((balance.net * 100).rounded())
-            return cents > 0 ? (balance.member, cents) : nil
+            return cents > 0 ? (balance, cents) : nil
         }
 
         var result: [SuggestedPayment] = []
@@ -1491,7 +1491,7 @@ private struct SettleUpSheet: View {
                 .foregroundStyle(WandererTheme.muted)
             Spacer()
             Menu {
-                ForEach(store.members) { member in
+                ForEach(store.memberBalances) { member in
                     Button(name(member.userId)) {
                         selection.wrappedValue = member.userId
                     }
@@ -1514,7 +1514,7 @@ private struct SettleUpSheet: View {
 
     private func name(_ id: UUID) -> String {
         if id == store.currentUserId { return "You" }
-        return store.members.first(where: { $0.userId == id })?.displayName ?? "Member"
+        return store.members.first(where: { $0.userId == id })?.displayName ?? MemberBalance.formerName(id)
     }
 
     private func seed() {

@@ -79,7 +79,15 @@ final class ShareStore: ObservableObject {
             shareToken = record.shareToken
             role = record.ownerId == detail.currentUserId ? .owner
                 : detail.members.first { $0.userId == detail.currentUserId }?.role
-            invites = canWrite ? try await api.invites(tripID: trip.id).filter(\.isPending) : []
+            invites = []
+            if canWrite {
+                do {
+                    invites = try await api.invites(tripID: trip.id).filter(\.isPending)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    errorMessage = "Couldn't load pending invites. \(error.localizedDescription)"
+                }
+            }
         } catch {
             guard !Task.isCancelled else { return }
             role = nil
