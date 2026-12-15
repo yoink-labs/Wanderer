@@ -63,8 +63,9 @@ final class SplitMathTests: XCTestCase {
             SplitMathSettlement(from: b, to: a, amount: 30)
         ]
 
+        // The payer has left the trip. Their original credit and the payment to them still count.
         let balances = SplitMath.balances(
-            members: [a, b, c],
+            members: [b, c],
             expenses: expenses,
             settlements: settlements
         )

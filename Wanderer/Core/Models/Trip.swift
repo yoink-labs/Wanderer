@@ -8,6 +8,8 @@ struct Trip: Identifiable, Hashable, Codable {
     var days: Int
     var places: Int
     var members: [String]
+    /// Names only, separate from account memberships and their initials.
+    var travelers: [String]?
     var palette: TripPalette
     var symbol: String
     var startDate: String?
@@ -32,7 +34,8 @@ struct Trip: Identifiable, Hashable, Codable {
         coverUrl: String? = nil,
         notes: String? = nil,
         timezone: String = TimeZone.current.identifier,
-        shareToken: String? = nil
+        shareToken: String? = nil,
+        travelers: [String]? = nil
     ) {
         self.id = id
         self.title = title
@@ -49,6 +52,7 @@ struct Trip: Identifiable, Hashable, Codable {
         self.notes = notes
         self.timezone = timezone
         self.shareToken = shareToken
+        self.travelers = travelers
     }
 
     /// First-run guest samples, dated relative to today so Home always shows

@@ -79,7 +79,7 @@ extension NewTripDraft {
     /// Request body for `POST /v1/trips`. The API creates the day rows from the
     /// date range, so there is no second write to lose.
     var apiBody: [String: JSONValue] {
-        [
+        var body: [String: JSONValue] = [
             "title": .string(title),
             "destination": .string(destination),
             "start_date": .string(Self.apiDate(startDate)),
@@ -87,6 +87,8 @@ extension NewTripDraft {
             "cover_color": .string(coverColor),
             "timezone": .string(timezone)
         ]
+        if !travelers.isEmpty { body["travelers"] = .array(travelers.map(JSONValue.string)) }
+        return body
     }
 
     static func apiDate(_ date: Date) -> String {

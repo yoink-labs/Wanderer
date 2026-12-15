@@ -4,9 +4,9 @@ import { participantsFor } from "../../../worker/shared/tripCosts";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { categoryLabels, money, summaryName } from "../lib/format";
-import { equalShares, roundMoney } from "../lib/money";
+import { equalShares, formerMemberName, roundMoney } from "../lib/money";
 import { todayKey } from "../lib/dates";
-import type { Expense, ExpenseCategory, Reservation, SplitMode } from "../types";
+import type { Expense, ExpenseCategory, ExpenseInput, Reservation, SplitMode } from "../types";
 import { FilePickerButton, formatBytes, uploadAll } from "./Attachments";
 import { UPLOAD_LIMIT_BYTES } from "./useTripFiles";
 import type { TripStore } from "./useTripStore";
@@ -34,6 +34,10 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
   const { toast } = useToast();
   const bundle = store.bundle!;
   const members = bundle.members;
+  const active = new Set(members.map(member => member.user_id));
+  const formerPayer = expense?.paid_by && !active.has(expense.paid_by) ? expense.paid_by : null;
+  const historical = !!expense && (!!formerPayer || expense.split_with?.some(id => !active.has(id))
+    || bundle.expense_splits.some(row => row.expense_id === expense.id && !active.has(row.user_id)));
   const currentUserId = store.currentUserId ?? members[0]?.user_id;
   const [reservationId, setReservationId] = useState(expense?.reservation_id ?? booking?.id ?? "");
   const [currency, setCurrency] = useState(expense?.currency || booking?.currency || bundle.trip.currency);
@@ -97,7 +101,7 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
       setError("Enter the cash paid. Zero is allowed for a credit.");
       return;
     }
-    if (!paidBy || (external && !sponsor.trim())) {
+    if (!historical && (!paidBy || (external && !sponsor.trim()))) {
       setError("Choose who paid.");
       return;
     }
@@ -105,13 +109,13 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
       setError("Use a card nickname or last four digits only.");
       return;
     }
-    const ids = covered ? (external ? [] : [paidBy]) : participants;
-    if (!external && !ids.length) {
+    const ids = covered ? (external || !paidBy ? [] : [paidBy]) : participants;
+    if (!historical && !external && !ids.length) {
       setError("Choose at least one person to split with.");
       return;
     }
     let splits: Array<{ user_id: string; amount: number }> | undefined;
-    if (!covered && weighted) {
+    if (historical || (!covered && weighted)) {
       if (total !== expense?.amount) {
         setError("Choose equal or exact shares before changing the amount.");
         return;
@@ -134,24 +138,28 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
     }
     setSaving(true);
     try {
-      const created = await store.saveExpense({
+      const details = {
         title: title.trim(),
-        amount: roundMoney(total),
-        currency,
         category,
-        paid_by: external ? null : paidBy,
-        external_payer: external ? sponsor.trim() : null,
-        card_label: card.trim() || null, reimbursement,
+        card_label: card.trim() || null,
         reservation_id: reservationId || null,
         passenger: passenger.trim() || null, ticket_number: ticket.trim() || null,
         exchanged_ticket_number: previous.trim() || null, credit_reference: reference.trim() || null,
         credit_applied: applied ? Number(applied) : null, credit_issued: issued ? Number(issued) : null,
-        split_with: ids,
-        split_mode: covered ? "equal" : splitMode,
         spent_at: expense?.spent_at.slice(0, 10) === spentAt ? expense.spent_at : spentAt,
         notes: expense && expense.notes === notes ? notes : notes.trim() || null,
+      };
+      const input: ExpenseInput = {
+        ...details, amount: roundMoney(total), currency, reimbursement,
+        paid_by: external ? null : paidBy ?? null,
+        external_payer: external ? sponsor.trim() : null,
+        split_with: ids,
+        split_mode: covered ? "equal" : splitMode,
         splits,
-      }, expense?.id);
+      };
+      const created = expense
+        ? await store.saveExpense(historical ? details : input, expense.id)
+        : await store.saveExpense(input);
       if (created && receipts.length) {
         const result = await uploadAll(store, receipts, { expense_id: created.id, kind: "receipt" });
         if (result.failed.length) {
@@ -197,7 +205,7 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
             <span className="field__label">Amount</span>
             <div className="money-input">
               <span>{currency}</span>
-              <input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+              <input disabled={historical} inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
             </div>
           </label>
         </div>
@@ -224,7 +232,8 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
         <div className="field-row">
           <label className="field">
             <span className="field__label">Paid by</span>
-            <select value={paidBy} onChange={(event) => setPaidBy(event.target.value)}>
+            <select disabled={historical} value={paidBy} onChange={(event) => setPaidBy(event.target.value)}>
+              {formerPayer && <option value={formerPayer}>{formerMemberName(formerPayer)}</option>}
               {!paidBy && <option value="">Choose a payer</option>}
               <option value="external">Someone else…</option>
               {members.map((member) => (
@@ -243,7 +252,7 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
         {external && (
           <label className="field">
             <span className="field__label">Who covered it?</span>
-            <input list="trip-travelers" maxLength={100} value={sponsor} onChange={e => setSponsor(e.target.value)} placeholder="Work, Parents…" />
+            <input disabled={historical} list="trip-travelers" maxLength={100} value={sponsor} onChange={e => setSponsor(e.target.value)} placeholder="Work, Parents…" />
           </label>
         )}
         <datalist id="trip-travelers">
@@ -256,14 +265,16 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
           </label>
           <label className="field">
             <span className="field__label">Reimbursement</span>
-            <select value={reimbursement} onChange={e => setReimbursement(e.target.value as typeof reimbursement)}>
+            <select disabled={historical} value={reimbursement} onChange={e => setReimbursement(e.target.value as typeof reimbursement)}>
               <option value="none">None</option>
               <option value="pending">Pending</option>
               <option value="reimbursed">Reimbursed</option>
             </select>
           </label>
         </div>
-        {covered ? <p className="field__hint">Covered outside the group. No split or settlement.</p> : members.length > 1 && (
+        {historical ? (
+          <p className="field__hint">This payment includes a former member. Its amount, payer and split are preserved.</p>
+        ) : covered ? <p className="field__hint">Covered outside the group. No split or settlement.</p> : members.length > 1 && (
         <fieldset className="field field--fieldset">
           <legend className="field__label">Split</legend>
           <div className="segmented segmented--compact">

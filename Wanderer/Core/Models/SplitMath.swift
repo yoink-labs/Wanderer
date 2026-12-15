@@ -69,6 +69,8 @@ enum SplitMath {
             net[settlement.to, default: 0] -= settlement.amount
         }
 
-        return Dictionary(uniqueKeysWithValues: members.map { ($0, net[$0] ?? 0) })
+        // Removing trip access does not cancel existing debts or payments.
+        for id in members where net[id] == nil { net[id] = 0 }
+        return net
     }
 }

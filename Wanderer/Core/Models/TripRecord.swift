@@ -16,6 +16,7 @@ struct TripRecord: Codable, Identifiable, Hashable {
     var placeCount: Int = 0
     /// Token for the public read-only link; nil for guest trips.
     var shareToken: String?
+    var travelers: [String]
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -31,6 +32,7 @@ struct TripRecord: Codable, Identifiable, Hashable {
         case timezone
         case placeCount = "place_count"
         case shareToken = "share_token"
+        case travelers
     }
 
     init(from decoder: Decoder) throws {
@@ -49,6 +51,7 @@ struct TripRecord: Codable, Identifiable, Hashable {
         // The Worker returns the count inline; older rows may omit it.
         placeCount = try container.decodeIfPresent(Int.self, forKey: .placeCount) ?? 0
         shareToken = try container.decodeIfPresent(String.self, forKey: .shareToken)
+        travelers = try container.decodeIfPresent([String].self, forKey: .travelers) ?? []
     }
 
     var dayCount: Int {
@@ -88,7 +91,8 @@ struct TripRecord: Codable, Identifiable, Hashable {
             coverUrl: coverUrl,
             notes: notes,
             timezone: timezone,
-            shareToken: shareToken
+            shareToken: shareToken,
+            travelers: travelers
         )
     }
 

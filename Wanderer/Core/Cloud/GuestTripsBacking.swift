@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Trip-level edits for guests: title, dates, notes, cover and delete, saved
 /// to the trips on this phone. Days are kept in step with the dates through
@@ -66,6 +67,18 @@ struct GuestTripsBacking: TripsBacking {
         return TripRecord(guest: trips[index])
     }
 
+    func updateTravelers(_ trip: Trip, names: [String]) throws {
+        var trips = GuestTripsStore.load()
+        // Editing a sample should only carry that trip into the account.
+        if trips.isEmpty, Trip.samples.contains(where: { $0.id == trip.id }) { trips = [trip] }
+        guard let index = trips.firstIndex(where: { $0.id == trip.id }) else { throw Self.missing }
+        trips[index].travelers = names
+        guard GuestTripsStore.save(trips) else {
+            Logger(subsystem: "com.wanderer.ios", category: "sharing").error("Could not save guest travelers")
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
     /// Makes the trip's day rows match `count` days from `start`: existing
     /// days get new dates, missing ones are added, extra ones are removed
     /// (their stops move to Ideas, never deleted).
@@ -103,6 +116,7 @@ extension TripRecord {
             "cover_url": trip.coverUrl ?? NSNull(),
             "notes": trip.notes ?? NSNull(),
             "timezone": trip.timezone,
+            "travelers": trip.travelers ?? [],
             "place_count": trip.places
         ]
         // Decoding through the same path as server rows keeps one source of truth.

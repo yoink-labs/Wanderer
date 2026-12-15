@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { call, createTrip, json, token } from "./helpers";
+import { addMember, call, createTrip, json, seedProfile, token } from "./helpers";
 
 async function addStop(owner: string, tripId: string, name: string, extra: Record<string, unknown> = {}) {
   const days = await json<any[]>(await call("GET", `/v1/trips/${tripId}/days`, { token: token(owner) }));
@@ -62,6 +62,59 @@ describe("public shared trip page", () => {
     await env.DB.prepare("INSERT INTO trip_members (trip_id, user_id, role) VALUES (?, ?, 'editor')").bind(trip.id, editorMe.id).run();
     const response = await call("POST", `/v1/trips/${trip.id}/share-link`, { token: token("share_editor") });
     expect(response.status).toBe(403);
+  });
+});
+
+describe("trip access", () => {
+  it("only lets the owner revoke another member on this trip and requires a fresh invitation to rejoin", async () => {
+    const trip = await createTrip("owner");
+    const other = await createTrip("owner");
+    const owner = { token: token("owner") };
+    const email = "friend@example.test";
+    const editor = { token: token(`editor|${email}`) };
+    const editorId = await seedProfile("editor", email);
+    const viewerId = await seedProfile("viewer");
+    const path = `/v1/trips/${trip.id}`;
+    const member = `${path}/members/${editorId}`;
+    const invite = () => call("POST", `${path}/invites`, { ...owner, body: { email, role: "viewer" } });
+    // A legacy pending invite may exist alongside membership.
+    const old = await json(await invite());
+    await addMember(trip.id, editorId);
+    await addMember(other.id, editorId);
+    await addMember(trip.id, viewerId, "viewer");
+
+    expect((await call("DELETE", `${path}/members/${trip.owner_id}`, owner)).status).toBe(403);
+    expect((await call("DELETE", `${path}/members/${viewerId}`, editor)).status).toBe(403);
+    expect((await call("DELETE", member, { token: token("viewer") })).status).toBe(403);
+    expect((await call("DELETE", member, { token: token("outsider") })).status).toBe(404);
+    expect((await invite()).status).toBe(409);
+    expect((await call("DELETE", member, owner)).status).toBe(200);
+    expect((await call("POST", `/v1/invites/${old.token}/accept`, editor)).status).toBe(404);
+    expect(await json(await call("POST", "/v1/invites/claim", editor))).toEqual({ claimed: [] });
+    expect((await call("GET", `${path}/bundle`, editor)).status).toBe(404);
+    expect((await call("GET", `/v1/trips/${other.id}`, editor)).status).toBe(200);
+
+    const fresh = await json(await invite());
+    const accepted = await call("POST", `/v1/invites/${fresh.token}/accept`, editor);
+    expect(await json(accepted)).toEqual({ trip_id: trip.id, role: "viewer" });
+    expect((await call("DELETE", `${path}/invites/${fresh.id}`, owner)).status).toBe(409);
+    expect((await call("GET", path, editor)).status).toBe(200);
+  });
+
+  it("protects name-only travelers from stale edits without creating memberships", async () => {
+    const trip = await createTrip("groupowner");
+    const path = `/v1/trips/${trip.id}`;
+    const owner = { token: token("groupowner") };
+    await addMember(trip.id, await seedProfile("writer"));
+    await addMember(trip.id, await seedProfile("reader"), "viewer");
+    const body = { travelers: ["Jo"], expected_travelers: [] };
+    expect((await call("PATCH", path, { token: token("reader"), body })).status).toBe(403);
+    expect((await call("PATCH", path, { token: token("writer"), body })).status).toBe(200);
+    const stale = await call("PATCH", path, { ...owner, body: { ...body, travelers: ["Lee"] } });
+    expect(stale.status).toBe(409);
+    const bundle = await json(await call("GET", `${path}/bundle`, owner));
+    expect(bundle.trip.travelers).toEqual(["Jo"]);
+    expect(bundle.members).toHaveLength(3);
   });
 });
 

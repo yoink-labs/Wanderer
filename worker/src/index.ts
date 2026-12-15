@@ -1,6 +1,7 @@
 import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
+import { claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
 import { expenseSpec, splitWithList } from "./expenses";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { publishCover, type CoverLoader } from "./covers";
@@ -752,6 +753,15 @@ on("POST", "/v1/trips/:tripId/cover", updateTrip);
 async function updateTrip({ env, request, user, params, loadCover, url }: Context) {
   const access = await requireTrip(env, user.id, params.tripId, "write");
   const body = request.method === "PATCH" ? await readJson<Record<string, unknown>>(request) : {};
+  // Share edits one name at a time. Don't overwrite another planner's changes
+  // if their copy of the list has changed since the screen was opened.
+  const previous = body.expected_travelers;
+  if (previous !== undefined) {
+    if (!Array.isArray(previous) || !Array.isArray(body.travelers)) {
+      throw new ApiError(400, "invalid_travelers", "Send both the previous and new traveler lists.");
+    }
+    delete body.expected_travelers;
+  }
   const values: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(body)) {
     if (!tripWritable.includes(key)) {
@@ -788,10 +798,14 @@ async function updateTrip({ env, request, user, params, loadCover, url }: Contex
   try {
     row = await env.DB.prepare(
       `UPDATE trips SET ${keys.map((key) => `${key} = ?`).join(", ")}, updated_at = ?
-        WHERE id = ? RETURNING *`,
+        WHERE id = ?${previous === undefined ? "" : " AND travelers = ?"} RETURNING *`,
     )
-      .bind(...keys.map((key) => values[key] ?? null), new Date().toISOString(), access.tripId)
+      .bind(...keys.map((key) => values[key] ?? null), new Date().toISOString(), access.tripId,
+        ...(previous === undefined ? [] : [JSON.stringify(previous)]))
       .first<Record<string, unknown>>();
+    if (!row && previous !== undefined) {
+      throw new ApiError(409, "travelers_changed", "The traveler list changed. Refresh and try again.");
+    }
     if (!row) throw new ApiError(404, "not_found", "That trip was not found.");
   } catch (error) {
     if (coverKey) await env.MEDIA.delete(coverKey).catch(() => console.error("cover_cleanup_failed"));
@@ -1437,12 +1451,7 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     env.DB.prepare("SELECT * FROM expense_splits WHERE trip_id = ?").bind(tripId),
     env.DB.prepare("SELECT * FROM settlements WHERE trip_id = ? ORDER BY settled_at DESC").bind(tripId),
     env.DB.prepare("SELECT * FROM checklist_items WHERE trip_id = ? ORDER BY position").bind(tripId),
-    env.DB.prepare(
-      `SELECT m.trip_id, m.user_id, m.role, m.joined_at,
-              p.id AS profile_id, p.display_name, p.email
-         FROM trip_members m JOIN profiles p ON p.id = m.user_id
-        WHERE m.trip_id = ?`,
-    ).bind(tripId),
+    tripMembers(env, tripId),
     env.DB.prepare(`SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE trip_id = ? ORDER BY created_at DESC`).bind(tripId),
     ...personalStatements(env, tripId, user.id),
   ]);
@@ -1480,29 +1489,30 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
 
 on("GET", "/v1/trips/:tripId/members", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");
-  const rows = await env.DB.prepare(
-    `SELECT m.trip_id, m.user_id, m.role, m.joined_at,
-            p.id AS profile_id, p.display_name, p.email
-       FROM trip_members m
-       JOIN profiles p ON p.id = m.user_id
-      WHERE m.trip_id = ?
-      ORDER BY m.joined_at ASC`,
-  )
-    .bind(params.tripId)
-    .all<Record<string, unknown>>();
+  const rows = await tripMembers(env, params.tripId).all<Record<string, unknown>>();
   return json(
     (rows.results ?? []).map((row) => ({
       trip_id: row.trip_id,
       user_id: row.user_id,
       role: row.role,
       joined_at: row.joined_at,
-      profiles: {
+      profiles: row.profile_id ? {
         id: row.profile_id,
         display_name: row.display_name,
         email: row.email,
-      },
+      } : null,
     })),
   );
+});
+
+on("DELETE", "/v1/trips/:tripId/members/:id", async ({ env, user, params }) => {
+  const { tripId, id } = params;
+  const { ownerId } = await requireTrip(env, user.id, tripId, "write");
+  if (user.id !== ownerId || id === ownerId) {
+    throw new ApiError(403, "owner_only", "Only the trip owner can remove another member.");
+  }
+  await revokeMembership(env, tripId, id);
+  return json({ deleted: true });
 });
 
 // --- invites ---------------------------------------------------------------
@@ -1531,17 +1541,12 @@ on("POST", "/v1/trips/:tripId/invites", async ({ env, request, user, params }) =
   const trip = await env.DB.prepare("SELECT title FROM trips WHERE id = ?")
     .bind(params.tripId)
     .first<{ title: string }>();
-  const inviteId = crypto.randomUUID();
   const token = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
-  const row = await env.DB.prepare(
-    `INSERT INTO trip_invites (id, trip_id, email, role, token, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT (trip_id, email) DO UPDATE SET role = excluded.role, token = excluded.token, expires_at = excluded.expires_at, accepted_at = NULL
-     RETURNING id, trip_id, email, role, token, expires_at, accepted_at`,
-  )
-    .bind(inviteId, params.tripId, email, role, token, expiresAt)
-    .first<Record<string, unknown>>();
+  const row = await saveInvite(env, params.tripId, user.id, email, role, token);
+  if (!row) {
+    await requireTrip(env, user.id, params.tripId, "write");
+    throw new ApiError(409, "already_member", "That person already has access to this trip.");
+  }
 
   const link = `${shareBase(env)}/invite/${token}`;
   const delivered = await sendInviteEmail(env, {
@@ -1556,9 +1561,10 @@ on("POST", "/v1/trips/:tripId/invites", async ({ env, request, user, params }) =
 
 on("DELETE", "/v1/trips/:tripId/invites/:id", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "write");
-  await env.DB.prepare("DELETE FROM trip_invites WHERE id = ? AND trip_id = ?")
+  const removed = await env.DB.prepare("DELETE FROM trip_invites WHERE id = ? AND trip_id = ? AND accepted_at IS NULL")
     .bind(params.id, params.tripId)
     .run();
+  if (!removed.meta.changes) throw new ApiError(409, "invite_not_pending", "This invitation is no longer pending.");
   return json({ deleted: true });
 });
 
@@ -1580,25 +1586,10 @@ on("POST", "/v1/invites/:token/accept", async ({ env, user, params }) => {
   if (email !== invite.email.toLowerCase()) {
     throw new ApiError(403, "invite_email_mismatch", "This invite was sent to a different email address.");
   }
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO trip_members (trip_id, user_id, role) VALUES (?, ?, ?) ON CONFLICT (trip_id, user_id) DO UPDATE SET role = excluded.role",
-    ).bind(invite.trip_id, user.id, invite.role),
-    env.DB.prepare("UPDATE trip_invites SET accepted_at = ? WHERE id = ?").bind(new Date().toISOString(), invite.id),
-  ]);
-  return json({ trip_id: invite.trip_id, role: invite.role });
+  const [accepted] = await claimInvites(env, user.id, email, params.token);
+  if (!accepted) throw new ApiError(409, "invite_not_pending", "This invitation is no longer pending.");
+  return json(accepted);
 });
-
-/**
- * The email Clerk verified for this person's identity (kept current on every
- * sign-in). Invites are matched against it, never against the profile.
- */
-async function verifiedEmail(env: Env, userId: string): Promise<string> {
-  const row = await env.DB.prepare("SELECT email FROM identities WHERE profile_id = ?")
-    .bind(userId)
-    .first<{ email: string | null }>();
-  return (row?.email ?? "").toLowerCase();
-}
 
 // Accepts every pending, unexpired invite sent to the signed-in person's
 // email. The app calls this after sign-in, so an invite works without the
@@ -1606,27 +1597,8 @@ async function verifiedEmail(env: Env, userId: string): Promise<string> {
 on("POST", "/v1/invites/claim", async ({ env, user }) => {
   const email = await verifiedEmail(env, user.id);
   if (!email) return json({ claimed: [] });
-  const now = new Date().toISOString();
-  const pending = (
-    await env.DB.prepare(
-      `SELECT id, trip_id, role FROM trip_invites
-       WHERE lower(email) = ? AND accepted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
-    )
-      .bind(email, now)
-      .all<{ id: string; trip_id: string; role: string }>()
-  ).results ?? [];
-  if (pending.length > 0) {
-    await env.DB.batch(
-      pending.flatMap((invite) => [
-        env.DB.prepare(
-          `INSERT INTO trip_members (trip_id, user_id, role) VALUES (?, ?, ?)
-           ON CONFLICT (trip_id, user_id) DO UPDATE SET role = CASE WHEN trip_members.role = 'owner' THEN 'owner' ELSE excluded.role END`,
-        ).bind(invite.trip_id, user.id, invite.role),
-        env.DB.prepare("UPDATE trip_invites SET accepted_at = ? WHERE id = ?").bind(now, invite.id),
-      ]),
-    );
-  }
-  return json({ claimed: pending.map((invite) => invite.trip_id) });
+  const accepted = await claimInvites(env, user.id, email);
+  return json({ claimed: accepted.map((invite) => invite.trip_id) });
 });
 
 // --- attachments -----------------------------------------------------------

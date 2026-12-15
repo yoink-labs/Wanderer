@@ -25,6 +25,7 @@ final class TripDetailStore: ObservableObject {
     @Published private(set) var expenses: [ExpenseRecord] = []
     @Published private(set) var expenseSplits: [ExpenseSplitRecord] = []
     @Published private(set) var settlements: [SettlementRecord] = []
+    private var membershipRevision = 0
     @Published private(set) var members: [TripMemberProfile] = []
     @Published private(set) var checklist: [ChecklistRecord] = []
     @Published private(set) var lists: [TripListRecord] = []
@@ -182,49 +183,26 @@ final class TripDetailStore: ObservableObject {
         return LocalTrips.isActive ? LocalTripServer.api() : CloudSession.shared.api
     }
 
-    var totalExpenses: Double {
-        expenses.reduce(0) { $0 + $1.amount }
-    }
-
-    var expensesByCategory: [(ExpenseCategory, Double)] {
-        ExpenseCategory.allCases.compactMap { category in
-            let total = expenses.filter { $0.category == category }.reduce(0) { $0 + $1.amount }
-            return total > 0 ? (category, total) : nil
-        }
-    }
-
-    var memberBalances: [MemberBalance] {
-        let expenseModels = expenses.map { expense -> SplitMathExpense in
-            let splits = expenseSplits.filter { $0.expenseId == expense.id }
-            let splitMap: [UUID: Double]
-            if splits.isEmpty {
-                let participants = expense.splitWith.isEmpty
-                    ? [expense.paidBy].compactMap { $0 }
-                    : expense.splitWith
-                let share = expense.amount / Double(max(1, participants.count))
-                splitMap = Dictionary(uniqueKeysWithValues: participants.map { ($0, share) })
-            } else {
-                splitMap = Dictionary(uniqueKeysWithValues: splits.map { ($0.userId, $0.amount) })
-            }
-            return SplitMathExpense(payer: expense.paidBy, amount: expense.amount, splits: splitMap)
-        }
-
-        let settlementModels = settlements.map {
-            SplitMathSettlement(from: $0.fromUser, to: $0.toUser, amount: $0.amount)
-        }
-
-        let nets = SplitMath.balances(
-            members: members.map(\.userId),
-            expenses: expenseModels,
-            settlements: settlementModels
-        )
-
-        return members
-            .map { MemberBalance(member: $0, net: nets[$0.userId] ?? 0) }
-            .sorted { $0.net > $1.net }
-    }
-
     var currentUserId: UUID? { cloudUserId }
+
+    /// Share and Expenses must see the same set of active members.
+    func refreshMembers() async throws {
+        guard let cloud else { throw APIError.notConfigured }
+        let revision = membershipRevision
+        let latest = try await cloud.members(tripID: trip.id)
+        if membershipRevision == revision {
+            membershipRevision += 1
+            members = latest
+        }
+        if cloudUserId == nil { cloudUserId = try await cloud.profile().id }
+    }
+
+    func removeMember(_ member: TripMemberProfile) async throws {
+        guard let cloud, !LocalTrips.isActive else { throw APIError.notConfigured }
+        try await cloud.removeMember(tripID: trip.id, userID: member.userId)
+        membershipRevision += 1
+        members.removeAll { $0.userId == member.userId }
+    }
 
     // MARK: - Personal layer
 
@@ -618,6 +596,7 @@ final class TripDetailStore: ObservableObject {
             async let reservationsTask = cloud.reservations(tripID: trip.id)
             async let expensesTask = cloud.expenses(tripID: trip.id)
             async let checklistTask = cloud.checklist(tripID: trip.id)
+            let revision = membershipRevision
             async let membersTask = cloud.members(tripID: trip.id)
             async let splitsTask = cloud.expenseSplits(tripID: trip.id)
             async let settlementsTask = cloud.settlements(tripID: trip.id)
@@ -634,12 +613,13 @@ final class TripDetailStore: ObservableObject {
             reservations = loadedReservations
             expenses = loadedExpenses
             checklist = loadedChecklist
-            members = loadedMembers
+            // Share can finish a newer refresh or removal while the other requests run.
+            if membershipRevision == revision { members = loadedMembers }
             expenseSplits = loadedSplits
             settlements = loadedSettlements
             lists = loadedLists
             personal = loadedPersonal ?? .empty
-            cloudUserId = try? await cloud.profile().id
+            if let id = try? await cloud.profile().id { cloudUserId = id }
             errorMessage = nil
 
             // Sample trips ship as an itinerary you can read, not an empty

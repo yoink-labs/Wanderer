@@ -40,8 +40,14 @@ replace the estimate, even for a partial payment. For an exchange, enter
 the new cash charge and record any eCredit separately. The original
 payment stays in the ledger.
 
-Use Someone else for a sponsor. Add travelers without accounts and a
-Ledgerly ID in trip settings. Neither grants access. A pending reimbursement
+In Share, owners and editors can invite an editor or viewer by email,
+withdraw a pending invitation, or add travelers by name for tickets and
+payments. Name-only travelers have no trip access and also work on guest
+trips. Owners can remove members. Past payments and balances stay in Budget
+under a former member label. Reset the public link separately if needed.
+
+Use Someone else for a sponsor. Trip settings also supports editing the
+traveler list and Ledgerly ID. Neither grants access. A pending reimbursement
 remains out of pocket until marked reimbursed. Both reimbursement states
 and external payments are excluded from group settlement. The web budget
 flags amounts it excludes in other currencies.

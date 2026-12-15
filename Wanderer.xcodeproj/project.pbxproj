@@ -108,7 +108,9 @@
 		D273DCCCEE15690F22C676B7 /* PhotoTravelImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31E46862F07CDF9182E0D70B /* PhotoTravelImport.swift */; };
 		D8805FDA4CCF1E217C817063 /* HomeModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29B853FE45E4BB79432762A7 /* HomeModelsTests.swift */; };
 		D896FE4EFC486924A5208C18 /* DebugSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7826EBF72AA8AD4BAEE74BBB /* DebugSeed.swift */; };
+		DACC10E186F15EA4CADD65B2 /* TripDetailStore+Balances.swift in Sources */ = {isa = PBXBuildFile; fileRef = 548D579388875871354EB0DA /* TripDetailStore+Balances.swift */; };
 		DB107C14676ED25D4921610F /* LinkedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39264A92DC0B4BDC12899344 /* LinkedFiles.swift */; };
+		DBF065B580553ED8CC302E4C /* WandererAPI+Sharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0395C44E9C593E89D10C2BB8 /* WandererAPI+Sharing.swift */; };
 		DC17393AED8C4C60022D7848 /* TravelFriendsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BA2F33B1CC3AAFF68550B25 /* TravelFriendsView.swift */; };
 		DD92EE8858F0655BA93526D9 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D6D7CE9E8363D41E43AC72 /* ProfileView.swift */; };
 		DD9C9756F85F97355E89B763 /* Trip.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE4703B1CEF2FC247DD6686 /* Trip.swift */; };
@@ -143,6 +145,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0395C44E9C593E89D10C2BB8 /* WandererAPI+Sharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WandererAPI+Sharing.swift"; sourceTree = "<group>"; };
 		068B499264F54AD68E5AC00B /* Wanderer.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Wanderer.entitlements; sourceTree = "<group>"; };
 		07BCF1FD5AB8A2D095611C80 /* HomeSkeleton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeSkeleton.swift; sourceTree = "<group>"; };
 		09159DF78F452ED84A8316FB /* LegacyBackendCleanupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyBackendCleanupTests.swift; sourceTree = "<group>"; };
@@ -186,6 +189,7 @@
 		52C06AAE34D1878A99251406 /* TipJarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJarTests.swift; sourceTree = "<group>"; };
 		53CE45DE2D1E4D3D8DA0E507 /* OfflineReadCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineReadCache.swift; sourceTree = "<group>"; };
 		540B4AAB58475E1CC20E0B65 /* NearbyIdeasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyIdeasView.swift; sourceTree = "<group>"; };
+		548D579388875871354EB0DA /* TripDetailStore+Balances.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TripDetailStore+Balances.swift"; sourceTree = "<group>"; };
 		54B66CB0197476DCCF391848 /* FileThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileThumbnail.swift; sourceTree = "<group>"; };
 		586F12A2EE82142A5C8442BD /* ShareStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareStore.swift; sourceTree = "<group>"; };
 		594639FA8BE0BD4B6F45DCE9 /* SampleItinerary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleItinerary.swift; sourceTree = "<group>"; };
@@ -516,6 +520,7 @@
 				278E3C4A6A45BDE4413BEE5A /* PlannerMapView.swift */,
 				767CE56211A97036FA75CA5F /* PlannerView.swift */,
 				603331EBAB677D57E2040D95 /* TripDetailStore.swift */,
+				548D579388875871354EB0DA /* TripDetailStore+Balances.swift */,
 			);
 			path = Planner;
 			sourceTree = "<group>";
@@ -605,6 +610,7 @@
 				139E6CDC21F9B4DB1ECA89A7 /* TripsBacking.swift */,
 				7995E8A175F060E562A7EC70 /* WandererAPI.swift */,
 				3C334F0A05D3C87A19D71089 /* WandererAPI+Connect.swift */,
+				0395C44E9C593E89D10C2BB8 /* WandererAPI+Sharing.swift */,
 			);
 			path = Cloud;
 			sourceTree = "<group>";
@@ -793,6 +799,7 @@
 				584EB3B2DC0918223D7A2B28 /* TravelVisitEditor.swift in Sources */,
 				DD9C9756F85F97355E89B763 /* Trip.swift in Sources */,
 				5D333E21EF1CBE0C66D5A54E /* TripAttachmentsView.swift in Sources */,
+				DACC10E186F15EA4CADD65B2 /* TripDetailStore+Balances.swift in Sources */,
 				FF054BEEBD037791D36312F1 /* TripDetailStore.swift in Sources */,
 				C5AF9EF650590A855022CD30 /* TripDetailView.swift in Sources */,
 				CCF896C8100C17DBD9F6B5D9 /* TripExports.swift in Sources */,
@@ -809,6 +816,7 @@
 				61BC0B5ED248794DE51E7136 /* TripsStore.swift in Sources */,
 				4159F93037F5C4C5D9A372C3 /* VisitedPlacesView.swift in Sources */,
 				A79E2857F8AB5A80AFAB2413 /* WandererAPI+Connect.swift in Sources */,
+				DBF065B580553ED8CC302E4C /* WandererAPI+Sharing.swift in Sources */,
 				ECBB0056F8D12F587EC53FD3 /* WandererAPI.swift in Sources */,
 				27B60175A1ABBB5A11BA0F65 /* WandererApp.swift in Sources */,
 				A4E70E6AB12D668C5821F1BE /* WandererComponents.swift in Sources */,

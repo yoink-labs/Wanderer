@@ -127,10 +127,10 @@ export class WandererApi {
     return this.request(`/v1/trips/${encodeURIComponent(id)}`);
   }
 
-  updateTrip(id: string, patch: Partial<Trip>): Promise<Trip> {
+  updateTrip(id: string, patch: Partial<Trip>, expectedTravelers?: string[]): Promise<Trip> {
     return this.request(`/v1/trips/${encodeURIComponent(id)}`, {
       method: "PATCH",
-      body: JSON.stringify(patch),
+      body: JSON.stringify({ ...patch, expected_travelers: expectedTravelers }),
     });
   }
 
@@ -299,6 +299,10 @@ export class WandererApi {
   // People
   members(tripId: string): Promise<Member[]> {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/members`);
+  }
+
+  removeMember(tripId: string, userId: string): Promise<{ deleted: boolean }> {
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" });
   }
 
   invites(tripId: string): Promise<Invite[]> {

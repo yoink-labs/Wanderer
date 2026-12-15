@@ -34,7 +34,7 @@ JSON it always did.
 | GET/PATCH/DELETE | `/v1/me` | profile; DELETE needs `{"confirm":"delete"}` |
 | POST | `/v1/me/avatar` | raw image bytes |
 | GET/POST | `/v1/trips` | list / create (creates days from the date range) |
-| GET/PATCH/DELETE | `/v1/trips/:tripId` | owner-only delete |
+| GET/PATCH/DELETE | `/v1/trips/:tripId` | Only owners can delete. PATCH accepts `travelers` (names without access) and optional `expected_travelers` to reject a stale list with 409. |
 | POST | `/v1/trips/:tripId/cover` | raw image bytes |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/days` | |
 | POST | `/v1/trips/:tripId/days/insert` | `{index, title?, notes?}`; later days and the trip end date move a day later (one D1 batch) |
@@ -46,8 +46,10 @@ JSON it always did.
 | GET | `/v1/trips/:tripId/expense-splits` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/settlements` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/checklist` | `is_checked` is a JSON boolean |
-| GET | `/v1/trips/:tripId/members` | includes a small `profiles` object |
-| GET/POST/DELETE | `/v1/trips/:tripId/invites` | POST sends resend email when configured |
+| GET | `/v1/trips/:tripId/members` | Each member has a user ID, role and optional `profiles` object. |
+| DELETE | `/v1/trips/:tripId/members/:id` | Only the owner can remove another user by ID. Also revokes pending invites for that identity on this trip. Keeps expense history and the public link. |
+| GET/POST | `/v1/trips/:tripId/invites` | POST sends email via Resend when configured and rejects active members with 409. |
+| DELETE | `/v1/trips/:tripId/invites/:id` | Owners and editors can withdraw a pending invitation. An accepted or missing invitation returns 409. |
 | POST | `/v1/invites/:token/accept`, `/v1/invites/claim` | matched against the Clerk-verified sign-in email (`identities.email`); `PATCH /v1/me` ignores `email` |
 | GET/POST/DELETE | `/v1/trips/:tripId/attachments` | raw bytes, `x-file-name` header (printable ASCII); optional `x-reservation-id`, `x-place-id`, `x-expense-id`, `x-kind`, `x-note` (links must be in the trip; `x-note` is UTF-8 percent-encoded with `encodeURIComponent`, and a value that is not valid percent-encoding is kept as sent); GET filters `?reservation_id=&expense_id=&place_id=&kind=` |
 | PATCH | `/v1/trips/:tripId/attachments/:id` | `{reservation_id?, place_id?, expense_id?, kind?, note?, name?}`; `null` unlinks |

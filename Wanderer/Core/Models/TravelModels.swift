@@ -403,10 +403,13 @@ struct SettlementRecord: Codable, Identifiable, Hashable {
 }
 
 struct MemberBalance: Identifiable, Hashable {
-    let member: TripMemberProfile
+    let userId: UUID
+    let displayName: String
+    let initials: String
     let net: Double
 
-    var id: UUID { member.userId }
+    static func formerName(_ id: UUID) -> String { "Former member · \(id.uuidString.prefix(6))" }
+    var id: UUID { userId }
     var isOwed: Bool { net > 0.005 }
     var owes: Bool { net < -0.005 }
 }
@@ -431,9 +434,9 @@ struct TripMemberProfile: Codable, Identifiable, Hashable {
     var id: UUID { userId }
 
     var displayName: String {
-        if let name = profiles?.displayName, !name.isEmpty { return name }
-        if let email = profiles?.email, !email.isEmpty { return email }
-        return "Trip member"
+        if let name = profiles?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        if let email = profiles?.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty { return email }
+        return "Trip member · \(userId.uuidString.prefix(6))"
     }
 
     var initials: String {
@@ -551,26 +554,17 @@ enum TripRole: String, Codable, CaseIterable {
     }
 }
 
-struct TripMemberRecord: Codable, Identifiable, Hashable {
-    let tripId: UUID
-    let userId: UUID
-    let role: TripRole
-
-    var id: String { "\(tripId.uuidString)-\(userId.uuidString)" }
-
-    enum CodingKeys: String, CodingKey {
-        case tripId = "trip_id"
-        case userId = "user_id"
-        case role
-    }
-}
-
 struct TripInviteRecord: Codable, Identifiable, Hashable {
     let id: UUID
     let tripId: UUID
     let email: String
     let role: TripRole
     let acceptedAt: String?
+    let expiresAt: String?
+
+    var isPending: Bool {
+        acceptedAt == nil && (ReservationRecord.date(from: expiresAt) ?? .distantFuture) > Date()
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -578,6 +572,7 @@ struct TripInviteRecord: Codable, Identifiable, Hashable {
         case email
         case role
         case acceptedAt = "accepted_at"
+        case expiresAt = "expires_at"
     }
 }
 
