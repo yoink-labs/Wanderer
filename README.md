@@ -76,8 +76,12 @@ account.
   splits, settle-up payments, fewest-payments suggestion, budget, per-trip and
   per-person totals, category breakdown and currency conversion.
 - **Checklist** — packing/task list with progress and toggles.
-- **Share** — links, copy, share sheet, invites stored in D1 and emailed with
-  Resend, with a Mail fallback when email is unconfigured.
+- **Share** — owners and editors can invite people by email as editors or
+  viewers, withdraw pending invitations, or add travelers by name without
+  giving them access. Guest trips also support names. Owners can remove
+  members without losing earlier expenses or balances. The read-only public
+  link stays active until the owner resets it. Invites use Resend with a Mail
+  fallback when email is unconfigured.
 - **Nearby ideas** — MapKit local search around the selected day.
 - **Files** — private R2 attachments with short-lived signed links. A file
   can be linked to a booking, an expense (receipts) or a stop, and has a kind

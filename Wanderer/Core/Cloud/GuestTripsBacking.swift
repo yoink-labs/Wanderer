@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Trip-level edits for guests: title, dates, notes, cover and delete, saved
 /// to the trips on this phone. Days are kept in step with the dates through
@@ -72,7 +73,10 @@ struct GuestTripsBacking: TripsBacking {
         if trips.isEmpty, Trip.samples.contains(where: { $0.id == trip.id }) { trips = [trip] }
         guard let index = trips.firstIndex(where: { $0.id == trip.id }) else { throw Self.missing }
         trips[index].travelers = names
-        guard GuestTripsStore.save(trips) else { throw CocoaError(.fileWriteUnknown) }
+        guard GuestTripsStore.save(trips) else {
+            Logger(subsystem: "com.wanderer.ios", category: "sharing").error("Could not save guest travelers")
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     /// Makes the trip's day rows match `count` days from `start`: existing

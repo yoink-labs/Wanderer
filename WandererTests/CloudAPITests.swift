@@ -93,6 +93,7 @@ final class CloudAPITests: XCTestCase {
           "cover_color": null,
           "notes": null,
           "timezone": "Europe/Lisbon",
+          "travelers": ["Jo"],
           "place_count": 4
         }]
         """)
@@ -100,12 +101,33 @@ final class CloudAPITests: XCTestCase {
         let trips = try await api().trips()
         XCTAssertEqual(trips.count, 1)
         XCTAssertEqual(trips[0].placeCount, 4)
+        XCTAssertEqual(trips[0].travelers, ["Jo"])
         XCTAssertEqual(trips[0].timezone, "Europe/Lisbon")
         XCTAssertEqual(trips[0].dayCount, 5)
 
         let request = try XCTUnwrap(StubURLProtocol.requests.first)
         XCTAssertEqual(request.value(forHTTPHeaderField: "authorization"), "Bearer jwt-token")
         XCTAssertEqual(request.url?.path, "/v1/trips")
+    }
+
+    func testMembersWithoutProfilesCanBeDistinguishedAndRemovedByID() async throws {
+        let tripID = UUID()
+        let first = try XCTUnwrap(UUID(uuidString: "11111111-1111-4111-8111-111111111111"))
+        let second = try XCTUnwrap(UUID(uuidString: "22222222-2222-4222-8222-222222222222"))
+        respond(200, """
+        [
+          {"user_id":"\(first)","role":"editor","profiles":null},
+          {"user_id":"\(second)","role":"viewer"}
+        ]
+        """)
+        let members = try await api().members(tripID: tripID)
+        guard members.count == 2 else { return XCTFail("Missing trip members") }
+        XCTAssertNotEqual(members[0].displayName, members[1].displayName)
+        respond(200, #"{"deleted":true}"#)
+        try await api().removeMember(tripID: tripID, userID: members[1].userId)
+        let request = try XCTUnwrap(StubURLProtocol.requests.last)
+        XCTAssertEqual(request.httpMethod, "DELETE")
+        XCTAssertEqual(request.url?.path, "/v1/trips/\(tripID)/members/\(second)")
     }
 
     func testCreateTripPostsSnakeCaseBodyWithIdempotencyKey() async throws {
@@ -225,6 +247,7 @@ final class CloudAPITests: XCTestCase {
         """
         let record = try JSONDecoder().decode(TripRecord.self, from: Data(json.utf8))
         XCTAssertEqual(record.placeCount, 0)
+        XCTAssertTrue(record.travelers.isEmpty)
         XCTAssertEqual(record.dayCount, 0)
     }
 }

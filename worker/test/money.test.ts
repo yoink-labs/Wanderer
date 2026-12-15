@@ -43,8 +43,17 @@ describe("expenses and splits", () => {
     );
     expect(mateView[0].title).toBe("Dinner");
 
-    // A reimbursement edit alone must remove the previous group debt, even for older clients.
+    // Removing access leaves past obligations and metadata edits intact.
     const owner = { token: token("owner_money") };
+    expect((await call("DELETE", `/v1/trips/${trip.id}/members/${mate.id}`, owner)).status).toBe(200);
+    const edited = await call("PATCH", `/v1/trips/${trip.id}/expenses/${expense.id}`, {
+      ...owner, body: { notes: "Paid in cash" },
+    });
+    expect((await json(edited)).split_with).toEqual([me.id, mate.id]);
+    expect(await json(await call("GET", `/v1/trips/${trip.id}/expense-splits`, owner)))
+      .toContainEqual(expect.objectContaining({ user_id: mate.id, amount: 30 }));
+
+    // A reimbursement edit alone must remove the previous group debt, even for older clients.
     const covered = await call("PATCH", `/v1/trips/${trip.id}/expenses/${expense.id}`, {
       ...owner, body: { reimbursement: "pending" },
     });

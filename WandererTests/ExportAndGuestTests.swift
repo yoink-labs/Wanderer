@@ -19,7 +19,8 @@ final class ExportAndGuestTests: XCTestCase {
     }
 
     func testTripSurvivesJSONRoundTripForGuestStorage() throws {
-        let trip = sampleTrip()
+        var trip = sampleTrip()
+        trip.travelers = ["Jun", "Ana"]
         let data = try JSONEncoder().encode([trip])
         let decoded = try JSONDecoder().decode([Trip].self, from: data)
         XCTAssertEqual(decoded.count, 1)
@@ -28,6 +29,10 @@ final class ExportAndGuestTests: XCTestCase {
         XCTAssertEqual(decoded[0].palette, trip.palette)
         XCTAssertEqual(decoded[0].timezone, "Asia/Tokyo")
         XCTAssertEqual(decoded[0].startDate, "2026-11-12")
+        guard case .array(let names) = decoded[0].guestDraft.apiBody["travelers"] else {
+            return XCTFail("Moving a guest trip to an account lost the travelers")
+        }
+        XCTAssertEqual(names.compactMap(\.stringValue), ["Jun", "Ana"])
     }
 
     func testGuestDraftUsesTheStoredDates() {
