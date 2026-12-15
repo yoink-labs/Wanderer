@@ -188,6 +188,7 @@ export interface TripStore extends TripFiles {
   reload: () => Promise<void>;
   refreshFlights: () => Promise<void>;
   updateTrip: (patch: Partial<Bundle["trip"]>) => Promise<void>;
+  removeMember: (userId: string) => Promise<void>;
   deleteTrip: () => Promise<void>;
   updateDayNotes: (dayId: string, notes: string) => Promise<void>;
   addList: (title:string)=>Promise<void>;
@@ -306,8 +307,14 @@ export function useTripStore(tripId: string): TripStore {
       setLoading(false);
       void loadFlights();
     } catch (caught) {
-      const cached = readCache(tripId, profileResult?.email ?? session.user?.email);
-      if (cached && (!(caught instanceof ApiRequestError) || (caught.status !== 401 && caught.status !== 403))) {
+      const email = profileResult?.email ?? session.user?.email;
+      // A revoked trip returns 404. Only use the offline copy for network failures.
+      if (caught instanceof ApiRequestError && [401, 403, 404].includes(caught.status)) {
+        localStorage.removeItem(cacheKey(tripId, email));
+        setBundle(null);
+      }
+      const cached = isNetworkError(caught) ? readCache(tripId, email) : null;
+      if (cached) {
         if (!mounted.current) return;
         noteBundle(cached.bundle);
         setBundle(cached.bundle);
@@ -350,11 +357,7 @@ export function useTripStore(tripId: string): TripStore {
       if (!email) return null;
       return bundle.members.find((member) => member.email?.toLowerCase() === email) ?? null;
     }
-    return (
-      bundle.members.find((member) => member.user_id === profile.id || member.profile_id === profile.id) ??
-      bundle.members.find((member) => member.email?.toLowerCase() === profile.email?.toLowerCase()) ??
-      null
-    );
+    return bundle.members.find((member) => member.user_id === profile.id || member.profile_id === profile.id) ?? null;
   }, [bundle, isGuest, profile, session.user?.email]);
 
   const role: TripRole | null = isGuest ? "owner" : currentMember?.role ?? null;
@@ -468,11 +471,23 @@ export function useTripStore(tripId: string): TripStore {
         setBundle({ ...updated });
         return;
       }
-      await session.api.updateTrip(tripId, patch);
+      try {
+        await session.api.updateTrip(tripId, patch, patch.travelers ? bundle?.trip.travelers ?? [] : undefined);
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.code === "travelers_changed") await afterMutation();
+        throw error;
+      }
       await afterMutation();
     },
-    [afterMutation, ensureWritable, isGuest, session.api, tripId],
+    [afterMutation, bundle?.trip.travelers, ensureWritable, isGuest, session.api, tripId],
   );
+
+  const removeMember = useCallback(async (userId: string) => {
+    ensureWritable();
+    if (isGuest || role !== "owner" || userId === currentUserId) throw new Error("Only the trip owner can remove another member.");
+    await session.api.removeMember(tripId, userId);
+    await afterMutation();
+  }, [afterMutation, currentUserId, ensureWritable, isGuest, role, session.api, tripId]);
 
   const deleteTrip = useCallback(async () => {
     ensureWritable();
@@ -892,6 +907,7 @@ export function useTripStore(tripId: string): TripStore {
     reload: load,
     refreshFlights: loadFlights,
     updateTrip,
+    removeMember,
     deleteTrip,
     updateDayNotes,
     addList,

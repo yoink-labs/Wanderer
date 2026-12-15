@@ -3,21 +3,23 @@ import SwiftUI
 import UIKit
 
 struct ShareTripView: View {
-    let trip: Trip
-    /// Member profiles already loaded by the trip store; used for names.
-    var profiles: [TripMemberProfile] = []
-    /// The signed-in member's internal profile id, for "you" in balances.
-    var currentUserId: UUID?
+    @ObservedObject var detail: TripDetailStore
+    private var trip: Trip { detail.trip }
 
     @EnvironmentObject private var auth: AuthStore
     @Environment(\.openURL) private var openURL
     @StateObject private var store = ShareStore()
 
     @State private var copied = false
+    @State private var byName = false
+    @State private var travelerName = ""
     @State private var inviteEmail = ""
+    @State private var inviteRole = TripRole.editor
+    @State private var removal: TripRemoval?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var delivery: InviteDelivery?
     @State private var inviteError: String?
-    @FocusState private var emailFocused: Bool
+    @FocusState private var fieldFocused: Bool
 
     @AppStorage("wanderer.isGuest") private var isGuest = false
     @State private var confirmReset = false
@@ -36,32 +38,46 @@ struct ShareTripView: View {
         return text.count > 34 ? String(text.prefix(33)) + "…" : text
     }
 
-    private var ownerDisplayName: String {
-        let email = auth.userEmail.tripToolsTrimmed
-        return email.isEmpty ? "You" : email
-    }
-
-    private var canInvite: Bool {
-        let email = inviteEmail.tripToolsTrimmed
-        guard delivery?.isSending != true else { return false }
-        return email.contains("@") && email.contains(".") && !email.contains(" ")
+    private var guest: Bool { LocalTrips.isActive }
+    private var addingName: Bool { guest || byName }
+    private var canSubmit: Bool {
+        guard store.canWrite, !store.busy else { return false }
+        return !(addingName ? travelerName : inviteEmail).tripToolsTrimmed.isEmpty
     }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
-                if !store.isAvailable {
-                    guestCard
-                } else {
-                    if shareURL != nil {
-                        linkCard
+                if store.canWrite {
+                    TripToolGroupLabel(title: guest ? "Add a traveler" : "Add people")
+                    addCard
+                }
+
+                TripToolGroupLabel(title: "On this trip", trailing: "\(people.count)")
+                if !people.isEmpty {
+                    peopleCard(people)
+                }
+                if store.isLoading {
+                    ProgressView("Loading people…")
+                } else if store.role == nil {
+                    TripToolSecondaryButton(title: "Reload people", icon: "arrow.clockwise") {
+                        Task { await store.load(detail) }
                     }
+                } else if store.role == .viewer {
+                    Text("You have view-only access.")
+                        .font(.ligga(.footnote))
+                        .foregroundStyle(WandererTheme.muted)
+                }
 
-                    TripToolGroupLabel(title: "People", trailing: people.isEmpty ? nil : "\(people.count)")
-                    peopleCard
-
-                    TripToolGroupLabel(title: "Invite by email")
-                    inviteCard
+                if store.canWrite && !pending.isEmpty {
+                    TripToolGroupLabel(title: "Pending invites", trailing: "\(pending.count)")
+                    peopleCard(pending)
+                }
+                if guest {
+                    guestCard
+                } else if shareURL != nil {
+                    TripToolGroupLabel(title: "Public link")
+                    linkCard
                 }
             }
             .padding(.horizontal, TripToolsLayout.gutter)
@@ -70,9 +86,24 @@ struct ShareTripView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(WandererTheme.platinum.ignoresSafeArea())
-        .task {
-            store.setInitialToken(trip.shareToken)
-            await store.load(tripID: trip.id)
+        .task { await store.load(detail) }
+        .refreshable { await store.load(detail) }
+        .confirmationDialog(
+            removal?.action ?? "Remove",
+            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+            titleVisibility: .visible, presenting: removal
+        ) { target in
+            Button(target.action, role: .destructive) {
+                Task {
+                    if await store.remove(target, from: detail) {
+                        if case .invite = target { delivery = nil }
+                        LiggaHaptics.success()
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text(target.message)
         }
         .onChange(of: store.errorMessage) { _, message in
             if let message {
@@ -83,7 +114,7 @@ struct ShareTripView: View {
         .confirmationDialog("Make a new link?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Make a new link", role: .destructive) {
                 Task {
-                    await store.resetLink(tripID: trip.id)
+                    guard await store.resetLink(tripID: trip.id) else { return }
                     LiggaHaptics.success()
                     withAnimation(WandererMotion.animation(WandererMotion.snappy, reduceMotion: reduceMotion)) {
                         linkReset = true
@@ -99,6 +130,7 @@ struct ShareTripView: View {
             set: { if !$0 { inviteError = nil } }
         )) {
             Button("OK", role: .cancel) {}
+            Button("Refresh people") { Task { await store.load(detail) } }
         } message: {
             Text(inviteError ?? "")
         }
@@ -147,91 +179,50 @@ struct ShareTripView: View {
     private struct Person: Identifiable {
         let id: String
         let name: String
-        let detail: String
+        let detail: String?
         let badge: String
-        let initials: String
-        let isPending: Bool
+        let initials: String?
+        let removal: TripRemoval?
     }
 
     private var people: [Person] {
-        var result: [Person] = []
-        var seen = Set<UUID>()
-
-        // Prefer the share store's membership rows (they carry roles even
-        // when profiles are missing); fall back to the trip store's profiles.
-        let roles: [(UUID, TripRole)] = store.members.isEmpty
-            ? profiles.map { ($0.userId, $0.role) }
-            : store.members.map { ($0.userId, $0.role) }
-
-        for (userId, role) in roles where !seen.contains(userId) {
-            seen.insert(userId)
-            let profile = profiles.first { $0.userId == userId }
-            let isYou = userId == currentUserId
-            let name = isYou ? "You" : (profile?.displayName ?? "Trip member")
-            let email = isYou ? ownerDisplayName : profile?.profiles?.email
-            result.append(Person(
-                id: userId.uuidString,
+        let members = detail.members.map { member in
+            let isYou = member.userId == detail.currentUserId
+            let email = member.profiles?.email?.tripToolsNilIfEmpty ?? (isYou && !guest ? auth.userEmail.tripToolsNilIfEmpty : nil)
+            let name = isYou ? "You" : member.displayName
+            let canRemove = store.role == .owner && member.role != .owner && !isYou
+            return Person(
+                id: member.id.uuidString,
                 name: name,
-                detail: [email, role == .viewer ? "Can view" : "Can edit"]
-                    .compactMap { $0?.tripToolsNilIfEmpty }
-                    .filter { $0 != name }
-                    .joined(separator: " · "),
-                badge: role.title,
-                initials: isYou ? initials(from: ownerDisplayName) : (profile?.initials ?? "TM"),
-                isPending: false
-            ))
+                detail: name == email ? nil : email,
+                badge: member.role.title,
+                initials: member.initials,
+                removal: canRemove ? .member(member) : nil
+            )
         }
-
-        if result.isEmpty, currentUserId != nil {
-            result.append(Person(
-                id: "me",
-                name: "You",
-                detail: ownerDisplayName == "You" ? "Can edit" : "\(ownerDisplayName) · Can edit",
-                badge: TripRole.owner.title,
-                initials: initials(from: ownerDisplayName),
-                isPending: false
-            ))
+        return members + store.travelers.map { name in
+            Person(
+                id: "name-\(name)", name: name, detail: "Name only", badge: "No access",
+                initials: String(name.split(separator: " ").prefix(2).compactMap(\.first)).uppercased(),
+                removal: store.canWrite ? .traveler(name) : nil
+            )
         }
-
-        let memberEmails = Set(profiles.compactMap { $0.profiles?.email?.lowercased() })
-        for invite in store.invites where invite.acceptedAt == nil && !memberEmails.contains(invite.email.lowercased()) {
-            result.append(Person(
-                id: invite.id.uuidString,
-                name: invite.email,
-                detail: "Invite pending · \(invite.role == .viewer ? "Can view" : "Can edit")",
-                badge: "Invited",
-                initials: "",
-                isPending: true
-            ))
-        }
-        return result
     }
 
-    private func initials(from value: String) -> String {
-        let prefix = value.split(separator: "@").first.map(String.init) ?? ""
-        let letters = prefix.split(whereSeparator: { $0 == "." || $0 == " " || $0 == "_" }).prefix(2).compactMap(\.first)
-        if letters.count == 2 { return String(letters).uppercased() }
-        return prefix.isEmpty ? "ME" : String(prefix.prefix(2)).uppercased()
+    private var pending: [Person] {
+        store.invites.filter(\.isPending).map { invite in
+            let expiry = ReservationRecord.date(from: invite.expiresAt)?.formatted(date: .abbreviated, time: .omitted)
+            return Person(
+                id: invite.id.uuidString, name: invite.email, detail: expiry.map { "Expires \($0)" },
+                badge: invite.role.title, initials: nil, removal: .invite(invite)
+            )
+        }
     }
 
-    private var peopleCard: some View {
+    private func peopleCard(_ rows: [Person]) -> some View {
         VStack(spacing: 0) {
-            if people.isEmpty {
-                HStack(spacing: 10) {
-                    if store.isLoading {
-                        ProgressView()
-                    }
-                    Text(store.isLoading ? "Loading people…" : "Sign in to see who's on this trip.")
-                        .font(.ligga(.subheadline))
-                        .foregroundStyle(WandererTheme.muted)
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 56)
-                .padding(.horizontal, 14)
-            }
-
-            ForEach(Array(people.enumerated()), id: \.element.id) { index, person in
-                if index > 0 {
+            ForEach(rows) { person in
+                if person.id != rows.first?.id {
                     Divider().overlay(WandererTheme.line).padding(.leading, 66)
                 }
                 personRow(person)
@@ -241,89 +232,120 @@ struct ShareTripView: View {
     }
 
     private func personRow(_ person: Person) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(WandererTheme.platinum)
-                if person.isPending {
-                    Image(systemName: "envelope")
-                        .font(.ligga(.subheadline, weight: .semibold))
-                        .foregroundStyle(WandererTheme.muted)
-                } else {
-                    Text(person.initials)
-                        .font(.ligga(.caption, weight: .bold))
-                        .foregroundStyle(WandererTheme.ink)
+        HStack(spacing: 10) {
+            if !dynamicTypeSize.isAccessibilitySize {
+                ZStack {
+                    Circle().fill(WandererTheme.platinum)
+                    if let initials = person.initials {
+                        Text(initials)
+                            .font(.ligga(.caption, weight: .bold))
+                            .foregroundStyle(WandererTheme.ink)
+                    } else {
+                        Image(systemName: "envelope")
+                            .foregroundStyle(WandererTheme.muted)
+                    }
                 }
+                .frame(width: 40, height: 40)
+                .accessibilityHidden(true)
             }
-            .frame(width: 40, height: 40)
-            .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(person.name)
                     .font(.ligga(.subheadline, weight: .semibold))
                     .foregroundStyle(WandererTheme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if !person.detail.isEmpty {
-                    Text(person.detail)
-                        .font(.ligga(.caption))
-                        .foregroundStyle(WandererTheme.muted)
-                        .lineLimit(2)
-                }
-            }
-
-            Spacer(minLength: 6)
-
-            Text(person.badge)
-                .font(.ligga(.caption2, weight: .semibold))
-                .foregroundStyle(WandererTheme.muted)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(WandererTheme.platinum, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Invite
-
-    private var inviteCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("friend@example.com", text: $inviteEmail)
-                .font(.ligga(.body))
-                .foregroundStyle(WandererTheme.ink)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.emailAddress)
-                .textContentType(.emailAddress)
-                .submitLabel(.send)
-                .onSubmit(sendInvite)
-                .focused($emailFocused)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(WandererTheme.platinum, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityLabel("Email address to invite")
-                .accessibilityIdentifier("share-invite-email")
-
-            TripToolPrimaryButton(
-                title: delivery?.isSending == true ? "Sending…" : "Send invite",
-                icon: "paperplane",
-                isEnabled: canInvite
-            ) {
-                sendInvite()
-            }
-            .accessibilityIdentifier("share-send-invite")
-
-            if let delivery {
-                deliveryStatus(delivery)
-            } else {
-                Text("They get edit access once they sign in with this email.")
-                    .font(.ligga(.footnote))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text([person.detail, person.badge].compactMap { $0 }.joined(separator: " · "))
+                    .font(.ligga(.caption))
                     .foregroundStyle(WandererTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+
+            if let target = person.removal {
+                Button {
+                    fieldFocused = false
+                    removal = target
+                } label: {
+                    Image(systemName: person.initials == nil ? "xmark.circle" : "person.badge.minus")
+                        .font(.ligga(.body, weight: .medium))
+                        .foregroundStyle(WandererTheme.coralDeep)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.busy)
+                .accessibilityLabel("\(target.action), \(person.name)")
+            }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(minHeight: 62)
+    }
+
+    // MARK: - Add people
+
+    private var addCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !guest {
+                Picker("How to add people", selection: $byName) {
+                    Text("Invite by email").tag(false)
+                    Text("Add by name").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: byName) { fieldFocused = false }
+            }
+
+            Text(addingName
+                ? "Add a traveler without sending an email or giving them access to the trip."
+                : "They can join by signing in with this email, even if they don’t have an account yet.")
+                .font(.ligga(.footnote))
+                .foregroundStyle(WandererTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Group {
+                if addingName {
+                    TextField("Traveler name", text: $travelerName)
+                        .textInputAutocapitalization(.words)
+                        .submitLabel(.done)
+                        .accessibilityIdentifier("share-traveler-name")
+                } else {
+                    TextField("friend@example.com", text: $inviteEmail)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        .submitLabel(.send)
+                        .accessibilityLabel("Email address to invite")
+                        .accessibilityIdentifier("share-invite-email")
+                }
+            }
+            .font(.ligga(.body))
+            .foregroundStyle(WandererTheme.ink)
+            .autocorrectionDisabled()
+            .onSubmit(addPerson)
+            .focused($fieldFocused)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(WandererTheme.platinum, in: RoundedRectangle(cornerRadius: WandererTheme.controlRadius))
+
+            if !addingName {
+                Picker("Access", selection: $inviteRole) {
+                    Text("Can edit").tag(TripRole.editor)
+                    Text("View only").tag(TripRole.viewer)
+                }
+                .pickerStyle(.segmented)
+            }
+
+            TripToolPrimaryButton(
+                title: addingName ? "Add traveler" : "Send invite",
+                icon: addingName ? "person.badge.plus" : "paperplane",
+                isEnabled: canSubmit, action: addPerson
+            )
+            .accessibilityIdentifier(addingName ? "share-add-traveler" : "share-send-invite")
+
+            if !addingName, let delivery { deliveryStatus(delivery) }
+        }
+        .disabled(store.busy)
         .padding(16)
         .liggaCard()
     }
@@ -372,26 +394,37 @@ struct ShareTripView: View {
         }
     }
 
-    private func sendInvite() {
+    private func addPerson() {
+        guard canSubmit else { return }
+        fieldFocused = false
+        if addingName {
+            let name = travelerName.tripToolsTrimmed
+            Task {
+                if await store.addTraveler(name, trip: trip) {
+                    travelerName = ""
+                    LiggaHaptics.success()
+                }
+            }
+            return
+        }
         let email = inviteEmail.tripToolsTrimmed.lowercased()
-        guard canInvite else { return }
-        emailFocused = false
+        guard email.wholeMatch(of: #/^[^@\s]+@[^@\s]+\.[^@\s]+$/#) != nil else {
+            inviteError = "Enter a valid email address."
+            return
+        }
+        guard !detail.members.contains(where: { $0.profiles?.email?.lowercased() == email }) else {
+            inviteError = "That person already has access to this trip."
+            return
+        }
         delivery = .sending(email)
-
         Task {
-            let saved = await store.invite(tripID: trip.id, email: email)
-            guard saved else {
+            guard let sent = await store.invite(tripID: trip.id, email: email, role: inviteRole) else {
                 delivery = nil
                 return
             }
             inviteEmail = ""
-
-            let sent = await store.sendInviteEmail(
-                trip: trip,
-                to: email,
-                inviterName: ownerDisplayName
-            )
             delivery = sent ? .sent(email) : .notSent(email)
+            LiggaHaptics.success()
         }
     }
 
@@ -418,7 +451,6 @@ struct ShareTripView: View {
 
     // MARK: - Link
 
-    /// The read-only link, first because it's the quickest way to share.
     private var linkCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
@@ -480,18 +512,20 @@ struct ShareTripView: View {
             }
             .sensoryFeedback(.success, trigger: copied) { _, new in new }
 
-            Button {
-                confirmReset = true
-            } label: {
-                Text(store.isResettingLink ? "Making a new link…" : "Make a new link")
-                    .font(.ligga(.subheadline, weight: .semibold))
-                    .foregroundStyle(WandererTheme.accentText)
-                    .frame(minHeight: 44)
+            if store.role == .owner {
+                Button {
+                    confirmReset = true
+                } label: {
+                    Text(store.isResettingLink ? "Making a new link…" : "Make a new link")
+                        .font(.ligga(.subheadline, weight: .semibold))
+                        .foregroundStyle(WandererTheme.accentText)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.busy)
+                .accessibilityHint("The current link stops working")
+                .accessibilityIdentifier("share-reset-link")
             }
-            .buttonStyle(.plain)
-            .disabled(store.isResettingLink || trip.shareToken == nil && store.shareToken == nil)
-            .accessibilityHint("The current link stops working")
-            .accessibilityIdentifier("share-reset-link")
         }
         .padding(16)
         .liggaCard()
@@ -516,9 +550,4 @@ private enum InviteDelivery: Equatable {
     case sending(String)
     case sent(String)
     case notSent(String)
-
-    var isSending: Bool {
-        if case .sending = self { return true }
-        return false
-    }
 }

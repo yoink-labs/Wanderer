@@ -1,14 +1,49 @@
-import { Check, Copy, ExternalLink, Link2, Mail, RefreshCw, Send, Trash2, UserPlus, Users } from "lucide-react";
+import { Check, Copy, ExternalLink, Link2, Mail, RefreshCw, Send, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSession } from "../auth/session";
 import { Avatar } from "../components/Avatar";
 import { ConfirmDialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
-import { API_URL, shareUrl } from "../lib/api";
+import { API_URL, ApiRequestError, shareUrl } from "../lib/api";
 import { fmtDate } from "../lib/dates";
-import { summaryName } from "../lib/format";
 import type { Invite, Member } from "../types";
 import type { TripStore } from "./useTripStore";
+
+type Removal =
+  | { kind: "invite"; invite: Invite }
+  | { kind: "traveler"; name: string }
+  | { kind: "member"; member: Member };
+
+function memberName(member: Member) {
+  return member.display_name?.trim() || member.email || `Trip member · ${member.user_id.slice(0, 6)}`;
+}
+
+function removalDetails(target: Removal) {
+  switch (target.kind) {
+    case "member": {
+      const { member } = target;
+      const name = memberName(member);
+      const label = member.email && member.email !== name ? `${name} (${member.email})` : name;
+      return {
+        title: "Remove this member?",
+        message: `${label} will lose access to this trip. Past expenses stay on the trip. The public link will still work.`,
+        confirmLabel: "Remove member",
+      };
+    }
+    case "traveler":
+      return {
+        title: "Remove this traveler?",
+        message: `${target.name} will leave the traveler list. Existing tickets and payments will stay as they are.`,
+        confirmLabel: "Remove traveler",
+      };
+    case "invite":
+      return {
+        title: "Withdraw this invite?",
+        message: `${target.invite.email} won't be able to join with this invitation.`,
+        confirmLabel: "Withdraw invite",
+      };
+  }
+}
 
 export function ShareView({ store }: { store: TripStore }) {
   const session = useSession();
@@ -19,6 +54,8 @@ export function ShareView({ store }: { store: TripStore }) {
   const [token, setToken] = useState(trip?.share_token ?? null);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [invitesError, setInvitesError] = useState<string | null>(null);
+  const [byName, setByName] = useState(store.isGuest);
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"editor" | "viewer">("editor");
   const [inviting, setInviting] = useState(false);
@@ -26,15 +63,22 @@ export function ShareView({ store }: { store: TripStore }) {
   const [copied, setCopied] = useState(false);
   const [regenerateOpen, setRegenerateOpen] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
-  const [pendingRemove, setPendingRemove] = useState<Invite | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<Removal | null>(null);
   const [removing, setRemoving] = useState(false);
+
+  const [loadingInvites, setLoadingInvites] = useState(false);
+  const canInvite = store.canWrite && !store.isGuest && session.isSignedIn;
+  const busy = inviting || removing;
+  const pending = invites.filter((invite) => !invite.accepted_at && (!invite.expires_at || Date.parse(invite.expires_at) > Date.now()));
 
   useEffect(() => {
     setToken(trip?.share_token ?? null);
   }, [trip?.share_token]);
 
   useEffect(() => {
-    if (!session.isSignedIn || store.isGuest) return;
+    if (!canInvite) return;
+    setInvitesError(null);
+    setLoadingInvites(true);
     let cancelled = false;
     session.api
       .invites(store.tripId)
@@ -43,20 +87,22 @@ export function ShareView({ store }: { store: TripStore }) {
       })
       .catch((caught) => {
         if (!cancelled) setInvitesError(caught instanceof Error ? caught.message : "Invites couldn't load.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingInvites(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [session.api, session.isSignedIn, store.isGuest, store.tripId]);
+  }, [canInvite, session.api, store.tripId]);
 
   const publicLink = shareUrl(token);
-  const owner = store.role === "owner";
-  const canInvite = store.canWrite && !store.isGuest;
+  const owner = canInvite && store.role === "owner";
 
   async function copy(text: string, message = "Link copied") {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
+      if (text === publicLink) setCopied(true);
       toast(message, "success");
       window.setTimeout(() => setCopied(false), 2200);
     } catch {
@@ -78,20 +124,47 @@ export function ShareView({ store }: { store: TripStore }) {
     }
   }
 
-  async function invite(event: React.FormEvent) {
+  async function addPerson(event: React.FormEvent) {
     event.preventDefault();
+    if (busy || !store.canWrite) return;
     setInviteError(null);
+    if (byName) {
+      const trimmed = name.trim();
+      if (!trimmed) return setInviteError("Enter a traveler’s name.");
+      if (guests.some(item => item.toLowerCase() === trimmed.toLowerCase())) {
+        return setInviteError("That name is already on the trip. Use a last name or initial to tell two people apart.");
+      }
+      if (guests.length >= 100) return setInviteError("A trip can have up to 100 travelers by name.");
+      setInviting(true);
+      try {
+        await store.updateTrip({ travelers: [...guests, trimmed] });
+        setName("");
+        toast(`${trimmed} added to the trip`, "success");
+      } catch (caught) {
+        setInviteError(caught instanceof Error ? caught.message : "Couldn't add this traveler.");
+      } finally {
+        setInviting(false);
+      }
+      return;
+    }
+    if (!canInvite || loadingInvites) return;
     const clean = email.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean)) {
       setInviteError("Enter a valid email address.");
       return;
+    }
+    if (members.some(member => member.email?.toLowerCase() === clean)) {
+      return setInviteError("That person already has access to this trip.");
+    }
+    if (pending.some(invite => invite.email.toLowerCase() === clean)) {
+      return setInviteError("An invitation is already pending for this address.");
     }
     setInviting(true);
     try {
       const created = await session.api.invite(store.tripId, clean, role);
       setInvites((current) => [created, ...current.filter((item) => item.id !== created.id)]);
       setEmail("");
-      toast(created.email_delivered ? `Invite sent to ${clean}` : "Invite saved. Email delivery isn't configured, so share the invite link directly.", created.email_delivered ? "success" : "info");
+      toast(created.email_delivered ? `Invite sent to ${clean}` : "Invite saved. Email wasn’t sent. Copy the invite link below to share it.", created.email_delivered ? "success" : "info");
     } catch (caught) {
       setInviteError(caught instanceof Error ? caught.message : "Couldn't send the invite.");
     } finally {
@@ -99,62 +172,171 @@ export function ShareView({ store }: { store: TripStore }) {
     }
   }
 
-  async function removeInvite() {
-    if (!pendingRemove) return;
+  async function removePerson() {
+    if (!pendingRemove || busy || !store.canWrite) return;
     setRemoving(true);
     try {
-      await session.api.deleteInvite(store.tripId, pendingRemove.id);
-      setInvites((current) => current.filter((item) => item.id !== pendingRemove.id));
-      setPendingRemove(null);
-      toast("Invite withdrawn", "success");
+      switch (pendingRemove.kind) {
+        case "invite": {
+          const { invite } = pendingRemove;
+          await session.api.deleteInvite(store.tripId, invite.id);
+          setInvites(current => current.filter(item => item.id !== invite.id));
+          toast("Invite withdrawn", "success");
+          break;
+        }
+        case "member": {
+          const { member } = pendingRemove;
+          await store.removeMember(member.user_id);
+          setInvites(current => current.filter(item => item.email.toLowerCase() !== member.email?.toLowerCase()));
+          toast("Member removed", "success");
+          break;
+        }
+        case "traveler":
+          await store.updateTrip({ travelers: guests.filter(item => item !== pendingRemove.name) });
+          toast("Traveler removed", "success");
+          break;
+      }
     } catch (caught) {
-      toast(caught instanceof Error ? caught.message : "Couldn't withdraw the invite.", "error");
+      toast(caught instanceof Error ? caught.message : "Couldn't remove this person.", "error");
+      if (caught instanceof ApiRequestError && ["invite_not_pending", "member_not_found"].includes(caught.code)) {
+        await store.reload();
+      }
     } finally {
+      setPendingRemove(null);
       setRemoving(false);
     }
   }
 
-  if (!session.isSignedIn || store.isGuest) {
-    return (
-      <div className="tool-page share-page">
-        <header className="tool-heading">
-          <div>
-            <p className="context-line">Bring people in</p>
-            <h1>Share this trip</h1>
-            <p>A public link, email invites, and one shared page for the group.</p>
-          </div>
-        </header>
-        <div className="share-guest-card">
-          <span className="share-guest-card__icon"><Users size={28} /></span>
-          <p className="context-line">Guest plan</p>
-          <h2>Sign in to invite the group</h2>
-          <p>Your guest trip is safe on this device. Create a free account to copy it in, invite people, and use your private layer.</p>
-          <div className="share-guest-card__actions">
-            <button type="button" className="button button--primary" onClick={session.signIn}>Sign in or create an account</button>
-            <button type="button" className="button button--secondary" onClick={() => window.print()}>Print the itinerary</button>
-          </div>
-          <p className="quiet-note">You can still print or export this guest trip from the Notes tab.</p>
-        </div>
-      </div>
-    );
-  }
-
-  const pending = invites.filter((invite) => !invite.accepted_at);
-  const memberEmails = new Set(members.map((member) => member.email?.toLowerCase()).filter(Boolean));
-  const visibleInvites = pending.filter((invite) => !memberEmails.has(invite.email.toLowerCase()));
-
+  const count = members.length + guests.length;
   return (
     <div className="tool-page share-page">
       <header className="tool-heading">
         <div>
-          <p className="context-line">Bring people in</p>
+          <p className="context-line">{trip?.title}</p>
           <h1>Share this trip</h1>
-          <p>The public link is read-only. Invited people can edit or just follow along.</p>
         </div>
       </header>
-
       <div className="share-layout">
         <div className="share-main">
+          {store.canWrite && (
+            <section className="invite-card" aria-labelledby="invite-heading">
+              <div className="section-heading section-heading--compact">
+                <h2 id="invite-heading">{store.isGuest ? "Add a traveler" : "Add people"}</h2>
+              </div>
+              {canInvite && (
+                <div className="segmented" role="group" aria-label="How to add people">
+                  <button type="button" aria-pressed={!byName} className={!byName ? "is-active" : ""} onClick={() => { setByName(false); setInviteError(null); }} disabled={busy}>
+                    <Mail size={16} /> Invite by email
+                  </button>
+                  <button type="button" aria-pressed={byName} className={byName ? "is-active" : ""} onClick={() => { setByName(true); setInviteError(null); }} disabled={busy}>
+                    <UserPlus size={16} /> Add by name
+                  </button>
+                </div>
+              )}
+              <p className="quiet-note">{byName
+                ? "Save a name for tickets and payments. This won’t send an email or give them access to the trip."
+                : "They can join by signing in with this email, even if they don’t have an account yet."}</p>
+              <form className={byName ? "invite-form invite-form--name" : "invite-form"} onSubmit={addPerson}>
+                {byName ? (
+                  <label className="field">
+                    <span className="field__label">Traveler name</span>
+                    <input key="name" value={name} onChange={event => setName(event.target.value)} maxLength={100} placeholder="Alex Rivera" disabled={busy} required />
+                  </label>
+                ) : (
+                  <>
+                    <label className="field">
+                      <span className="field__label">Email address</span>
+                      <input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="friend@example.com" disabled={busy} required />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">Access</span>
+                      <select value={role} onChange={event => setRole(event.target.value as "editor" | "viewer")} disabled={busy}>
+                        <option value="editor">Can edit</option>
+                        <option value="viewer">View only</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+                <button type="submit" className="button button--primary" disabled={busy || (!byName && loadingInvites)}>
+                  {byName ? <UserPlus size={16} /> : <Send size={16} />}
+                  {byName ? inviting ? "Adding…" : "Add traveler" : inviting ? "Inviting…" : "Send invite"}
+                </button>
+              </form>
+              {inviteError && <p className="form-error" role="alert">{inviteError}</p>}
+            </section>
+          )}
+
+          <section className="members-card" aria-labelledby="members-heading">
+            <div className="section-heading section-heading--compact">
+              <h2 id="members-heading">On this trip</h2>
+              <span className="quiet-note">{count} {count === 1 ? "person" : "people"}</span>
+            </div>
+            <div className="member-list">
+              {members.map(member => {
+                const isYou = member.user_id === store.currentUserId;
+                const name = isYou ? "You" : memberName(member);
+                const removable = owner && !isYou && member.role !== "owner" && member.user_id !== trip?.owner_id;
+                return (
+                  <PersonRow key={member.user_id} name={name} avatarName={memberName(member)} detail={member.email !== name ? member.email : null}
+                    role={member.role} disabled={busy}
+                    onRemove={removable ? () => setPendingRemove({ kind: "member", member }) : undefined} />
+                );
+              })}
+              {guests.map(name => (
+                <PersonRow key={`name-${name}`} name={name} role="traveler" detail="Name only" disabled={busy}
+                  onRemove={store.canWrite ? () => setPendingRemove({ kind: "traveler", name }) : undefined} />
+              ))}
+            </div>
+            {!store.canWrite && <p className="quiet-note">{store.offline ? "Reconnect to manage people." : "You have view-only access."}</p>}
+          </section>
+
+          {canInvite && pending.length > 0 && (
+            <section className="pending-card" aria-labelledby="pending-heading">
+              <div className="section-heading section-heading--compact">
+                <div>
+                  <h2 id="pending-heading">Pending invites</h2>
+                  <p className="quiet-note">{pending.length} waiting for a response.</p>
+                </div>
+              </div>
+              <div className="pending-list">
+                {pending.map((invite) => {
+                  const inviteLink = invite.token ? `${API_URL}/invite/${invite.token}` : null;
+                  return (
+                    <div className="pending-row" key={invite.id}>
+                      <span className="pending-row__avatar"><Mail size={15} /></span>
+                      <span className="pending-row__copy">
+                        <strong>{invite.email}</strong>
+                        <small>{invite.role === "viewer" ? "Can view" : "Can edit"} · Expires {invite.expires_at ? fmtDate(invite.expires_at.slice(0, 10)) : "later"}</small>
+                      </span>
+                      {inviteLink && (
+                        <button type="button" className="text-link" onClick={() => void copy(inviteLink, "Invite link copied")}>
+                          Copy invite link
+                        </button>
+                      )}
+                      <button type="button" className="icon-button icon-button--quiet is-danger" disabled={busy} onClick={() => setPendingRemove({ kind: "invite", invite })} aria-label={`Withdraw invite for ${invite.email}`} title="Withdraw invite">
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+          {canInvite && invitesError && <p className="inline-error">{invitesError}</p>}
+        </div>
+        {store.isGuest ? (
+          <div className="share-guest-card">
+            <span className="share-guest-card__icon"><Users size={28} /></span>
+            <p className="context-line">Guest plan</p>
+            <h2>Sign in to invite the group</h2>
+            <p>Your guest trip is safe on this device. Create a free account to copy it in, invite people, and use your private layer.</p>
+            <div className="share-guest-card__actions">
+              <button type="button" className="button button--primary" onClick={session.signIn}>Sign in or create an account</button>
+              <button type="button" className="button button--secondary" onClick={() => window.print()}>Print the itinerary</button>
+            </div>
+            <p className="quiet-note">You can still print or export this guest trip from the Notes tab.</p>
+          </div>
+        ) : (
           <section className="share-link-card" aria-labelledby="share-link-heading">
             <div className="share-link-card__head">
               <span className="share-link-card__icon"><Link2 size={18} /></span>
@@ -189,95 +371,7 @@ export function ShareView({ store }: { store: TripStore }) {
               <p className="quiet-note">A public link hasn't been created for this trip yet.</p>
             )}
           </section>
-
-          <section className="invite-card" aria-labelledby="invite-heading">
-            <div className="section-heading section-heading--compact">
-              <div>
-                <h2 id="invite-heading">Invite someone</h2>
-                <p className="quiet-note">They'll get an email. If it's their first visit, the trip appears after they sign in.</p>
-              </div>
-            </div>
-            <form className="invite-form" onSubmit={invite}>
-              <label className="field">
-                <span className="field__label"><Mail size={14} /> Email address</span>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="friend@example.com"
-                  disabled={!canInvite}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field__label">They can</span>
-                <select value={role} onChange={(event) => setRole(event.target.value as "editor" | "viewer")} disabled={!canInvite}>
-                  <option value="editor">Edit the trip</option>
-                  <option value="viewer">View only</option>
-                </select>
-              </label>
-              <button type="submit" className="button button--primary" disabled={!canInvite || inviting}>
-                <Send size={16} /> {inviting ? "Inviting…" : "Send invite"}
-              </button>
-            </form>
-            {inviteError && <p className="form-error" role="alert">{inviteError}</p>}
-            {!canInvite && <p className="quiet-note">View-only access means you can't send new invites.</p>}
-          </section>
-
-          {visibleInvites.length > 0 && (
-            <section className="pending-card" aria-labelledby="pending-heading">
-              <div className="section-heading section-heading--compact">
-                <div>
-                  <h2 id="pending-heading">Invites waiting</h2>
-                  <p className="quiet-note">{visibleInvites.length} sent but not accepted yet.</p>
-                </div>
-              </div>
-              <div className="pending-list">
-                {visibleInvites.map((invite) => {
-                  const inviteLink = invite.token ? `${API_URL}/invite/${invite.token}` : null;
-                  return (
-                    <div className="pending-row" key={invite.id}>
-                      <span className="pending-row__avatar"><Mail size={15} /></span>
-                      <span className="pending-row__copy">
-                        <strong>{invite.email}</strong>
-                        <small>{invite.role === "viewer" ? "Can view" : "Can edit"} · Expires {invite.expires_at ? fmtDate(invite.expires_at.slice(0, 10)) : "later"}</small>
-                      </span>
-                      {inviteLink && (
-                        <button type="button" className="text-link" onClick={() => void copy(inviteLink, "Invite link copied")}>
-                          Copy invite link
-                        </button>
-                      )}
-                      <button type="button" className="icon-button icon-button--quiet is-danger" onClick={() => setPendingRemove(invite)} aria-label={`Withdraw invite for ${invite.email}`} title="Withdraw invite">
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-          {invitesError && <p className="inline-error">{invitesError}</p>}
-        </div>
-
-        <aside className="members-card" aria-labelledby="members-heading">
-          <div className="section-heading section-heading--compact">
-            <div>
-              <h2 id="members-heading">On this trip</h2>
-              <p className="quiet-note">{members.length + guests.length} {members.length + guests.length === 1 ? "person" : "people"}</p>
-            </div>
-            <UserPlus size={17} />
-          </div>
-          <div className="member-list">
-            {members.map((member) => (
-              <MemberRow key={member.user_id} member={member} isYou={member.user_id === store.currentUserId} />
-            ))}
-            {guests.map(name => <p key={name}>{name} · No account</p>)}
-          </div>
-          <div className="members-card__note">
-            <Users size={16} />
-            <p>Everyone's changes are shared. Anything in your private layer stays yours alone.</p>
-          </div>
-        </aside>
+        )}
       </div>
 
       <ConfirmDialog
@@ -290,32 +384,44 @@ export function ShareView({ store }: { store: TripStore }) {
         destructive
         busy={regenerating}
       />
-      <ConfirmDialog
-        open={Boolean(pendingRemove)}
-        onClose={() => setPendingRemove(null)}
-        onConfirm={removeInvite}
-        title="Withdraw this invite?"
-        message={pendingRemove ? `${pendingRemove.email} won't be able to use their invite link.` : ""}
-        confirmLabel="Withdraw invite"
-        destructive
-        busy={removing}
-      />
+      {pendingRemove && (
+        <ConfirmDialog
+          open
+          onClose={() => { if (!removing) setPendingRemove(null); }}
+          onConfirm={removePerson}
+          {...removalDetails(pendingRemove)}
+          destructive
+          busy={removing}
+        />
+      )}
     </div>
   );
 }
 
-function MemberRow({ member, isYou }: { member: Member; isYou: boolean }) {
-  const name = isYou ? "You" : summaryName(member.display_name, member.email);
+const roleLabels = { owner: "Owner", viewer: "View only", editor: "Editor", traveler: "No access" };
+
+function PersonRow({ name, avatarName, detail, role, onRemove, disabled }: {
+  name: string;
+  avatarName?: string;
+  detail?: string | null;
+  role: keyof typeof roleLabels;
+  onRemove?: () => void;
+  disabled: boolean;
+}) {
   return (
     <div className="member-row">
-      <Avatar name={summaryName(member.display_name, member.email)} size="sm" />
+      <Avatar name={avatarName ?? name} size="sm" />
       <span className="member-row__copy">
         <strong>{name}</strong>
-        <small>{member.email || "No email on profile"}</small>
+        {detail && <small>{detail}</small>}
       </span>
-      <span className={`member-role member-role--${member.role}`}>
-        {member.role === "owner" ? "Owner" : member.role === "viewer" ? "View only" : "Editor"}
-      </span>
+      <span className={`member-role member-role--${role}`}>{roleLabels[role]}</span>
+      {onRemove && (
+        <button type="button" className="icon-button icon-button--quiet is-danger" disabled={disabled}
+          onClick={onRemove} aria-label={`Remove ${name} from trip`} title="Remove from trip">
+          <UserMinus size={17} />
+        </button>
+      )}
     </div>
   );
 }

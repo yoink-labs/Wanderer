@@ -4729,6 +4729,7 @@ main {
 }
 
 .share-main {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -4769,7 +4770,7 @@ main {
 }
 
 .share-link-card p,
-.invite-card p {
+.invite-card .quiet-note {
   margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
@@ -4801,12 +4802,24 @@ main {
   font-size: 11px;
 }
 
+.invite-card .segmented {
+  margin: 14px 0 10px;
+}
+
+.invite-card .form-error {
+  margin-top: 12px;
+}
+
 .invite-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px auto;
+  grid-template-columns: minmax(0, 1fr) 124px auto;
   align-items: end;
   gap: 10px;
   margin-top: 16px;
+}
+
+.invite-form--name {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .invite-form .button {
@@ -4854,9 +4867,7 @@ main {
 }
 
 .pending-row__copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: 12px;
   font-weight: 620;
 }
@@ -4870,19 +4881,11 @@ main {
   font-size: 11px;
 }
 
-.pending-row .icon-button {
-  width: 28px;
-  height: 28px;
-}
-
-.members-card {
-  position: sticky;
-  top: 12px;
-}
-
-.members-card > .section-heading > svg {
-  color: var(--muted);
-  margin-top: 3px;
+.pending-row .icon-button,
+.member-row .icon-button {
+  width: 44px;
+  height: 44px;
+  flex: none;
 }
 
 .member-list {
@@ -4893,6 +4896,7 @@ main {
 
 .member-row {
   display: flex;
+  padding: 6px 0;
   align-items: center;
   gap: 10px;
   min-height: 52px;
@@ -4911,19 +4915,15 @@ main {
 }
 
 .member-row__copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
   font-weight: 640;
 }
 
 .member-row__copy small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .member-role {
@@ -4944,27 +4944,6 @@ main {
 .member-role--viewer {
   background: var(--sea-soft);
   color: var(--sea);
-}
-
-.members-card__note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-}
-
-.members-card__note svg {
-  flex: none;
-  color: var(--route-strong);
-  margin-top: 1px;
-}
-
-.members-card__note p {
-  font-size: 11px;
-  line-height: 1.5;
 }
 
 .share-guest-card {
@@ -5922,19 +5901,15 @@ main {
     grid-template-columns: 1fr;
   }
 
-  .members-card {
-    position: static;
-  }
-
   .notes-day-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .invite-form {
-    grid-template-columns: minmax(0, 1fr) 150px;
+  .invite-form:not(.invite-form--name) {
+    grid-template-columns: minmax(0, 1fr) 140px;
   }
 
-  .invite-form .button {
+  .invite-form:not(.invite-form--name) .button {
     grid-column: 1 / -1;
     width: fit-content;
   }
@@ -6658,11 +6633,13 @@ main {
     grid-template-columns: 1fr;
   }
 
-  .invite-form {
-    grid-template-columns: 1fr;
+  .invite-form,
+  .invite-form:not(.invite-form--name) {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .invite-form .button {
+  .invite-form .button,
+  .invite-form:not(.invite-form--name) .button {
     grid-column: auto;
     width: 100%;
   }

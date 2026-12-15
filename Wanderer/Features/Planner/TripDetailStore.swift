@@ -226,6 +226,19 @@ final class TripDetailStore: ObservableObject {
 
     var currentUserId: UUID? { cloudUserId }
 
+    /// Share and Expenses must see the same set of active members.
+    func refreshMembers() async throws {
+        guard let cloud else { throw APIError.notConfigured }
+        members = try await cloud.members(tripID: trip.id)
+        if cloudUserId == nil { cloudUserId = try await cloud.profile().id }
+    }
+
+    func removeMember(_ member: TripMemberProfile) async throws {
+        guard let cloud, !LocalTrips.isActive else { throw APIError.notConfigured }
+        try await cloud.removeMember(tripID: trip.id, userID: member.userId)
+        members.removeAll { $0.userId == member.userId }
+    }
+
     // MARK: - Personal layer
 
     private static func personalKey(_ id: UUID) -> String {

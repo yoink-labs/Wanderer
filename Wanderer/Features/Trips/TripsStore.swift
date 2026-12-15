@@ -119,6 +119,7 @@ struct NewTripDraft {
     let dateRange: String
     let coverColor: String
     let timezone: String
+    var travelers: [String] = []
 
     func asLocalTrip(memberInitials: [String]) -> Trip {
         Trip(
@@ -130,7 +131,8 @@ struct NewTripDraft {
             members: memberInitials,
             palette: TripPalette.allCases.randomElement() ?? .lagoon,
             symbol: "airplane",
-            timezone: timezone
+            timezone: timezone,
+            travelers: travelers
         )
     }
 }

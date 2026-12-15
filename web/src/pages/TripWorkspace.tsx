@@ -690,7 +690,9 @@ function TripSettingsDialog({
         currency,
         timezone: timezone.trim(),
         ledgerly_id: ledgerly.trim() || null,
-        travelers: [...new Set(travelers.split("\n").map(name => name.trim()).filter(Boolean))],
+        ...(travelers === (trip?.travelers ?? []).join("\n") ? {} : {
+          travelers: [...new Set(travelers.split("\n").map(name => name.trim()).filter(Boolean))],
+        }),
       });
       toast("Trip settings saved", "success");
       onClose();

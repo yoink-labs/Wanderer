@@ -14,8 +14,9 @@ enum GuestTripsStore {
         return (try? JSONDecoder().decode([Trip].self, from: data)) ?? []
     }
 
-    static func save(_ trips: [Trip]) {
-        guard let fileURL else { return }
+    @discardableResult
+    static func save(_ trips: [Trip]) -> Bool {
+        guard let fileURL else { return false }
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(),
@@ -23,8 +24,10 @@ enum GuestTripsStore {
             )
             let data = try JSONEncoder().encode(trips)
             try data.write(to: fileURL, options: .atomic)
+            return true
         } catch {
             // A failed write only means the trip stays in memory this session.
+            return false
         }
     }
 
@@ -50,7 +53,8 @@ extension Trip {
             days: count,
             dateRange: dateRange,
             coverColor: "#D77A61",
-            timezone: timezone
+            timezone: timezone,
+            travelers: travelers ?? []
         )
     }
 }
