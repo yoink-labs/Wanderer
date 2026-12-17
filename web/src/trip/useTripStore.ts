@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { newSuggestions } from "../lib/suggestions";
 import { useSession } from "../auth/session";
 import { isoFromZoned, isValidTimezone } from "../lib/dates";
 import {
@@ -196,6 +197,10 @@ export interface TripStore extends TripFiles {
   deleteTrip: () => Promise<void>;
   updateDayNotes: (dayId: string, notes: string) => Promise<void>;
   addList: (title:string)=>Promise<void>;
+  addSuggestions: (inputs: PlaceInput[]) => Promise<void>;
+  promote: (place: Place, dayId: string | null) => Promise<void>;
+  setStatus: (place: Place, status: "suggested" | "maybe" | "dismissed") => Promise<void>;
+  setTags: (place: Place, tags: string[]) => Promise<void>;
   addPlace: (input: PlaceInput, personal?: boolean) => Promise<void>;
   updatePlace: (place: Place, patch: Partial<PlaceInput>, mode?: "shared" | "personal" | "override") => Promise<void>;
   deletePlace: (place: Place, mode?: "shared" | "personal") => Promise<void>;
@@ -576,7 +581,7 @@ export function useTripStore(tripId: string): TripStore {
       ensureWritable();
       if (isGuest) {
         guestMutate((local) => {
-          const target = local.places.find((item) => item.id === place.id);
+          const target = [...local.places, ...local.suggestions].find((item) => item.id === place.id);
           if (target) Object.assign(target, patch);
         });
         return;
@@ -940,6 +945,29 @@ export function useTripStore(tripId: string): TripStore {
     deleteTrip,
     updateDayNotes,
     addList,
+    async addSuggestions(inputs) {
+      ensureWritable();
+      if (!bundle) throw new Error("Trip still loading.");
+      const rows = newSuggestions(bundle, inputs);
+      if (!rows.length) throw new Error("Already on this trip. Check the itinerary, Ideas and dismissed suggestions.");
+      if (isGuest) {
+        guestMutate(local => {
+          for (const row of rows) {
+            local.suggestions.push(makeGuestPlace(tripId, row, local.suggestions.length));
+          }
+        });
+      } else {
+        await session.api.addSuggestions(tripId, rows);
+        await afterMutation();
+      }
+    },
+    promote(place, dayId) {
+      const siblings = bundle?.places.filter(p => p.day_id === dayId) ?? [];
+      const position = siblings.reduce((max, p) => Math.max(max, p.position), -1) + 1;
+      return updatePlace(place, { status: "planned", day_id: dayId, position, start_time: null, end_time: null });
+    },
+    setStatus: (place, status) => updatePlace(place, { status, day_id: null, start_time: null, end_time: null }),
+    setTags: (place, tags) => updatePlace(place, { tags }),
     addPlace,
     updatePlace,
     deletePlace,

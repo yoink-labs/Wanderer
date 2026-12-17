@@ -1024,3 +1024,28 @@ button.expense-row__copy:hover strong { color: var(--sea); }
   color: white;
   font-weight: 700;
 }
+
+.suggestions { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+.suggestions .tool-heading { width: 100%; flex-wrap: wrap; }
+.suggestion-row, .suggestion-toggle {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 0; margin: 0; border: 0; min-width: 0;
+}
+.suggestion-toggle { padding: 0 14px 10px; font-size: 14px; }
+.suggestion-chip {
+  border-radius: 999px; padding: 8px 13px; border: 1px solid var(--line-strong);
+  background: var(--card); color: var(--ink); font-size: 14px; overflow-wrap: anywhere;
+}
+.suggestion-chip[aria-pressed=true] { background: var(--sea-soft); border-color: var(--sea); font-weight: 600; }
+.suggestion-card {
+  display: grid; width: 100%; gap: 8px; padding: 18px;
+  border: 1px solid var(--line); border-radius: var(--card-radius);
+  background: var(--card); overflow-wrap: anywhere;
+}
+.suggestion-card :is(h3, p) { margin: 0; }
+.suggestion-card small, .suggestion-card p { color: var(--muted); }
+.suggestion-card .suggestion-row { margin-top: 6px; }
+.suggestion-pin {
+  display: grid; place-items: center; background: #def1ed; color: #206557;
+  font-size: 18px; border: 1px dashed currentColor; border-radius: 50%;
+}

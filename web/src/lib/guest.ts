@@ -1,3 +1,4 @@
+import { normalizeTags } from "./suggestions";
 import { memberAmount, reservationIds } from "../../../worker/shared/tripCosts";
 import type { Bundle, ChecklistItem, Expense, Member, NewTripInput, Place, Reservation, Settlement, Trip, TripDay } from "../types";
 import type { WandererApi } from "./api";
@@ -24,6 +25,7 @@ function emptyBundle(trip: Trip, days: TripDay[]): Bundle {
     trip,
     days,
     places: [],
+    suggestions: [],
     lists: [],
     reservations: [],
     expenses: [],
@@ -49,6 +51,8 @@ export function loadGuestBundles(): Bundle[] {
       .filter((item): item is Bundle => Boolean(item && typeof item === "object" && "trip" in item))
       .map((bundle) => ({
         ...bundle,
+        places: bundle.places.map(place => ({ ...place, status: "planned" as const, tags: place.tags ?? [] })),
+        suggestions: bundle.suggestions ?? [],
         personal: bundle.personal ?? { overrides: [], private_places: [], private_reservations: [] },
         members: bundle.members?.length ? bundle.members : [{ ...GUEST_MEMBER, trip_id: bundle.trip.id }],
       }));
@@ -159,6 +163,13 @@ export function mutateGuestBundle(id: string, mutate: (bundle: Bundle) => void):
   const bundle = guestBundle(id);
   if (!bundle) return null;
   mutate(bundle);
+  const shared = [...bundle.places, ...bundle.suggestions];
+  bundle.places = shared.filter(p => (p.status ?? "planned") === "planned");
+  bundle.suggestions = shared.filter(p => (p.status ?? "planned") !== "planned");
+  for (const place of bundle.suggestions) {
+    if (place.day_id) throw new Error("Only planned places can have a day.");
+    place.tags = normalizeTags(place.tags ?? []);
+  }
   bundle.trip.place_count = bundle.places.length + bundle.personal.private_places.length;
   saveGuestBundle(bundle);
   return bundle;
@@ -169,6 +180,10 @@ export function makeGuestPlace(tripId: string, values: Partial<Place>, index: nu
     id: makeId(),
     trip_id: tripId,
     day_id: values.day_id ?? null,
+    status: values.status ?? "planned",
+    tags: normalizeTags(values.tags ?? []),
+    source: values.source ?? null,
+    recommended_by: values.recommended_by ?? null,
     list_id: values.list_id ?? null,
     name: values.name ?? "Untitled stop",
     address: values.address ?? null,
@@ -284,11 +299,21 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
       const dayByIndex = new Map(remote.days.map((day) => [day.day_index, day.id]));
       const localDayIndex = new Map(bundle.days.map((day) => [day.id, day.day_index]));
 
-      if (bundle.places.length) {
-        const places = [...bundle.places]
+      const listIds = new Map<string, string>();
+      for (const list of bundle.lists) {
+        const saved = await api.addList(created.id, list.title, list.position);
+        listIds.set(list.id, saved.id);
+      }
+      if (bundle.places.length || bundle.suggestions.length) {
+        const places = [...bundle.places, ...bundle.suggestions]
           .sort((a, b) => a.position - b.position)
           .map((place) => ({
             name: place.name,
+            status: place.status,
+            list_id: place.list_id ? listIds.get(place.list_id) : null,
+            tags: place.tags,
+            source: place.source,
+            recommended_by: place.recommended_by,
             address: place.address,
             lat: place.lat,
             lng: place.lng,

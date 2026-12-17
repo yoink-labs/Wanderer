@@ -133,7 +133,7 @@ cannot break the cron's query.
 
 ## Shared booking costs
 
-Apply migrations through `0012_traveler_invites.sql` before deploying the API.
+Apply migrations through `0013_place_suggestions.sql` before deploying the API.
 
 A name-only traveler can be linked through the optional `traveler` field on
 an invitation or transferred to an existing member via
@@ -278,3 +278,20 @@ is safe to run twice. UUIDs are lowercased because Swift sends uppercase and
 D1 compares text exactly. Provide `identities.ndjson` (`{clerk_sub,
 profile_id, email}`) to map old users to Clerk subjects; unmapped profiles
 still import, they just cannot sign in yet.
+
+## Trip suggestions
+
+Migration `0013_place_suggestions.sql` adds status, tags and provenance to
+shared places. Under `/v1/trips/:tripId`, `GET /places` defaults to planned
+stops and Ideas. Filter with `status=planned|suggested|maybe|dismissed|all`,
+`category`, `list`, `tags=coffee,chess` and `tags_mode=any|all`. The bundle
+returns non-planned rows in `suggestions`. `GET /tags` gives totals and counts
+by status. Members can read, owners and editors can write.
+
+POST or PATCH accepts `status`, `source`, `recommended_by` and `tags` (up to
+20 strings of 1–64 characters, trimmed, lowercased and deduplicated). PATCH
+replaces the tag set. Source is limited to 2,000 characters and recommended_by
+to 200. Only planned places may have a day. Changing to a non-planned status
+clears the day and times. Dismiss or restore by changing status. DELETE
+permanently removes the place and tags. Promote with `status: "planned"` and
+a day ID or null for Ideas.

@@ -82,6 +82,12 @@ const placeFields = {
   list,
 };
 
+const tags = { ...strings('Activity tags.', text('Tag', 64), 20), minItems: 0 };
+const provenance = { tags, source: clearable('Recommendation source.'), recommended_by: clearable('Recommended by.', 200) };
+export const PLACE_STATUSES = ['planned', 'suggested', 'maybe', 'dismissed'];
+const statusFilter = enumeration('Place status.', [...PLACE_STATUSES, 'all']);
+const { day: _day, time: _time, end_time: _end, ...suggestionFields } = placeFields;
+
 const reservationFields = {
   departure_timezone: text('IANA zone for start, e.g. America/New_York. Defaults to the flight airport zone when known, otherwise the trip zone.', 64),
   arrival_timezone: text('IANA zone for end, e.g. America/Los_Angeles. Defaults to the flight airport zone when known, otherwise the trip zone.', 64),
@@ -195,22 +201,36 @@ export const tools = [
     query: text('What to look for.', 180), trip,
   }, ['query'], { readOnly: true, openWorld: true }),
   op('places_list', 'List stops, in order, optionally for one day, one list, or unscheduled only. Includes your private stops.', {
-    trip, day, list, unscheduled: flag('Only stops not on a day.'),
+    trip, day, list, status: statusFilter, category: placeFields.category, tags,
+    tags_mode: enumeration('Match any (default) or all tags.', ['any', 'all']), unscheduled: flag('Only stops not on a day.'),
   }, ['trip'], R),
   op('places_add', 'Add a stop to a day (or unscheduled). Set lookup to fill the address and coordinates from a place search. private stops are only visible to you.', {
-    trip, ...placeFields, lookup: flag('Fill address and coordinates from the first search match.'), private: flag('Only you see this stop.'),
+    trip, ...placeFields, ...provenance, status: enumeration('Defaults to planned.', ['planned', 'suggested']), lookup: flag('Fill address and coordinates from the first search match.'), private: flag('Only you see this stop.'),
   }, ['trip', 'name']),
-  op('places_update', 'Change a stop\'s fields. Works on shared stops and your private stops.', { trip, place, ...placeFields }, ['trip', 'place']),
+  op('places_update', 'Change a stop\'s fields. Works on shared stops and your private stops.', { trip, place, ...placeFields, ...provenance, status: enumeration('Place status.', PLACE_STATUSES), add_tags: tags, remove_tags: tags }, ['trip', 'place']),
+  op('suggestions_add', 'Load recommendations, skipping existing names in any status.', {
+    trip, list, lookup: flag('Fill missing addresses and coordinates from place search.'),
+    suggestions: { type: 'array', minItems: 1, maxItems: 25, items: {
+      type: 'object', properties: { ...suggestionFields, ...provenance }, required: ['name'], additionalProperties: false,
+    } },
+  }, ['trip', 'suggestions']),
+  op('suggestions_promote', 'Add a suggestion to a day or omit day to save to Ideas.', {
+    trip, place, day, time: placeFields.time,
+  }, ['trip', 'place']),
+  op('suggestions_dismiss', 'Hide a suggestion or restore it.', {
+    trip, place, restore: flag('Restore to suggested.'),
+  }, ['trip', 'place']),
+  op('tags_list', 'Count tags across all places or one status.', { trip, status: statusFilter }, ['trip'], R),
   op('places_move', 'Move a stop to another day (or "none" to unschedule) and/or position (1 = first).', {
     trip, place, day: text('Target day (number, date, name or id), or "none".', 200), position: { type: 'integer', minimum: 1, maximum: 1000, description: '1-based position on the day.' },
   }, ['trip', 'place']),
   op('places_visit', 'Mark a stop visited (or not). With cost, also records an expense linked to the stop.', {
     trip, place, visited: flag('Defaults to true. false clears it.'), cost: amount, currency, payer: member,
   }, ['trip', 'place']),
-  op('places_remove', 'Delete a stop (shared or private).', { trip, place }, ['trip', 'place'], D),
+  op('places_remove', 'Permanently delete a shared stop, private stop or suggestion. Use suggestions_dismiss to hide instead.', { trip, place }, ['trip', 'place'], D),
 
   // Lists
-  op('lists_list', 'List the trip\'s named lists with stop counts.', { trip }, ['trip'], R),
+  op('lists_list', 'List the trip\'s named lists with planned stop and suggestion counts.', { trip }, ['trip'], R),
   op('lists_create', 'Create a named list for unscheduled stops.', { trip, title: text('List title.', 200) }, ['trip', 'title']),
   op('lists_delete', 'Delete a list. Its stops stay on the trip without a list.', { trip, list }, ['trip', 'list'], D),
 
@@ -352,6 +372,7 @@ export const serverTools = tools.filter(tool => !tool.local);
 /** MCP `initialize` instructions and the start of `wanderer guide`. Keep under ~1200 characters. */
 export const instructions = [
   'Wanderer plans trips: days with stops, bookings and their files, expenses and receipts, flights and updates.',
+  'Use suggestions_add for recommendations. places_list defaults to planned stops including Ideas. Filter by status and tags, use tags_list for counts, suggestions_promote to plan, suggestions_dismiss to hide or restore.',
   'Start with trips_list, then trips_context for the trip you work on.',
   'References accept names: trips, days (number or date), stops, bookings, expenses, members ("me", name, email) and files can be given by title, id or id prefix; an ambiguous name returns candidates to choose from.',
   'Bookings use endpoint zones inferred from flight airports or set explicitly. Other times use the trip zone. Z and offsets take precedence.',

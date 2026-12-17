@@ -20,6 +20,7 @@ final class TripDetailStore: ObservableObject {
     let trip: Trip
 
     @Published private(set) var days: [TripDayRecord] = []
+    @Published private(set) var suggestions: [PlaceRecord] = []
     @Published private(set) var places: [PlaceRecord] = []
     @Published private(set) var reservations: [ReservationRecord] = []
     @Published private(set) var expenses: [ExpenseRecord] = []
@@ -458,7 +459,7 @@ final class TripDetailStore: ObservableObject {
     func refreshCollaboration() async {
         guard let cloud else { return }
         async let daysTask = try? cloud.days(tripID: trip.id)
-        async let placesTask = try? cloud.places(tripID: trip.id)
+        async let placesTask = try? cloud.allPlaces(tripID: trip.id)
         async let reservationsTask = try? cloud.reservations(tripID: trip.id)
         async let listsTask = try? cloud.lists(tripID: trip.id)
         async let personalTask = try? cloud.personal(tripID: trip.id)
@@ -467,7 +468,7 @@ final class TripDetailStore: ObservableObject {
         async let filesTask: Void = refreshAttachments()
 
         if let loaded = await daysTask { days = loaded }
-        if let loaded = await placesTask { places = loaded }
+        if let loaded = await placesTask { splitPlaces(loaded) }
         if let loaded = await reservationsTask { reservations = loaded }
         if let loaded = await listsTask { lists = loaded }
         if let loaded = await personalTask { personal = loaded }
@@ -600,7 +601,7 @@ final class TripDetailStore: ObservableObject {
         defer { isLoading = false }
         do {
             async let daysTask = cloud.days(tripID: trip.id)
-            async let placesTask = cloud.places(tripID: trip.id)
+            async let placesTask = cloud.allPlaces(tripID: trip.id)
             async let reservationsTask = cloud.reservations(tripID: trip.id)
             async let expensesTask = cloud.expenses(tripID: trip.id)
             async let checklistTask = cloud.checklist(tripID: trip.id)
@@ -617,7 +618,7 @@ final class TripDetailStore: ObservableObject {
                 try await (daysTask, placesTask, reservationsTask, expensesTask, checklistTask, membersTask, splitsTask, settlementsTask, listsTask, personalTask)
 
             days = loadedDays
-            places = loadedPlaces
+            splitPlaces(loadedPlaces)
             reservations = loadedReservations
             expenses = loadedExpenses
             checklist = loadedChecklist
@@ -634,8 +635,8 @@ final class TripDetailStore: ObservableObject {
             // shell: fill them in the first time one is opened.
             if LocalTrips.isActive, places.isEmpty, SampleItinerary.isSample(trip) {
                 await SampleItinerary.seedIfNeeded(trip: trip, api: cloud)
-                if let seededPlaces = try? await cloud.places(tripID: trip.id), !seededPlaces.isEmpty {
-                    places = seededPlaces
+                if let seededPlaces = try? await cloud.allPlaces(tripID: trip.id), !seededPlaces.isEmpty {
+                    splitPlaces(seededPlaces)
                     reservations = (try? await cloud.reservations(tripID: trip.id)) ?? reservations
                 }
             }
@@ -929,6 +930,63 @@ final class TripDetailStore: ObservableObject {
         }
     }
 
+    private func splitPlaces(_ rows: [PlaceRecord]) {
+        places = rows.filter { ($0.status ?? "planned") == "planned" }
+        suggestions = rows.filter { ($0.status ?? "planned") != "planned" }
+    }
+
+    var canEditSuggestions: Bool {
+        LocalTrips.isActive || members.contains { $0.userId == currentUserId && $0.role != .viewer }
+    }
+
+    func addSuggestion(_ result: MapSearchResult, tags: [String]) async throws -> Bool {
+        guard canEditSuggestions, let cloud else { throw APIError.notConfigured }
+        guard !(places + suggestions).contains(where: { $0.name.caseInsensitiveCompare(result.name) == .orderedSame }) else {
+            return false
+        }
+        let place = try await cloud.addPlace(tripID: trip.id, body: [
+            "status": .string("suggested"), "tags": .array(tags.map(JSONValue.string)),
+            "name": .string(result.name), "category": .string(result.category.rawValue),
+            "lat": .number(result.latitude), "lng": .number(result.longitude),
+            "address": .optional(result.address), "website": .optional(result.website),
+            "phone": .optional(result.phone), "position": .integer((suggestions.map(\.position).max() ?? -1) + 1)
+        ])
+        suggestions.append(place)
+        return true
+    }
+
+    func promote(_ place: PlaceRecord, to dayID: UUID?) async {
+        let position = (places.filter { $0.dayId == dayID }.map(\.position).max() ?? -1) + 1
+        await changeSuggestion(place, status: "planned", fields: [
+            "day_id": .optional(dayID), "position": .integer(position)
+        ])
+    }
+
+    func setSuggestionTags(_ place: PlaceRecord, tags: [String]) async {
+        await changeSuggestion(place, fields: ["tags": .array(tags.map(JSONValue.string))])
+    }
+
+    func saveToIdeas(_ place: PlaceRecord) async { await promote(place, to: nil) }
+    func maybe(_ place: PlaceRecord) async { await changeSuggestion(place, status: "maybe") }
+    func dismiss(_ place: PlaceRecord) async { await changeSuggestion(place, status: "dismissed") }
+    func restore(_ place: PlaceRecord) async { await changeSuggestion(place, status: "suggested") }
+
+    private func changeSuggestion(_ place: PlaceRecord, status: String? = nil, fields: [String: JSONValue] = [:]) async {
+        guard canEditSuggestions, let cloud else { return }
+        do {
+            var body = fields
+            if let status { body["status"] = .string(status) }
+            if status == "planned", case .null = body["day_id"] {
+                body["start_time"] = .null
+                body["end_time"] = .null
+            }
+            _ = try await cloud.updatePlace(tripID: trip.id, placeID: place.id, body: body)
+            await reloadPlaces()
+        } catch {
+            errorMessage = "Couldn't update suggestion: \(error.localizedDescription)"
+        }
+    }
+
     func assign(_ place: PlaceRecord, to dayID: UUID?) async {
         guard let cloud else { return }
         do {
@@ -1016,7 +1074,7 @@ final class TripDetailStore: ObservableObject {
     private func reloadPlaces() async {
         guard let cloud else { return }
         do {
-            places = try await cloud.places(tripID: trip.id)
+            splitPlaces(try await cloud.allPlaces(tripID: trip.id))
         } catch {
             errorMessage = "Couldn't refresh places: \(error.localizedDescription)"
         }

@@ -358,3 +358,21 @@ merge to `main`; `.github/workflows/wanderer-cli-release.yml` tags
 `wanderer-cli-vX.Y.Z`, publishes `wanderer-cli-X.Y.Z.tgz`, `wanderer-cli.tgz`
 and their `.sha256` files on the Wanderer release, and updates the
 `yoink-labs/tap/wanderer` formula (needs the `HOMEBREW_TAP_TOKEN` repo secret).
+
+## Trip suggestions
+
+Load up to 25 recommendations per call. Existing names, including dismissed
+places, are skipped case-insensitively. Use `--lookup` to fill missing addresses
+and coordinates. Check `unresolved` for names without a search match.
+
+```sh
+wanderer suggestions add --trip Lisbon --suggestions '[{"name":"Garden cafe","category":"food","tags":["coffee","chess"]}]' --dry_run
+wanderer places list --trip Lisbon --status suggested --tags coffee --tags chess --tags_mode all
+wanderer tags list --trip Lisbon --status suggested
+wanderer suggestions promote --trip Lisbon --place "Garden cafe" --day 2 --time 10:00
+```
+
+Remove `--dry_run` to save. Omit the day and time to save to Ideas.
+Use `places update --status maybe`, `suggestions dismiss` or
+`suggestions dismiss --restore` with a trip and place. The default places
+list and exports include only planned stops and Ideas.

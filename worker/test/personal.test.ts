@@ -76,6 +76,15 @@ describe("personal layer", () => {
     const theirs = await json(await call("GET", `/v1/trips/${owner.id}/personal`, { token: token("owner") }));
     expect(theirs.overrides).toHaveLength(0);
 
+    const changeStatus = (status: string) => call("PATCH", `/v1/trips/${owner.id}/places/${place.id}`, {
+      token: token("owner"), body: { status },
+    });
+    const bundle = async () => json(await call("GET", `/v1/trips/${owner.id}/bundle`, { token: token(otherSub) }));
+    expect((await changeStatus("suggested")).status).toBe(200);
+    expect((await bundle()).personal.overrides).toEqual([]);
+    expect((await changeStatus("planned")).status).toBe(200);
+    expect((await bundle()).personal.overrides).toHaveLength(1);
+
     // Clearing an override deletes it.
     const cleared = await call("PUT", `/v1/trips/${owner.id}/personal/overrides/place/${place.id}`, {
       token: token(otherSub),

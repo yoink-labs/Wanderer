@@ -9,6 +9,7 @@ struct PlannerView: View {
     @Environment(\.openURL) private var openURL
     @StateObject private var store: TripDetailStore
 
+    @State private var showSuggestions = false
     @State private var selection: PlannerSelection = .unscheduled
     @State private var showLocations = false
     @State private var personalPins: [String: CLLocationCoordinate2D] = [:]
@@ -61,6 +62,7 @@ struct PlannerView: View {
     private enum PlannerSelection: Hashable {
         case day(UUID)
         case unscheduled
+        case suggestions
     }
 
     private enum PlannerSheet: Identifiable {
@@ -173,14 +175,20 @@ struct PlannerView: View {
 
     private var dayMapPlaces: [PlaceRecord] { mapPlaces(selectedPlaces, locations: mapLocations) }
 
+    private var suggestionPins: [PlaceRecord] {
+        guard showSuggestions else { return [] }
+        return store.suggestions.filter { $0.status != "dismissed" && $0.mapCoordinate != nil }
+    }
+
     private var dayMapPoints: [CLLocationCoordinate2D] {
-        dayMapPlaces.compactMap(\.mapCoordinate) + dayBookingPins.compactMap(\.point) + dayFlights.flatMap(\.points)
+        (dayMapPlaces + suggestionPins).compactMap(\.mapCoordinate) + dayBookingPins.compactMap(\.point) + dayFlights.flatMap(\.points)
     }
 
     private var selectedPlaces: [PlaceRecord] {
         switch selection {
         case .day(let dayID):
             return store.places(for: dayID)
+        case .suggestions: return []
         case .unscheduled:
             return store.unassignedPlaces
         }
@@ -229,7 +237,7 @@ struct PlannerView: View {
 
     // MARK: - Body
 
-    private var plannerContent: some View {
+    private var plannerLayout: some View {
         GeometryReader { proxy in
             // Two panes need room for two readable columns. At accessibility
             // text sizes the single-column map + sheet layout keeps every
@@ -275,6 +283,10 @@ struct PlannerView: View {
         .fullScreenCover(isPresented: $tripMapOpen) {
             tripMap
         }
+    }
+
+    private var plannerContent: some View {
+        plannerLayout
         .task { await bootstrap() }
         .task {
             // Fast-enough sync without a socket: a tripmate's edit lands
@@ -303,6 +315,7 @@ struct PlannerView: View {
         .onChange(of: store.visibleReservations) { _, _ in framePlaces() }
         .onChange(of: personalPins.keys.sorted()) { _, _ in framePlaces() }
         .onChange(of: dayFlights.map { $0.origin + $0.destination }) { _, _ in framePlaces() }
+        .onChange(of: suggestionPins) { _, _ in framePlaces() }
         .onChange(of: coordinateSignature) { _, _ in
             framePlaces()
         }
@@ -433,7 +446,7 @@ struct PlannerView: View {
                 otherPlaces: otherPlaces,
                 cameraPosition: $cameraPosition,
                 focusedPlaceID: focusedPlaceID,
-                flights: dayFlights, bookingPins: dayBookingPins,
+                flights: dayFlights, suggestions: suggestionPins, bookingPins: dayBookingPins,
                 onSelectPlace: { place in selectFromMap(place) },
                 onRegionChange: { region in visibleRegion = region }
             )
@@ -460,7 +473,7 @@ struct PlannerView: View {
                 otherPlaces: otherPlaces,
                 cameraPosition: $cameraPosition,
                 focusedPlaceID: focusedPlaceID,
-                flights: dayFlights, bookingPins: dayBookingPins,
+                flights: dayFlights, suggestions: suggestionPins, bookingPins: dayBookingPins,
                 onSelectPlace: { place in selectFromMap(place) },
                 onRegionChange: { region in visibleRegion = region }
             )
@@ -492,7 +505,7 @@ struct PlannerView: View {
                 .padding(.horizontal, WandererTheme.screenPadding)
                 .padding(.top, 10)
 
-            sectionHeader
+            Group { if selection != .suggestions { sectionHeader } }
                 .dynamicTypeSize(...Self.chromeTypeCap)
                 .padding(.horizontal, WandererTheme.screenPadding)
                 .padding(.top, 10)
@@ -521,8 +534,9 @@ struct PlannerView: View {
                 dayChip(for: day)
             }
             if showsUnscheduledChip {
-                unscheduledChip
+                collectionChip(.unscheduled)
             }
+            collectionChip(.suggestions)
         }
     }
 
@@ -545,7 +559,7 @@ struct PlannerView: View {
                 .dynamicTypeSize(...Self.chromeTypeCap)
                 .padding(.top, 10)
 
-            sectionHeader
+            Group { if selection != .suggestions { sectionHeader } }
                 .dynamicTypeSize(...Self.chromeTypeCap)
                 .padding(.horizontal, WandererTheme.screenPadding)
                 .padding(.top, 10)
@@ -707,9 +721,10 @@ struct PlannerView: View {
                     }
 
                     if showsUnscheduledChip {
-                        unscheduledChip
+                        collectionChip(.unscheduled)
                             .id(PlannerSelection.unscheduled)
                     }
+                    collectionChip(.suggestions).id(PlannerSelection.suggestions)
                 }
                 .padding(.horizontal, 20)
             }
@@ -813,19 +828,21 @@ struct PlannerView: View {
         return "Its \(count) \(stops) to Ideas, and later days shift back by one."
     }
 
-    private var unscheduledChip: some View {
-        let isSelected = selection == .unscheduled
-        let count = store.unassignedPlaces.count
+    private func collectionChip(_ target: PlannerSelection) -> some View {
+        let isSelected = selection == target
+        let ideas = target == .unscheduled
+        let count = ideas ? store.unassignedPlaces.count : store.suggestions.filter { $0.status != "dismissed" }.count
 
         return Button {
             withAnimation(WandererMotion.animation(WandererMotion.snappy, reduceMotion: reduceMotion)) {
-                selection = .unscheduled
+                selection = target
             }
         } label: {
             VStack(spacing: 1) {
-                Image(systemName: "lightbulb")
+                Image(systemName: ideas ? "lightbulb" : "sparkles")
                     .font(.ligga(.caption, weight: .semibold))
-                Text("Ideas")
+                Text(ideas ? "Ideas" : "Suggestions")
+                    .lineLimit(1).minimumScaleFactor(0.65)
                     .font(.ligga(.subheadline, weight: .heavy))
                 Text("\(count)")
                     .font(.ligga(.caption2, weight: .bold))
@@ -848,8 +865,8 @@ struct PlannerView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("planner-day-unassigned")
-        .accessibilityLabel("Unassigned places, \(count)")
+        .accessibilityIdentifier(ideas ? "planner-day-unassigned" : "planner-suggestions")
+        .accessibilityLabel(ideas ? "Unassigned places, \(count)" : "Suggestions, \(count)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -987,6 +1004,7 @@ struct PlannerView: View {
         case .day:
             guard let currentDay else { return "Places" }
             return "Day \(currentDay.dayIndex + 1)"
+        case .suggestions: return "Suggestions"
         case .unscheduled:
             return "Unscheduled"
         }
@@ -1002,6 +1020,7 @@ struct PlannerView: View {
             // Counts and distance live in the itinerary summary line; when the
             // list is empty there is no summary, so keep them here.
             return selectedPlaces.isEmpty ? "\(currentDay.fullDateLabel) · \(stops)" : currentDay.fullDateLabel
+        case .suggestions: return "Choose what to add to your trip"
         case .unscheduled:
             return count == 0 ? "Every place has a day" : "\(stops) without a day"
         }
@@ -1103,6 +1122,8 @@ struct PlannerView: View {
             // A trip that never loaded must not look like an empty day with an
             // "add a stop" card: that sends the tap into a trip that isn't there.
             loadFailedCard(error)
+        } else if selection == .suggestions {
+            SuggestionsView(store: store, showSuggestions: $showSuggestions)
         } else if selectedPlaces.isEmpty && selectedReservations.isEmpty {
             emptyPlaces
         } else {
@@ -1659,7 +1680,7 @@ struct PlannerView: View {
     private func sheetContent(for sheet: PlannerSheet) -> some View {
         switch sheet {
         case .addPlace:
-            PlaceSearchView(trip: trip, store: store, dayID: currentDayID)
+            PlaceSearchView(trip: trip, store: store, dayID: currentDayID, asSuggestion: selection == .suggestions)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         case .reservations:

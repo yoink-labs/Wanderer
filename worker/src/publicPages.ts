@@ -124,7 +124,7 @@ export async function serveSharedTrip(env: PublicEnv, token: string): Promise<Re
   ).results ?? [];
   const places = (
     await env.DB.prepare(
-      "SELECT day_id, name, address, category, position FROM places WHERE trip_id = ? AND day_id IS NOT NULL ORDER BY position",
+      "SELECT day_id, name, address, category, position FROM places WHERE trip_id = ? AND status = 'planned' AND day_id IS NOT NULL ORDER BY position",
     )
       .bind(trip.id)
       .all<PlaceRow>()

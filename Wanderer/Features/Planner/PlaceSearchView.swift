@@ -10,6 +10,8 @@ struct PlaceSearchView: View {
     let trip: Trip
     @ObservedObject var store: TripDetailStore
     let dayID: UUID?
+    let asSuggestion: Bool
+    @State private var tagText = ""
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isSearchFocused: Bool
@@ -33,10 +35,11 @@ struct PlaceSearchView: View {
     /// has nothing to hide from anyone.
     private var canGoPrivate: Bool { !LocalTrips.isActive }
 
-    init(trip: Trip, store: TripDetailStore, dayID: UUID? = nil) {
+    init(trip: Trip, store: TripDetailStore, dayID: UUID? = nil, asSuggestion: Bool = false) {
         self.trip = trip
         self.store = store
         self.dayID = dayID
+        self.asSuggestion = asSuggestion
         _model = StateObject(wrappedValue: PlaceSearchModel(destination: trip.destination))
     }
 
@@ -44,7 +47,11 @@ struct PlaceSearchView: View {
         NavigationStack {
             VStack(spacing: 12) {
                 searchField
-                if canGoPrivate {
+                if asSuggestion {
+                    TextField("Tags, separated by commas", text: $tagText)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                } else if canGoPrivate {
                     privateToggle
                 }
                 content
@@ -52,7 +59,7 @@ struct PlaceSearchView: View {
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .background(WandererTheme.sand.ignoresSafeArea())
-            .navigationTitle("Add a place")
+            .navigationTitle(asSuggestion ? "Add a suggestion" : "Add a place")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -571,7 +578,15 @@ struct PlaceSearchView: View {
     /// when it was already there, says so and keeps the sheet open.
     private func performAdd(_ result: MapSearchResult) async {
         let added: Bool
-        if forMeOnly {
+        if asSuggestion {
+            let tags = tagText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            do {
+                added = try await store.addSuggestion(result, tags: Set(tags.filter { !$0.isEmpty }).sorted())
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+        } else if forMeOnly {
             added = await store.addPrivatePlaceIfNew(
                 name: result.name,
                 address: result.address,

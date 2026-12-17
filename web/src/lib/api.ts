@@ -140,6 +140,7 @@ export class WandererApi {
 
   async bundle(id: string): Promise<Bundle> {
     const bundle = await this.request<Bundle>(`/v1/trips/${encodeURIComponent(id)}/bundle`);
+    bundle.suggestions ??= [];
     for (const expense of bundle.expenses) if (expense.subcategory) expense.category = expense.subcategory;
     return bundle;
   }
@@ -167,6 +168,11 @@ export class WandererApi {
   // Places
   addList(tripId:string,title:string,position:number):Promise<Bundle["lists"][number]> {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/lists`,{method:'POST',body:JSON.stringify({title,position})});
+  }
+
+  addSuggestions(tripId: string, inputs: PlaceInput[]): Promise<Place[]> {
+    const rows = inputs.map(input => ({ ...input, status: "suggested", day_id: null }));
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/places`, { method: "POST", body: JSON.stringify(rows) });
   }
 
   addPlace(tripId: string, body: PlaceInput): Promise<Place> {

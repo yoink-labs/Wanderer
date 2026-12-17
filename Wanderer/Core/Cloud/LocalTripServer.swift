@@ -44,7 +44,8 @@ struct LocalTripServer: URLSessioning {
                 body: body as? [String: Any]
             )
         } else {
-            (status, payload) = await store.handle(method: method, parts: parts, body: body)
+            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }
+            (status, payload) = await store.handle(method: method, parts: parts, body: body, query: query ?? [])
         }
         let data = try JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed])
         let response = HTTPURLResponse(
@@ -86,7 +87,7 @@ actor LocalTripStore {
 
     // MARK: Routing
 
-    func handle(method: String, parts: [String], body: Any?) -> (Int, Any) {
+    func handle(method: String, parts: [String], body: Any?, query: [URLQueryItem] = []) -> (Int, Any) {
         if parts == ["v1", "me"] {
             return (200, localProfile())
         }
@@ -106,6 +107,48 @@ actor LocalTripStore {
         }
         guard Self.collections.contains(collection) else { return notFound() }
 
+        var body = body
+        if collection == "places" {
+            if method == "GET" {
+                func param(_ key: String) -> String? { query.first { $0.name == key }?.value }
+                let status = param("status") ?? "planned"
+                let places = sorted(rows(tripID, collection), collection).map {
+                    defaults(for: collection).merging($0) { _, new in new }
+                }.filter { status == "all" || $0["status"] as? String == status }
+                let offset = max(0, Int(param("offset") ?? "") ?? 0)
+                let limit = max(0, Int(param("limit") ?? "") ?? places.count)
+                return (200, Array(places.dropFirst(offset).prefix(limit)))
+            }
+            if method == "POST" || method == "PATCH" {
+                let input = body as? [Row] ?? [body as? Row ?? [:]]
+                var clean: [Row] = []
+                let invalid = (400, ["error": ["code": "invalid_place", "message": "Check the status, day and tags."]])
+                for var row in input {
+                    let old = parts.count == 5 ? rows(tripID, collection).first { $0["id"] as? String == parts[4].lowercased() } : nil
+                    let status = row["status"] ?? old?["status"] ?? "planned"
+                    guard let value = status as? String, ["planned", "suggested", "maybe", "dismissed"].contains(value)
+                    else { return invalid }
+                    if value != "planned" {
+                        // An explicit conflicting day is invalid. Drop the old schedule on demotion.
+                        if let day = row["day_id"], !(day is NSNull) { return invalid }
+                        row["day_id"] = NSNull()
+                        row["start_time"] = NSNull()
+                        row["end_time"] = NSNull()
+                    } else if row["status"] != nil, (row["day_id"] ?? old?["day_id"] ?? NSNull()) is NSNull {
+                        row["start_time"] = NSNull()
+                        row["end_time"] = NSNull()
+                    }
+                    if let raw = row["tags"] {
+                        guard let tags = raw as? [String], tags.count <= 20 else { return invalid }
+                        let normalized = tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                        guard normalized.allSatisfy({ (1...64).contains($0.utf16.count) }) else { return invalid }
+                        row["tags"] = Set(normalized).sorted()
+                    }
+                    clean.append(row)
+                }
+                if body is [Row] { body = clean } else { body = clean.first }
+            }
+        }
         switch (method, parts.count) {
         case ("GET", 4):
             return (200, sorted(rows(tripID, collection), collection))
@@ -351,7 +394,7 @@ actor LocalTripStore {
     private func defaults(for collection: String) -> Row {
         switch collection {
         case "places":
-            return ["day_id": NSNull(), "list_id": NSNull(), "category": "sight", "position": 0, "visited_at": NSNull()]
+            return ["status": "planned", "tags": [String](), "day_id": NSNull(), "list_id": NSNull(), "category": "sight", "position": 0, "visited_at": NSNull()]
         case "lists", "checklist":
             return ["position": 0, "is_checked": false]
         case "reservations":

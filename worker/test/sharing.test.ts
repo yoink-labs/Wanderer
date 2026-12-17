@@ -33,6 +33,21 @@ describe("public shared trip page", () => {
     expect(html).not.toContain("share_owner");
   });
 
+  it("excludes suggestions from the agenda and public itinerary even with stale schedule data", async () => {
+    const trip = await createTrip("agenda_owner");
+    const start_time = new Date(Date.now() + 3600000).toISOString();
+    await addStop("agenda_owner", trip.id, "Planned lunch", { start_time });
+    await addStop("agenda_owner", trip.id, "Tentative lunch", { start_time });
+    // Exercise both read guards independently of the write-time cleanup.
+    await env.DB.prepare("UPDATE places SET status = 'suggested' WHERE trip_id = ? AND name = ?")
+      .bind(trip.id, "Tentative lunch").run();
+    const agenda = await json(await call("GET", `/v1/agenda?trip=${trip.id}`, { token: token("agenda_owner") }));
+    expect(agenda.items).toMatchObject([{ kind: "stop", title: "Planned lunch" }]);
+    const html = await (await call("GET", `/s/${trip.share_token}`, { token: null })).text();
+    expect(html).toContain("Planned lunch");
+    expect(html).not.toContain("Tentative lunch");
+  });
+
   it("escapes HTML in trip content", async () => {
     const trip = await createTrip("share_xss");
     await addStop("share_xss", trip.id, "<script>alert(1)</script>");
