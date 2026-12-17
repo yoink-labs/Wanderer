@@ -144,10 +144,10 @@ struct EmailAuthSheet: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .submitLabel(.next)
+                        .submitLabel(mode == .signIn ? .send : .next)
                         .focused($focus, equals: .email)
                         .onSubmit {
-                            focus = mode == .signUp ? .password : nil
+                            if mode == .signUp { focus = .password } else { sendCode() }
                         }
                         .accessibilityIdentifier("auth-email-field")
                 }

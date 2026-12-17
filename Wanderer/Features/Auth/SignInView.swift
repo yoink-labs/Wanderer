@@ -230,7 +230,7 @@ struct SignInView: View {
                 emailAuthSignUp = false
                 showEmailAuth = true
             } label: {
-                Label("Continue with email", systemImage: "envelope")
+                Label("Sign in with email code", systemImage: "envelope")
                     .font(.ligga(.headline, weight: .semibold))
                     .foregroundStyle(WandererTheme.ink)
                     .lineLimit(2)
