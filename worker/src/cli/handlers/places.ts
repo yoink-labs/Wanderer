@@ -2,6 +2,7 @@
 import { normalizeTags } from "../../placeSuggestions";
 import { ApiError } from "../../http";
 import { toLocal } from "../../time";
+import { lookupPlaces, search } from "../placeLookup";
 import { pick } from "../resolve";
 import {
   allPlaces,
@@ -76,33 +77,9 @@ function placeBody(b: Bundle, a: Row, existing?: Row): Row {
   });
 }
 
-async function lookup(ctx: Parameters<Handler>[0], trip: string, name: string, retry = true): Promise<Row | undefined> {
-  try {
-    const [match] = await placeHandlers.places_search(ctx, { trip, query: name }) as Row[];
-    return match;
-  } catch (error) {
-    if (!(error instanceof ApiError)) throw error;
-    if (retry && error.code === "search_busy") {
-      // The shared search endpoint leases one uncached query every 1.1 seconds.
-      await new Promise(resolve => setTimeout(resolve, 1150));
-      return lookup(ctx, trip, name, false);
-    }
-    if (["search_busy", "search_unavailable", "invalid_query"].includes(error.code)) return undefined;
-    throw error;
-  }
-}
-
 export const placeHandlers: Record<string, Handler> = {
   async places_search(ctx, a) {
-    let query = String(a.query);
-    if (a.trip) {
-      const destination = (await ctx.bundle()).trip.destination;
-      if (destination && !query.toLowerCase().includes(String(destination).toLowerCase())) query = `${query}, ${destination}`;
-    }
-    const results = await ctx.get<Row[]>(`/v1/places/search?q=${encodeURIComponent(query.slice(0, 180))}`);
-    return (Array.isArray(results) ? results : []).map((r) => defined({
-      name: r.name || String(r.display_name ?? "").split(",")[0], address: r.display_name, lat: Number(r.lat), lng: Number(r.lon), kind: r.type,
-    }));
+    return search(ctx, String(a.query), a.trip ? await ctx.bundle() : undefined);
   },
   async places_list(ctx, a) {
     const b = await ctx.bundle();
@@ -120,25 +97,25 @@ export const placeHandlers: Record<string, Handler> = {
   async places_add(ctx, a) {
     const b = await ctx.bundle();
     const body = placeBody(b, a);
-    if (a.lookup && body.lat === undefined) {
-      const [first] = (await placeHandlers.places_search(ctx, { query: a.name, trip: a.trip })) as Row[];
-      if (first) Object.assign(body, defined({ address: body.address ?? first.address, lat: first.lat, lng: first.lng }));
-    }
+    const unresolved = a.lookup && (await lookupPlaces(ctx, b, [{ body }])).length > 0;
     const siblings = allPlaces(b).filter((p) => (p.day_id ?? null) === (body.day_id ?? null));
     body.position = siblings.reduce((max, p) => Math.max(max, Number(p.position ?? 0)), -1) + 1;
     const row = await ctx.write("POST", `${ctx.base(b)}/${a.private ? "personal/places" : "places"}`, body);
-    return { ...row, day: dayNumber(b, row.day_id), time_local: toLocal(row.start_time, tz(b)), private: a.private || undefined };
+    return { ...row, lookup_unresolved: unresolved || undefined, day: dayNumber(b, row.day_id), time_local: toLocal(row.start_time, tz(b)), private: a.private || undefined };
   },
   async places_update(ctx, a) {
     const b = await ctx.bundle();
     const p = editablePlace(b, a.place);
-    return ctx.write("PATCH", placePath(ctx, b, p), placeBody(b, a, p));
+    const body = placeBody(b, a, p);
+    const unresolved = a.lookup && (await lookupPlaces(ctx, b, [{ body, existing: p }])).length > 0;
+    // A lookup-only miss or a complete place has no fields to PATCH.
+    const row = a.lookup && !Object.keys(body).length ? placeView(b, p) : await ctx.write("PATCH", placePath(ctx, b, p), body);
+    return { ...row, lookup_unresolved: unresolved || undefined, lookup_skipped: ctx.dry && a.lookup || undefined };
   },
   async suggestions_add(ctx, a) {
     const b = await ctx.bundle();
     const names = new Set([...b.places, ...b.suggestions].map(p => p.name.trim().toLowerCase()));
     const skipped: string[] = [];
-    const unresolved: string[] = [];
     const rows: Row[] = [];
     const start = b.suggestions.reduce((max, p) => Math.max(max, p.position), -1) + 1;
     for (const item of a.suggestions) {
@@ -147,16 +124,9 @@ export const placeHandlers: Record<string, Handler> = {
       if (names.has(name.toLowerCase())) { skipped.push(name); continue; }
       names.add(name.toLowerCase());
       const body = placeBody(b, { list: a.list, ...item, name, status: "suggested" });
-      if (a.lookup && !ctx.dry && (!body.address || body.lat == null || body.lng == null)) {
-        const match = await lookup(ctx, a.trip, name);
-        if (match) {
-          body.address ??= match.address;
-          body.lat ??= match.lat;
-          body.lng ??= match.lng;
-        } else unresolved.push(name);
-      }
       rows.push({ ...body, position: start + rows.length });
     }
+    const unresolved = a.lookup ? await lookupPlaces(ctx, b, rows.map(body => ({ body }))) : [];
     const added = rows.length ? await ctx.write("POST", `${ctx.base(b)}/places`, rows) : [];
     return defined({
       added: rows.length, skipped, unresolved, suggestions: ctx.dry ? rows : added,

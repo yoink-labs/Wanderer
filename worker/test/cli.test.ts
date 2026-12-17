@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serverTools } from "../../cli/lib/catalog.mjs";
 import { missingHandlers } from "../src/cli/operations";
 import { addMember, call, createTrip, json, login, seedProfile, token } from "./helpers";
@@ -792,4 +792,106 @@ it("previews, deduplicates and plans suggestions via the tool catalog", async ()
   expect(await run(wnd, "places_list", { trip, status: "dismissed" })).toEqual([]);
   await run(wnd, "places_add", { trip, name: "Garden", private: true });
   expect(await run(wnd, "suggestions_add", { trip, suggestions: [{ name: "Garden" }] })).toMatchObject({ added: 1 });
+});
+
+describe("trip place lookup", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const address = "1436 2nd St, Santa Monica, CA 90401";
+  const local = { display_name: "Santa Monica, California", lat: "34.0143194", lon: "-118.4965074" };
+  const far = { display_name: "California Pizza Kitchen, Stamford, Connecticut", lat: "41.3", lon: "-72.9" };
+
+  const sanDiego = { display_name: "San Diego, California", lat: "32.72", lon: "-117.17" };
+
+  async function setup(results: Record<string, object[]>, advanceClock?: () => void) {
+    const wnd = await login("lookup_owner");
+    const trip = (await createTrip("lookup_owner")).id;
+    await env.DB.prepare("UPDATE trips SET destination=? WHERE id=?")
+      .bind("California (Los Angeles, San Diego, Terranea)", trip).run();
+    await env.DB.exec("DELETE FROM place_search_cache; UPDATE place_search_gate SET requested_at=0");
+    const fetcher = vi.fn(async (url: URL) => {
+      advanceClock?.();
+      return Response.json(results[url.searchParams.get("q")!] ?? []);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    return { wnd, trip, fetcher };
+  }
+
+  it("retries a busy gate and uses the supplied street address for a suggestion", async () => {
+    const { wnd, trip, fetcher } = await setup({ [address]: [local] });
+    await env.DB.prepare("UPDATE place_search_gate SET requested_at=?").bind(Date.now()).run();
+    const result = await run(wnd, "suggestions_add", {
+      trip, lookup: true, suggestions: [{ name: "Smalls LA Cafe", address, lat: 34 }],
+    });
+    expect(fetcher.mock.calls[0][0].searchParams.get("q")).toBe("Smalls LA Cafe, California");
+    expect(result).toMatchObject({ unresolved: [], suggestions: [{ address, lat: 34, lng: -118.4965074 }] });
+  });
+
+  it("uses the cleaned hint for stops and selects a nearby result over a distant first hit", async () => {
+    const { wnd, trip } = await setup({ "Getty Center, California": [far, sanDiego, { ...local, display_name: "Getty Center, LA" }] });
+    await run(wnd, "suggestions_add", { trip, suggestions: [{ name: "Pin", lat: 34, lng: -118 }] });
+    expect(await run(wnd, "places_add", { trip, name: "Getty Center", lookup: true }))
+      .toMatchObject({ address: "Getty Center, LA", lat: 34.0143194, lng: -118.4965074 });
+  });
+
+  it("accepts a San Diego address despite a Santa Monica centroid", async () => {
+    const address = "910 N Harbor Dr, San Diego, CA 92101";
+    const { wnd, trip } = await setup({ [address]: [far, sanDiego] });
+    await run(wnd, "places_add", { trip, name: "Pier", lat: 34.01, lng: -118.49 });
+    expect(await run(wnd, "suggestions_add", { trip, lookup: true, suggestions: [{ name: "USS Midway", address }] }))
+      .toMatchObject({ unresolved: [], suggestions: [{ address, lat: 32.72, lng: -117.17 }] });
+  });
+
+  it.each([
+    ["Ocean Ave between Alta Ave and Palisades Ave, Santa Monica, CA 90401", "Ocean Ave, Santa Monica, CA 90401"],
+    [address, "1436 2nd St, Santa Monica, CA"],
+    [address, "1436 2nd St, Santa Monica"],
+  ])("simplifies the address to %s → %s without altering the original", async (address, query) => {
+    const { wnd, trip } = await setup({ [query]: [local] });
+    expect(await run(wnd, "places_add", { trip, lookup: true, name: "Cafe", address }))
+      .toMatchObject({ address, lat: 34.0143194, lng: -118.4965074 });
+  });
+
+  it("retries a parenthetical name with the trip hint and preserves the full name", async () => {
+    const name = "In-N-Out Burger (Sepulveda near LAX)";
+    const { wnd, trip } = await setup({ "In-N-Out Burger, California": [local] });
+    expect(await run(wnd, "places_add", { trip, lookup: true, name }))
+      .toMatchObject({ name, lat: 34.0143194, lng: -118.4965074 });
+  });
+
+  it("gives the last of 25 suggestions a search before early misses exhaust the budget", async () => {
+    let now = Date.now();
+    const { wnd, trip, fetcher } = await setup({ "Cafe 25, California": [local] }, () => { now += 1150; });
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const suggestions = Array.from({ length: 25 }, (_, i) => ({
+        name: `Cafe ${i + 1}`, address: `${i + 1} Main St, Santa Monica, CA 90401`,
+      }));
+      const result = await run(wnd, "suggestions_add", { trip, lookup: true, suggestions });
+      expect(result.unresolved).toEqual(suggestions.slice(0, 24).map(s => s.name));
+      expect(result.suggestions[24]).toMatchObject({ name: "Cafe 25", lat: 34.0143194 });
+      expect(fetcher.mock.calls.length).toBeLessThanOrEqual(44);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("backfills a dismissed suggestion from its existing address and skips dry runs", async () => {
+    const place = "Hostel";
+    const { wnd, trip, fetcher } = await setup({ "Hostel, California": [far], [address]: [local] });
+    await run(wnd, "suggestions_add", { trip, suggestions: [{ name: place, address }] });
+    await run(wnd, "suggestions_dismiss", { trip, place });
+    const args = { trip, place, lookup: true };
+    expect(await run(wnd, "places_update", { ...args, dry_run: true })).toMatchObject({ requests: [], result: { lookup_skipped: true } });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await run(wnd, "places_update", args)).toMatchObject({ status: "dismissed", address, lat: 34.0143194, lng: -118.4965074 });
+  });
+
+  it("tries the bare name for private stops and leaves distant misses unresolved", async () => {
+    const place = "Griffith Observatory";
+    const { wnd, trip } = await setup({ [place]: [far, local], "Unknown": [far] });
+    await run(wnd, "places_add", { trip, name: place, private: true });
+    expect(await run(wnd, "places_update", { trip, place, lookup: true, lng: -118 }))
+      .toMatchObject({ lat: 34.0143194, lng: -118 });
+    await run(wnd, "places_add", { trip, name: "Unknown" });
+    expect(await run(wnd, "places_update", { trip, place: "Unknown", lookup: true })).toMatchObject({ lookup_unresolved: true });
+  });
 });

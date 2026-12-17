@@ -363,7 +363,14 @@ and their `.sha256` files on the Wanderer release, and updates the
 
 Load up to 25 recommendations per call. Existing names, including dismissed
 places, are skipped case-insensitively. Use `--lookup` to fill missing addresses
-and coordinates. Check `unresolved` for names without a search match.
+and coordinates. Lookup tries the name with the trip destination, the supplied
+address, simpler names and addresses, then the name alone. Dry runs skip
+searches. Each suggestion gets a turn before the next round of fallbacks.
+For hard-to-find places, split requests into groups of 5–7 to allow more
+fallbacks within the 50-second search budget. Check `unresolved` for misses
+or items that ran out of time.
+Retry an existing suggestion or stop with `wanderer places update --trip Lisbon
+--place "Garden cafe" --lookup`. A miss returns `lookup_unresolved: true`.
 
 ```sh
 wanderer suggestions add --trip Lisbon --suggestions '[{"name":"Garden cafe","category":"food","tags":["coffee","chess"]}]' --dry_run
