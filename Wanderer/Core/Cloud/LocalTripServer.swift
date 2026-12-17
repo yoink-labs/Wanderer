@@ -199,6 +199,11 @@ actor LocalTripStore {
             for (key, value) in body ?? [:] where editable.contains(key) {
                 list[index][key] = Self.normalized(value)
             }
+            if let ids = body?["expense_ids"] as? [String] {
+                Self.setExpenseLinks(ids, on: &list[index])
+            } else if body?["expense_id"] != nil {
+                list[index].removeValue(forKey: "expense_ids")
+            }
             doc["attachments"] = list
             save(tripID, doc)
             return (200, list[index])
@@ -213,6 +218,10 @@ actor LocalTripStore {
         default:
             return notFound()
         }
+    }
+
+    func canReadFile(storagePath: String) -> Bool {
+        FileManager.default.isReadableFile(atPath: filesDirectory.appendingPathComponent(storagePath).path)
     }
 
     /// Raw bytes of a stored guest file, for copying into an account.
@@ -306,6 +315,13 @@ actor LocalTripStore {
             doc["expense-splits"]?.removeAll { ($0["expense_id"] as? String)?.lowercased() == key }
             doc["attachments"] = Self.unlinking(doc["attachments"], field: "expense_id", id: key)
         case "reservations":
+            doc["expenses"] = doc["expenses"]?.map { expense in
+                var expense = expense
+                if let ids = expense["reservation_ids"] as? [String] {
+                    expense["reservation_ids"] = ids.filter { $0.lowercased() != key }
+                }
+                return expense
+            }
             doc["attachments"] = Self.unlinking(doc["attachments"], field: "reservation_id", id: key)
         default:
             break
@@ -448,11 +464,21 @@ actor LocalTripStore {
 
     // MARK: Helpers
 
+    private static func setExpenseLinks(_ ids: [String], on file: inout Row) {
+        let links = ids.map { $0.lowercased() }
+        file["expense_ids"] = links
+        file["expense_id"] = links.first as Any? ?? NSNull()
+    }
+
     /// Files outlive the row they were linked to (ON DELETE SET NULL).
     private static func unlinking(_ files: [Row]?, field: String, id: String) -> [Row]? {
         files?.map { file in
             var file = file
-            if (file[field] as? String)?.lowercased() == id { file[field] = NSNull() }
+            if field == "expense_id", let ids = file["expense_ids"] as? [String] {
+                setExpenseLinks(ids.filter { $0.lowercased() != id }, on: &file)
+            } else if (file[field] as? String)?.lowercased() == id {
+                file[field] = NSNull()
+            }
             return file
         }
     }

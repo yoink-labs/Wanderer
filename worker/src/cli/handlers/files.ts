@@ -1,4 +1,6 @@
 /** Trip files (attachments) and receipts. */
+import { ApiError } from "../../http";
+import { expenseIds } from "../../../shared/tripCosts";
 import { INLINE_IMAGE_BYTES } from "../../../../cli/lib/catalog.mjs";
 import {
   clear,
@@ -11,10 +13,18 @@ import {
   reservationRef,
   sharedPlaceRef,
   sharedReservationRef,
+  type Bundle,
   type Handler,
   type Row,
 } from "../shared";
 import { bytesToBase64, uploadAll, uploadFile } from "../upload";
+
+function expenseLinks(b: Bundle, a: Row) {
+  if (a.expense_ids && a.expense) throw new ApiError(400, "invalid_link", "Choose expense or expense_ids.");
+  if (a.expense_ids) return { expense_ids: a.expense_ids.map((ref: string) => expenseRef(b, ref).id) as string[] };
+  if (a.expense) return { expense_id: a.expense === "none" ? null : String(expenseRef(b, a.expense).id) };
+  return {};
+}
 
 export const fileHandlers: Record<string, Handler> = {
   async files_list(ctx, a) {
@@ -23,7 +33,7 @@ export const fileHandlers: Record<string, Handler> = {
     const expense = a.expense ? expenseRef(b, a.expense).id : undefined;
     const place = a.place ? placeRef(b, a.place).id : undefined;
     return b.attachments
-      .filter((f) => (!a.kind || f.kind === a.kind) && (!reservation || f.reservation_id === reservation) && (!expense || f.expense_id === expense) && (!place || f.place_id === place))
+      .filter((f) => (!a.kind || f.kind === a.kind) && (!reservation || f.reservation_id === reservation) && (!expense || expenseIds(f).includes(expense)) && (!place || f.place_id === place))
       .map((f) => fileView(b, f));
   },
   async files_add(ctx, a) {
@@ -31,7 +41,7 @@ export const fileHandlers: Record<string, Handler> = {
     const row = await uploadFile(ctx, b, a.file, {
       kind: a.kind, name: a.name, note: a.note,
       reservation_id: a.reservation ? sharedReservationRef(b, a.reservation).id : undefined,
-      expense_id: a.expense ? expenseRef(b, a.expense).id : undefined,
+      ...expenseLinks(b, a),
       place_id: a.place ? sharedPlaceRef(b, a.place).id : undefined,
     });
     return row.trip_id ? fileView(b, row) : row;
@@ -43,7 +53,7 @@ export const fileHandlers: Record<string, Handler> = {
     const body = defined({
       kind: a.kind, name: a.name, note: a.note === undefined ? undefined : clear(a.note),
       reservation_id: link(a.reservation, (ref) => sharedReservationRef(b, ref)),
-      expense_id: link(a.expense, (ref) => expenseRef(b, ref)),
+      ...expenseLinks(b, a),
       place_id: link(a.place, (ref) => sharedPlaceRef(b, ref)),
     });
     const row = await ctx.write("PATCH", `${ctx.base(b)}/attachments/${f.id}`, body);
@@ -69,13 +79,16 @@ export const fileHandlers: Record<string, Handler> = {
   },
   async receipts_add(ctx, a) {
     const b = await ctx.bundle();
-    const e = expenseRef(b, a.expense);
-    const rows = await uploadAll(ctx, b, a.files, { kind: "receipt", expense_id: e.id });
-    return { expense: { id: e.id, title: e.title }, attached: rows.map((f) => ({ id: f.id, name: f.name })) };
+    const links = expenseLinks(b, a);
+    const ids = expenseIds(links);
+    if (!ids.length) throw new ApiError(400, "invalid_link", "Choose at least one expense for this receipt.");
+    const rows = await uploadAll(ctx, b, a.files, { kind: "receipt", ...links });
+    const expenses = ids.map(id => ({ id, title: b.expenses.find(e => e.id === id)?.title }));
+    return { expense: expenses[0], expenses, attached: rows.map((f) => ({ id: f.id, name: f.name })) };
   },
   async receipts_list(ctx, a) {
     const b = await ctx.bundle();
     const expense = a.expense ? expenseRef(b, a.expense).id : undefined;
-    return b.attachments.filter((f) => (expense ? f.expense_id === expense : f.kind === "receipt" || f.expense_id)).map((f) => fileView(b, f));
+    return b.attachments.filter((f) => (expense ? expenseIds(f).includes(expense) : f.kind === "receipt" || f.expense_id)).map((f) => fileView(b, f));
   },
 };

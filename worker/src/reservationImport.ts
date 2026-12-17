@@ -37,7 +37,7 @@ export function metadataText(value: unknown): string {
   if (parsed.important_note != null && (typeof parsed.important_note !== "string" || parsed.important_note.length > 180)) {
     throw new ApiError(400, "invalid_note", "Keep important notes to 180 characters.");
   }
-  return JSON.stringify(parsed);
+  return JSON.stringify(Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== null)));
 }
 
 export function parseMetadata(value: unknown): Values {
@@ -83,6 +83,7 @@ export async function importReservations(env: { DB: D1Database }, body: Values, 
   // Validate everything before writing anything.
   const prepared = body.items.map((item) => {
     if (!isRecord(item)) throw new ApiError(400, "invalid_body", "Each item must be an object.");
+    if (item.expense_ids !== undefined) throw new ApiError(400, "invalid_link", "Link payments after importing bookings.");
     const values = pick(item);
     values.type ??= "other";
     const metadata = values.metadata === undefined ? {} : parseMetadata(values.metadata);

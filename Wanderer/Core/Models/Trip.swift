@@ -17,6 +17,7 @@ struct Trip: Identifiable, Hashable, Codable {
     var coverUrl: String?
     var notes: String?
     var timezone: String
+    var currency: String?
     var shareToken: String? = nil
 
     init(
@@ -35,7 +36,8 @@ struct Trip: Identifiable, Hashable, Codable {
         notes: String? = nil,
         timezone: String = TimeZone.current.identifier,
         shareToken: String? = nil,
-        travelers: [String]? = nil
+        travelers: [String]? = nil,
+        currency: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -53,6 +55,7 @@ struct Trip: Identifiable, Hashable, Codable {
         self.timezone = timezone
         self.shareToken = shareToken
         self.travelers = travelers
+        self.currency = currency
     }
 
     /// First-run guest samples, dated relative to today so Home always shows

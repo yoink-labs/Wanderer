@@ -1,3 +1,4 @@
+import { memberAmount, reservationIds } from "../../../worker/shared/tripCosts";
 import type { Bundle, ChecklistItem, Expense, Member, NewTripInput, Place, Reservation, Settlement, Trip, TripDay } from "../types";
 import type { WandererApi } from "./api";
 import { addDays, dateOnly, dayCount, estimatedTimezone, isoFromZoned, rangeDays } from "./dates";
@@ -333,14 +334,15 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
       for (const expense of bundle.expenses) {
         const splits = expense.split_with.map((userId) => ({
           user_id: userId === GUEST_OWNER_ID ? meId : userId,
-          amount: expense.split_with.length ? expense.amount / expense.split_with.length : expense.amount,
+          amount: memberAmount(expense) / expense.split_with.length,
         }));
         await api.addExpense(created.id, {
           title: expense.title,
           external_payer: expense.external_payer, card_label: expense.card_label, reimbursement: expense.reimbursement,
           passenger: expense.passenger, ticket_number: expense.ticket_number, exchanged_ticket_number: expense.exchanged_ticket_number,
           credit_reference: expense.credit_reference, credit_issued: expense.credit_issued, credit_applied: expense.credit_applied,
-          reservation_id: expense.reservation_id ? bookingIds.get(expense.reservation_id) : undefined,
+          reservation_ids: reservationIds(expense).flatMap(id => bookingIds.get(id) ?? []),
+          payers: expense.payers?.map(p => p.user_id === GUEST_OWNER_ID ? { ...p, user_id: meId! } : p),
           amount: expense.amount,
           currency: expense.currency,
           category: expense.category,
@@ -385,4 +387,12 @@ export function guestTripDayForDate(bundle: Bundle, date: string): TripDay | nul
 
 export function guestNowStamp(): string {
   return isoFromZoned(dateOnly(new Date()), "12:00", estimatedTimezone());
+}
+
+export function deleteGuestReservation(local: Bundle, reservationId: string) {
+  local.reservations = local.reservations.filter((item) => item.id !== reservationId);
+  for (const e of local.expenses) {
+    e.reservation_ids = reservationIds(e).filter(id => id !== reservationId);
+    e.reservation_id = e.reservation_ids[0] ?? null;
+  }
 }

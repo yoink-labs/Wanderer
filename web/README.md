@@ -35,8 +35,9 @@ the ticket. Open Details for routine notes and linked payments.
 
 A shared booking contributes its planned cost until a payment is linked.
 Choose Record payment on the booking, or expand an existing expense in
-Budget, select Edit expense and choose the booking. All linked payments
-replace the estimate, even for a partial payment. For an exchange, enter
+Budget, select Edit expense and choose the bookings. A return ticket can
+cover both flights. It counts once and replaces both estimates, even for
+a partial payment. For an exchange, enter
 the new cash charge and record any eCredit separately. The original
 payment stays in the ledger.
 
@@ -46,14 +47,21 @@ payments. Name-only travelers have no trip access and also work on guest
 trips. Owners can remove members. Past payments and balances stay in Budget
 under a former member label. Reset the public link separately if needed.
 
-Use Someone else for a sponsor. Trip settings also supports editing the
+Under Paid by, choose Add payer for each additional contribution. Choose
+a trip member or Someone else for a named outside payer. The first payer
+covers the remainder. Split only the portion paid by members. Choose
+As paid if each person already paid their own share.
+Trip settings also supports editing the
 traveler list and Ledgerly ID. Neither grants access. A pending reimbursement
 remains out of pocket until marked reimbursed. Both reimbursement states
 and external payments are excluded from group settlement. The web budget
 flags amounts it excludes in other currencies.
 
+Link one receipt to several expenses in Files or choose an existing
+receipt on an expense. Unlinking one keeps the other links intact.
 The eye button opens PDFs, common images, email text, plain text and
-calendar files in the workspace. The original file can be downloaded
+calendar files in the workspace. Scroll continuously through numbered
+PDF pages. Only nearby pages render as you read. The original file can be downloaded
 from the preview. Uploads support up to 10 MB. For Gmail and Drive
 imports, see [Google receipts](../cli/README.md#google-receipts).
 

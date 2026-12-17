@@ -54,6 +54,12 @@ test('flags: repeatable lists, numbers, JSON, negation and stdin JSON', async ()
   const { args } = await parseToolArgs(expenses, ['--title', 'Dinner', '--amount', '84.20', '--with', 'maya', '--with', 'alex', '--values', '2,1', '--split', 'shares', '--file', 'a.jpg', '--file', 'b.pdf']);
   assert.deepEqual(args, { title: 'Dinner', amount: 84.2, with: ['maya', 'alex'], values: [2, 1], split: 'shares', files: [{ path: 'a.jpg' }, { path: 'b.pdf' }] });
   assert.deepEqual((await parseToolArgs(expenses, ['--with', '["a","b"]'])).args.with, ['a', 'b']);
+  const payers = [{ payer: 'me', amount: 106.6 }, { external_payer: 'Club', amount: 200 }];
+  assert.deepEqual((await parseToolArgs(expenses, ['--payers', JSON.stringify(payers), '--subcategory', 'flights', '--reservation_ids', '["out","back"]'])).args,
+    { payers, subcategory: 'flights', reservation_ids: ['out', 'back'] });
+  assert.deepEqual((await parseToolArgs(tool('reservations_update'), ['--expense_ids', '[]'])).args, { expense_ids: [] });
+  assert.deepEqual((await parseToolArgs(tool('receipts_add'), ['--expense_ids', 'Fare', '--expense_ids', 'Bag', '--file', 'receipt.pdf'])).args,
+    { expense_ids: ['Fare', 'Bag'], files: [{ path: 'receipt.pdf' }] });
   assert.equal((await parseToolArgs(tool('places_visit'), ['--place', 'x', '--no-visited'])).args.visited, false);
   assert.deepEqual((await parseToolArgs(tool('reservations_add'), ['--metadata', '{"seat":"3A"}'])).args.metadata, { seat: '3A' });
   assert.deepEqual((await parseToolArgs(tool('files_add'), ['--file', 'x.pdf'])).args.file, { path: 'x.pdf' });

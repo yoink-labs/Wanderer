@@ -588,3 +588,106 @@ it("tracks sponsored tickets and exchange cash once, in each airport's local tim
     title: "Cross-trip", amount: 1, reservation_id: booking.id,
   } })).status).toBe(400);
 });
+
+it("separates multiple contributions from the shares members owe", async () => {
+  const wnd = await login("mixed");
+  const { id: trip } = await createTrip("mixed");
+  const mate = await seedProfile("Maya");
+  await addMember(trip, mate);
+  const payers = [{ payer: "me", amount: 80 }, { payer: "Maya", amount: 26.6 }, { external_payer: "Club", amount: 200 }];
+  const fare = await run(wnd, "expenses_add", { trip, title: "Fare", amount: 306.6, subcategory: "flights", payers });
+  expect(fare.category).toBe("flights");
+  expect(fare.shares.map((s: any) => s.amount)).toEqual([53.3, 53.3]);
+  expect(await run(wnd, "balances", { trip })).toMatchObject({ payments: [{ from: mate, amount: 26.7 }] });
+  expect(await run(wnd, "spend_summary", { trip, by: "payer" })).toMatchObject({
+    paid_by_you: 80, paid_by_others: 226.6, trip_total: 306.6,
+    groups: [{ key: "Club", amount: 200 }, { key: "you", amount: 80 }, { key: "Maya", amount: 26.6 }],
+  });
+  expect((await run(wnd, "spend_summary", { trip, by: "person" })).groups.map((g: any) => g.amount)).toEqual([200, 53.3, 53.3]);
+  expect(await run(wnd, "expenses_list", { trip, payer: "Maya", external_payer: "club" })).toMatchObject([{ id: fare.id }]);
+  const update = { trip, expense: fare.id };
+  for (const change of [{ amount: 307 }, { payers: payers.slice(1) }, { payers: [...payers.slice(0, 2), { payer: "me", amount: 200 }] },
+    { split: "exact", with: ["Maya"], values: [306.6] }]) {
+    expect((await tool(wnd, "expenses_update", { ...update, ...change })).status).toBe(400);
+  }
+  const foreign = await seedProfile("outside_team");
+  const edit = (body: object) => call("PATCH", '/v1/trips/' + trip + '/expenses/' + fare.id, { token: wnd, body });
+  for (const body of [
+    { payers: [{ user_id: foreign, amount: 306.6 }] },
+    { paid_by: null, amount: 307 },
+    { paid_by: "" },
+    { split_with: [mate, mate.toUpperCase()] },
+    { split_with: [], splits: [{ user_id: mate, amount: 106.6 }] },
+    { paid_by: mate, splits: [{ user_id: mate, amount: 106.6 }] },
+  ]) {
+    expect((await edit(body)).status, JSON.stringify(body)).toBe(400);
+  }
+  // Older clients echo the two empty single-payer fields on edits.
+  expect(await json(await edit({ paid_by: null, external_payer: null, notes: "Receipt attached" })))
+    .toMatchObject({ payers: fare.payers, notes: "Receipt attached" });
+  expect(await json(await edit({ splits: [{ user_id: mate, amount: 106.6 }] }))).toMatchObject({ split_with: [mate] });
+  expect((await run(wnd, "balances", { trip })).payments).toMatchObject([{ from: mate, amount: 80 }]);
+  await run(wnd, "expenses_update", { ...update, notes: "Shared taxi", subcategory: "none" });
+  expect(await run(wnd, "expenses_show", update)).toMatchObject({ category: "transport", amount: 306.6, payers: [
+    { amount: 80 }, { amount: 26.6 }, { amount: 200 },
+  ] });
+  await run(wnd, "expenses_update", { ...update, split: "as_paid" });
+  await run(wnd, "expenses_update", { ...update, payers: [
+    { payer: "me", amount: 100 }, { payer: "Maya", amount: 6.6 }, { external_payer: "Club", amount: 200 },
+  ] });
+  expect((await run(wnd, "balances", { trip })).payments).toEqual([]);
+  expect(await run(wnd, "expenses_list", { trip })).toMatchObject([{ id: fare.id, split: "as_paid" }]);
+  await run(wnd, "expenses_update", { ...update, external_payer: "Club", external_payer_amount: 250, with: ["me"] });
+  expect(await run(wnd, "budget_show", { trip })).toMatchObject({ paid_by_you: 56.6, paid_by_others: 250, spent: 306.6 });
+  expect((await run(wnd, "balances", { trip })).payments).toEqual([]);
+  await run(wnd, "expenses_update", { ...update, external_payer_amount: 200 });
+  expect(await run(wnd, "expenses_show", update)).toMatchObject({
+    payers: [{ amount: 106.6 }, { external_payer: "Club", amount: 200 }], shares: [{ amount: 106.6 }],
+  });
+  expect(await json(await call("PATCH", `/v1/trips/${trip}/expenses/${fare.id}`, {
+    token: wnd, body: { external_payer_amount: 250 },
+  }))).toMatchObject({ payers: [{ amount: 56.6 }, { external_payer: "Club", amount: 250 }] });
+  await run(wnd, "expenses_update", { ...update, reimbursement: "reimbursed" });
+  expect(await run(wnd, "budget_show", { trip })).toMatchObject({ out_of_pocket: 0, reimbursed: 56.6 });
+});
+
+it("keeps one fare on both legs and one receipt on multiple expenses, even after unlinking or deleting one", async () => {
+  const wnd = await login("return_trip");
+  const { id: trip } = await createTrip("return_trip");
+  const base = `/v1/trips/${trip}`;
+  const outbound = await run(wnd, "reservations_add", { trip, title: "Outbound", cost: 300 });
+  const back = await run(wnd, "reservations_add", { trip, title: "Return", cost: 300, metadata: { seat: "3B", cabin: "main" }, important_note: "Board early" });
+  const fare = await run(wnd, "expenses_add", { trip, title: "Fare", amount: 306.6, reservation: outbound.id });
+  const bag = await run(wnd, "expenses_add", { trip, title: "Bag", amount: 25, reservation_ids: [outbound.id, back.id] });
+  const updated = await run(wnd, "reservations_update", { trip, reservation: back.id, expense_ids: [fare.id, bag.id],
+    metadata: { seat: null }, important_note: "" });
+  expect(updated.expense_ids.sort()).toEqual([fare.id, bag.id].sort());
+  expect(updated.metadata).toEqual({ cabin: "main" });
+  for (const reservation of [outbound.id, back.id]) {
+    const booking = await run(wnd, "reservations_show", { trip, reservation });
+    expect(booking.expense_ids).toHaveLength(2);
+    expect(booking.expenses).toContainEqual(expect.objectContaining({ id: fare.id, title: "Fare", amount: 306.6 }));
+  }
+  expect((await run(wnd, "expenses_show", { trip, expense: fare.id })).reservation_ids).toEqual([outbound.id, back.id]);
+  expect(await run(wnd, "budget_show", { trip })).toMatchObject({ spent: 331.6, trip_total: 331.6, unlinked_bookings: 0 });
+
+  const { attached: [file] } = await run(wnd, "receipts_add", { trip, expense_ids: [fare.id, bag.id],
+    files: [{ name: "both.pdf", content_base64: btoa("synthetic receipt") }] });
+  expect((await json(await call("GET", `${base}/attachments?expense_id=${bag.id}`, { token: wnd }))))
+    .toMatchObject([{ id: file.id, expense_ids: [fare.id, bag.id] }]);
+  await run(wnd, "files_update", { trip, file: file.id, expense_ids: [bag.id] });
+  await run(wnd, "receipts_add", { trip, expense: fare.id, files: [{ attachment_id: file.id }] });
+  expect((await run(wnd, "receipts_list", { trip }))).toMatchObject([{ id: file.id, expense_ids: [bag.id, fare.id] }]);
+  const other = await createTrip("return_trip");
+  const foreign = await run(wnd, "expenses_add", { trip: other.id, title: "Other", amount: 2 });
+  for (const path of [`attachments/${file.id}`, `reservations/${back.id}`]) {
+    expect((await call("PATCH", `${base}/${path}`, { token: wnd, body: { expense_ids: [fare.id, foreign.id] } })).status).toBe(400);
+  }
+  await run(wnd, "reservations_update", { trip, reservation: outbound.id, expense_ids: [] });
+  await call("DELETE", `${base}/expenses/${bag.id}`, { token: wnd });
+  expect(await run(wnd, "expenses_show", { trip, expense: fare.id })).toMatchObject({
+    reservation_id: back.id, reservation_ids: [back.id], receipts: [{ id: file.id, expense_ids: [fare.id] }],
+  });
+  expect((await run(wnd, "reservations_show", { trip, reservation: back.id })).expense_ids).toEqual([fare.id]);
+  expect((await run(wnd, "budget_show", { trip })).trip_total).toBe(606.6);
+});

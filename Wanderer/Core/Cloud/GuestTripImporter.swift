@@ -13,12 +13,23 @@ enum GuestTripImporter {
         var files = 0
     }
 
+    /// Check local files before creating anything in the account.
+    static func checkFiles(
+        for tripID: UUID,
+        local: WandererAPI = LocalTripServer.api(),
+        store: LocalTripStore = LocalTripServer.shared.store
+    ) async throws {
+        for file in try await local.attachments(tripID: tripID) {
+            guard await store.canReadFile(storagePath: file.storagePath) else { throw CocoaError(.fileReadNoSuchFile) }
+        }
+    }
+
     static func copy(
         localTripID: UUID,
         into tripID: UUID,
         from local: WandererAPI = LocalTripServer.api(),
         to cloud: WandererAPI,
-        payer: UUID?,
+        payer: UUID,
         localStore: LocalTripStore = LocalTripServer.shared.store
     ) async throws -> Summary {
         var summary = Summary()
@@ -82,19 +93,35 @@ enum GuestTripImporter {
 
         var expenseMap: [UUID: UUID] = [:]
         for expense in try await local.expenses(tripID: localTripID) {
-            expenseMap[expense.id] = try await cloud.addExpense(tripID: tripID, body: [
+            var body: [String: JSONValue] = [
                 "title": .string(expense.title),
                 "amount": .number(expense.amount),
                 "currency": .string(expense.currency),
                 "category": .string(expense.category.rawValue),
                 "paid_by": .optional(payer),
-                "split_with": .array(payer.map { [.string($0.uuidString)] } ?? []),
+                "split_with": .array(expense.splitWith.isEmpty ? [] : [.optional(payer)]),
                 "split_mode": .string(ExpenseSplitMode.equal.rawValue),
                 "spent_at": .string(expense.spentAt),
                 "notes": .optional(expense.notes),
                 "place_id": .optional(expense.placeId.flatMap { placeMap[$0] }),
                 "splits": .array([])
-            ]).id
+            ]
+            if let payments = expense.payers {
+                let mapped = payments.map { payment in
+                    var mapped = payment
+                    if mapped.userId != nil { mapped.userId = payer }
+                    return mapped
+                }
+                mapped.writePayments(to: &body)
+            } else if let outside = expense.externalPayer {
+                body["paid_by"] = .null
+                body["external_payer"] = .string(outside)
+            }
+            if let ids = expense.reservationIds {
+                body["reservation_ids"] = .array(ids.compactMap { reservationMap[$0] }.map { .optional($0) })
+            }
+            if let subcategory = expense.subcategory { body["subcategory"] = .string(subcategory) }
+            expenseMap[expense.id] = try await cloud.addExpense(tripID: tripID, body: body).id
             summary.expenses += 1
         }
 
@@ -106,17 +133,21 @@ enum GuestTripImporter {
             summary.checklist += 1
         }
         // Files: read the stored bytes on the device and upload them.
-        for file in (try? await local.attachments(tripID: localTripID)) ?? [] {
-            guard let data = await localStore.fileData(storagePath: file.storagePath) else { continue }
-            _ = try await cloud.uploadAttachment(
+        for file in try await local.attachments(tripID: localTripID) {
+            guard let data = await localStore.fileData(storagePath: file.storagePath) else { throw CocoaError(.fileReadNoSuchFile) }
+            let ids = file.linkedExpenseIds.compactMap { expenseMap[$0] }
+            let uploaded = try await cloud.uploadAttachment(
                 tripID: tripID,
                 data: data,
                 fileName: file.name,
                 mimeType: file.mimeType ?? "application/octet-stream",
                 reservationID: file.reservationId.flatMap { reservationMap[$0] },
-                expenseID: file.expenseId.flatMap { expenseMap[$0] },
+                expenseID: ids.first,
                 kind: file.kindRaw == nil ? nil : file.kind
             )
+            if ids.count > 1 {
+                _ = try await cloud.updateAttachment(tripID: tripID, attachmentID: uploaded.id, body: AttachmentRecord.expenseLinks(ids))
+            }
             summary.files += 1
         }
         return summary

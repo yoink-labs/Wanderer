@@ -1,5 +1,6 @@
+import { expenseIds } from "../../../worker/shared/tripCosts";
 import { PreviewButton } from "./FilePreview";
-import { FileText, Image as ImageIcon, LoaderCircle, Paperclip, Trash2 } from "lucide-react";
+import { FileText, Image as ImageIcon, LoaderCircle, Paperclip, Trash2, Unlink } from "lucide-react";
 import { useRef, useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
@@ -86,11 +87,13 @@ export function FileRows({
   files,
   emptyLabel,
   showKind = true,
+  links,
 }: {
   store: TripStore;
   files: Attachment[];
   emptyLabel: string;
   showKind?: boolean;
+  links: AttachmentLinks;
 }) {
   const { toast } = useToast();
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -98,11 +101,24 @@ export function FileRows({
 
   if (!files.length) return <p className="quiet-note">{emptyLabel}</p>;
 
+  function shared(file: Attachment) {
+    const count = expenseIds(file).length + Number(!!file.reservation_id) + Number(!!file.place_id);
+    return count > 1;
+  }
+
   async function remove(file: Attachment) {
     setBusyId(file.id);
     try {
-      await store.deleteFile(file.id);
-      toast("File removed", "success");
+      if (links.expense_id && shared(file)) {
+        await store.updateFile(file.id, { expense_ids: expenseIds(file).filter(id => id !== links.expense_id) });
+        toast("Receipt unlinked from this expense", "success");
+      } else if (links.reservation_id && shared(file)) {
+        await store.updateFile(file.id, { reservation_id: null });
+        toast("File unlinked from this booking", "success");
+      } else {
+        await store.deleteFile(file.id);
+        toast("File removed", "success");
+      }
       setConfirmId(null);
     } catch (caught) {
       toast(caught instanceof Error ? caught.message : "Couldn't remove this file.", "error");
@@ -129,7 +145,7 @@ export function FileRows({
           {confirmId === file.id ? (
             <span className="file-row__confirm">
               <button type="button" className="text-link danger-link" onClick={() => void remove(file)} disabled={busyId === file.id}>
-                {busyId === file.id ? "Removing…" : "Remove"}
+                {busyId === file.id ? "Saving…" : shared(file) ? "Unlink" : "Remove"}
               </button>
               <button type="button" className="text-link muted-link" onClick={() => setConfirmId(null)} disabled={busyId === file.id}>
                 Keep
@@ -143,10 +159,10 @@ export function FileRows({
                 className="icon-button icon-button--quiet is-danger"
                 onClick={() => setConfirmId(file.id)}
                 disabled={!store.canWrite}
-                aria-label={`Remove ${file.name}`}
-                title="Remove"
+                aria-label={`${shared(file) ? "Unlink" : "Remove"} ${file.name}`}
+                title={shared(file) ? "Unlink here and keep the file on the trip" : "Remove"}
               >
-                <Trash2 size={15} />
+                {shared(file) ? <Unlink size={15} /> : <Trash2 size={15} />}
               </button>
             </span>
           )}
@@ -197,6 +213,23 @@ export function LinkedFilesDialog({
   const { toast } = useToast();
   const [uploading, setUploading] = useState(false);
 
+  const candidates = links.expense_id ? store.files.filter(file =>
+    (file.kind === "receipt" || expenseIds(file).length) && !expenseIds(file).includes(links.expense_id!)) : [];
+
+  async function attachExisting(id: string) {
+    const file = candidates.find(item => item.id === id);
+    if (!file || !links.expense_id) return;
+    setUploading(true);
+    try {
+      await store.updateFile(id, { expense_ids: [...expenseIds(file), links.expense_id] });
+      toast("Receipt attached", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Couldn’t attach receipt.", "error");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function add(picked: File[]) {
     setUploading(true);
     try {
@@ -223,7 +256,14 @@ export function LinkedFilesDialog({
         </>
       }
     >
-      <FileRows store={store} files={files} emptyLabel={emptyLabel} showKind={links.kind !== "receipt"} />
+      {store.canWrite && candidates.length > 0 && <label className="field">
+        <span className="field__label">Use an existing receipt</span>
+        <select value="" disabled={uploading} onChange={event => void attachExisting(event.target.value)}>
+          <option value="" disabled>Choose a receipt…</option>
+          {candidates.map(file => <option value={file.id} key={file.id}>{file.name}</option>)}
+        </select>
+      </label>}
+      <FileRows store={store} links={links} files={files} emptyLabel={emptyLabel} showKind={links.kind !== "receipt"} />
       <p className="field__hint file-hint">Images, PDFs and booking emails up to 10 MB. Everyone on the trip can open them.</p>
     </Dialog>
   );

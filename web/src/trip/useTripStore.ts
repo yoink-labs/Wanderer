@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "../auth/session";
 import { isoFromZoned, isValidTimezone } from "../lib/dates";
 import {
+  deleteGuestReservation,
   deleteGuestTrip,
   guestBundle,
   isGuestTripId,
@@ -736,10 +737,7 @@ export function useTripStore(tripId: string): TripStore {
     async (reservation: Reservation, mode: "shared" | "personal" = "shared") => {
       ensureWritable();
       if (isGuest) {
-        guestMutate((local) => {
-          local.reservations = local.reservations.filter((item) => item.id !== reservation.id);
-          for (const e of local.expenses) if (e.reservation_id === reservation.id) e.reservation_id = null;
-        });
+        guestMutate(local => deleteGuestReservation(local, reservation.id));
         return;
       }
       if (mode === "personal" || reservation._private) {

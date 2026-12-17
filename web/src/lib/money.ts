@@ -1,5 +1,5 @@
 import type { Expense, ExpenseSplit, Member, Settlement } from "../types";
-import { participantsFor } from "../../../worker/shared/tripCosts";
+import { covered, equalShares, memberAmount, participantsFor, payersFor } from "../../../worker/shared/tripCosts";
 import { summaryName } from "./format";
 
 export interface DirectedDebt {
@@ -18,38 +18,32 @@ export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-export function equalShares(amount: number, userIds: string[]): Array<{ user_id: string; amount: number }> {
-  userIds = [...new Set(userIds.filter(id => typeof id === "string" && id.length > 0))];
-  if (!userIds.length) return [];
-  const totalCents = Math.round(amount * 100);
-  const base = Math.floor(totalCents / userIds.length);
-  const remainder = totalCents - base * userIds.length;
-  return userIds.map((user_id, index) => ({
-    user_id,
-    amount: (base + (index < remainder ? 1 : 0)) / 100,
-  }));
-}
+export { equalShares };
 
 export function sharesForExpense(expense: Expense, splits: ExpenseSplit[]): Array<{ user_id: string; amount: number }> {
-  if (expense.external_payer || (expense.reimbursement && expense.reimbursement !== "none")) return [];
+  if (covered(expense)) return [];
   const stored = splits.filter((split) => split.expense_id === expense.id);
   if (stored.length && stored.some((split) => split.amount > 0)) {
     return stored.map((split) => ({ user_id: split.user_id, amount: split.amount }));
   }
-  if (!expense.split_with?.length) return equalShares(expense.amount, participantsFor(expense));
+  const amount = memberAmount(expense);
+  if (!expense.split_with?.length && expense.payers) {
+    return payersFor(expense).flatMap(p => p.user_id ? [{ user_id: p.user_id, amount: p.amount }] : []);
+  }
+  if (!expense.split_with?.length) return equalShares(amount, participantsFor(expense));
   if (expense.split_mode === "equal" || expense.split_mode === "exact") {
-    return equalShares(expense.amount, expense.split_with);
+    return equalShares(amount, expense.split_with);
   }
   if (expense.split_mode === "percent" && stored.length) {
-    return stored.map((split) => ({ user_id: split.user_id, amount: roundMoney(expense.amount * (split.amount / 100)) }));
+    return stored.map((split) => ({ user_id: split.user_id, amount: roundMoney(amount * (split.amount / 100)) }));
   }
   if (expense.split_mode === "shares" && stored.length) {
     const totalWeight = stored.reduce((sum, split) => sum + (split.weight ?? 0), 0);
     if (totalWeight > 0) {
-      return stored.map((split) => ({ user_id: split.user_id, amount: roundMoney((expense.amount * (split.weight ?? 0)) / totalWeight) }));
+      return stored.map((split) => ({ user_id: split.user_id, amount: roundMoney((amount * (split.weight ?? 0)) / totalWeight) }));
     }
   }
-  return equalShares(expense.amount, expense.split_with);
+  return equalShares(amount, expense.split_with);
 }
 
 export function formerMemberName(id: string) {
@@ -66,9 +60,9 @@ export function memberNets(
   for (const member of members) net.set(member.user_id, 0);
 
   for (const expense of expenses) {
-    if (expense.external_payer || (expense.reimbursement && expense.reimbursement !== "none")) continue;
-    if (expense.paid_by) {
-      net.set(expense.paid_by, (net.get(expense.paid_by) ?? 0) + expense.amount);
+    if (covered(expense)) continue;
+    for (const p of payersFor(expense)) {
+      if (p.user_id) net.set(p.user_id, (net.get(p.user_id) ?? 0) + p.amount);
     }
     for (const share of sharesForExpense(expense, splits)) {
       net.set(share.user_id, (net.get(share.user_id) ?? 0) - share.amount);

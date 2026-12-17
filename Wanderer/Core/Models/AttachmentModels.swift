@@ -11,9 +11,9 @@ struct AttachmentRecord: Codable, Identifiable, Hashable {
     var storagePath: String
     var mimeType: String?
     var sizeBytes: Int?
-    /// Newer servers link a file to an expense (a receipt) and say what kind
-    /// of file it is. All three are optional so older responses still decode.
+    /// Older servers only return the first linked expense.
     var expenseId: UUID?
+    var expenseIds: [UUID]?
     var kindRaw: String?
     var note: String?
 
@@ -27,8 +27,16 @@ struct AttachmentRecord: Codable, Identifiable, Hashable {
         case mimeType = "mime_type"
         case sizeBytes = "size_bytes"
         case expenseId = "expense_id"
+        case expenseIds = "expense_ids"
         case kindRaw = "kind"
         case note
+    }
+
+    var linkedExpenseIds: [UUID] { expenseIds ?? expenseId.map { [$0] } ?? [] }
+
+    static func expenseLinks(_ ids: [UUID]) -> [String: JSONValue] {
+        if ids.count <= 1 { return ["expense_id": .optional(ids.first)] }
+        return ["expense_ids": .array(ids.map { .string($0.uuidString.lowercased()) })]
     }
 
     /// Unknown or missing kinds read as a plain document.

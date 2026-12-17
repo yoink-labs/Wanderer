@@ -332,54 +332,6 @@ enum ExpenseCategory: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct ExpenseRecord: Codable, Identifiable, Hashable {
-    let id: UUID
-    let tripId: UUID
-    var title: String
-    var amount: Double
-    var currency: String
-    var category: ExpenseCategory
-    var paidBy: UUID?
-    var splitWith: [UUID]
-    var splitMode: ExpenseSplitMode
-    var spentAt: String
-    var notes: String?
-    var placeId: UUID?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case tripId = "trip_id"
-        case title
-        case amount
-        case currency
-        case category
-        case paidBy = "paid_by"
-        case splitWith = "split_with"
-        case splitMode = "split_mode"
-        case spentAt = "spent_at"
-        case notes
-        case placeId = "place_id"
-    }
-}
-
-struct ExpenseSplitRecord: Codable, Identifiable, Hashable {
-    let id: UUID
-    let tripId: UUID
-    let expenseId: UUID
-    let userId: UUID
-    var amount: Double
-    var weight: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case tripId = "trip_id"
-        case expenseId = "expense_id"
-        case userId = "user_id"
-        case amount
-        case weight
-    }
-}
-
 struct SettlementRecord: Codable, Identifiable, Hashable {
     let id: UUID
     let tripId: UUID

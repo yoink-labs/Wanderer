@@ -231,16 +231,25 @@ struct ReservationsView: View {
     private func row(for reservation: ReservationRecord) -> some View {
         let canAttach = store.canAttachFiles(to: reservation)
         let fileCount = canAttach ? store.files(for: reservation).count : 0
-        return BookingTicket(
-            reservation: reservation,
-            timeZone: tripTimeZone,
-            currency: defaultCurrency,
-            flightStatus: store.flightStatus(for: reservation.id),
-            isPrivate: store.isPrivate(reservation),
-            fileCount: fileCount
-        )
-        .accessibilityLabel(accessibilityLabel(for: reservation))
-        .opensBookingFiles(enabled: canAttach, count: fileCount) { filesFor = reservation }
+        let expenses = store.expenses.filter { $0.reservationIds?.contains(reservation.id) == true }
+        return VStack(alignment: .leading, spacing: 6) {
+            BookingTicket(
+                reservation: reservation,
+                timeZone: tripTimeZone,
+                currency: defaultCurrency,
+                flightStatus: store.flightStatus(for: reservation.id),
+                isPrivate: store.isPrivate(reservation),
+                fileCount: fileCount
+            )
+            .accessibilityLabel(accessibilityLabel(for: reservation))
+            .opensBookingFiles(enabled: canAttach, count: fileCount) { filesFor = reservation }
+            ForEach(expenses) { expense in
+                Label("\(expense.title) · \(TripToolsFormat.money(expense.amount, code: expense.currency))", systemImage: "creditcard")
+                    .font(.ligga(.caption, weight: .medium))
+                    .foregroundStyle(WandererTheme.muted)
+                    .padding(.horizontal, 12)
+            }
+        }
         .tripToolListRow()
     }
 

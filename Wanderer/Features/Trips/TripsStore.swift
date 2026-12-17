@@ -28,7 +28,8 @@ final class TripsStore: ObservableObject {
         }
     }
 
-    func create(_ draft: NewTripDraft) async {
+    @discardableResult
+    func create(_ draft: NewTripDraft) async -> TripRecord? {
         errorMessage = nil
         isLoading = true
         defer { isLoading = false }
@@ -37,8 +38,10 @@ final class TripsStore: ObservableObject {
             let record = try await backing.create(draft)
             trips.insert(record, at: 0)
             NotificationCenter.default.post(name: .tripsChanged, object: nil)
+            return record
         } catch {
             errorMessage = "Couldn't create the trip: \(error.localizedDescription)"
+            return nil
         }
     }
 

@@ -16,6 +16,7 @@ export interface TripFiles {
   uploadFile: (file: File, links?: AttachmentLinks, options?: { reload?: boolean }) => Promise<Attachment>;
   updateFile: (id: string, patch: AttachmentPatch) => Promise<void>;
   deleteFile: (id: string) => Promise<void>;
+  fileUrl: (id: string) => Promise<string>;
   readFile: (id: string, signal: AbortSignal) => Promise<Blob>;
   reloadFiles: () => Promise<void>;
 }
@@ -87,18 +88,22 @@ export function useTripFiles({
     [afterMutation, api, ensureWritable, requireFiles, tripId],
   );
 
-  const readFile = useCallback(async (id: string, signal: AbortSignal) => {
+  const fileUrl = useCallback(async (id: string) => {
     requireFiles();
-    const { url } = await api.attachmentUrl(tripId, id);
+    return (await api.attachmentUrl(tripId, id)).url;
+  }, [api, requireFiles, tripId]);
+
+  const readFile = useCallback(async (id: string, signal: AbortSignal) => {
+    const url = await fileUrl(id);
     const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
     if (!response.ok) throw new Error("Couldn't read this file.");
     return response.blob();
-  }, [api, requireFiles, tripId]);
+  }, [fileUrl]);
 
   const reloadFiles = useCallback(async () => {
     if (isGuest) return;
     await afterMutation();
   }, [afterMutation, isGuest]);
 
-  return { filesAvailable, files, uploadFile, updateFile, deleteFile, readFile, reloadFiles };
+  return { filesAvailable, files, uploadFile, updateFile, deleteFile, fileUrl, readFile, reloadFiles };
 }

@@ -289,14 +289,14 @@ struct TripAttachmentsView: View {
         .sensoryFeedback(.selection, trigger: kindFilter)
     }
 
-    /// What the file belongs to: a booking, an expense and/or a place.
+    /// What the file belongs to: a booking, expenses and/or a place.
     private func linkedLabel(for attachment: AttachmentRecord) -> (text: String, icon: String)? {
         var links: [(text: String, icon: String)] = []
         if let id = attachment.reservationId {
             let reservation = detailStore.reservations.first { $0.id == id }
             links.append((reservation?.title ?? "A booking", reservation?.type.icon ?? "ticket"))
         }
-        if let id = attachment.expenseId {
+        for id in attachment.linkedExpenseIds {
             let expense = detailStore.expenses.first { $0.id == id }
             links.append((expense?.title ?? "An expense", "creditcard"))
         }
@@ -319,14 +319,14 @@ struct TripAttachmentsView: View {
         return parts.joined(separator: ", ")
     }
 
-    /// Link to a booking and/or an expense. Each choice sends only the field
+    /// Link to a booking and/or expenses. Each choice sends only the field
     /// it changes, so a link made elsewhere (the CLI, the web) survives.
     private func linkMenu(for attachment: AttachmentRecord) -> some View {
         let reservation = attachment.reservationId.flatMap { id in detailStore.reservations.first { $0.id == id } }
-        let expense = attachment.expenseId.flatMap { id in detailStore.expenses.first { $0.id == id } }
+        let expenseIds = attachment.linkedExpenseIds
         let place = attachment.placeId.flatMap { id in detailStore.places.first { $0.id == id } }
         return Menu {
-            if attachment.reservationId != nil || attachment.expenseId != nil || attachment.placeId != nil {
+            if attachment.reservationId != nil || !expenseIds.isEmpty || attachment.placeId != nil {
                 Section {
                     if attachment.reservationId != nil {
                         Button {
@@ -335,9 +335,10 @@ struct TripAttachmentsView: View {
                             Label("Unlink from \(reservation?.title ?? "booking")", systemImage: "link.badge.minus")
                         }
                     }
-                    if attachment.expenseId != nil {
+                    ForEach(expenseIds, id: \.self) { id in
+                        let expense = detailStore.expenses.first { $0.id == id }
                         Button {
-                            relink(attachment, ["expense_id": .null])
+                            relink(attachment, AttachmentRecord.expenseLinks(expenseIds.filter { $0 != id }))
                         } label: {
                             Label("Unlink from \(expense?.title ?? "expense")", systemImage: "link.badge.minus")
                         }
@@ -367,15 +368,15 @@ struct TripAttachmentsView: View {
                 Section("Expenses") {
                     ForEach(detailStore.expenses) { expense in
                         Button {
-                            var body: [String: JSONValue] = ["expense_id": .string(expense.id.uuidString.lowercased())]
+                            var body = AttachmentRecord.expenseLinks(expenseIds + [expense.id])
                             // A file moved onto an expense is a receipt unless
                             // it was filed as something more specific.
                             if attachment.kind == .document { body["kind"] = .string(AttachmentKind.receipt.rawValue) }
                             relink(attachment, body)
                         } label: {
-                            Label(expense.title, systemImage: attachment.expenseId == expense.id ? "checkmark" : expense.category.icon)
+                            Label(expense.title, systemImage: expenseIds.contains(expense.id) ? "checkmark" : expense.category.icon)
                         }
-                        .disabled(attachment.expenseId == expense.id)
+                        .disabled(expenseIds.contains(expense.id))
                     }
                 }
             }

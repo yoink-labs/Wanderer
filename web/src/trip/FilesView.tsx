@@ -1,3 +1,5 @@
+import { expenseIds } from "../../../worker/shared/tripCosts";
+import { LinkPicker } from "./LinkPicker";
 import { PreviewButton } from "./FilePreview";
 import { FileText, FolderOpen, Image as ImageIcon, Link2, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -202,7 +204,8 @@ function useLinkLabels(store: TripStore) {
     return (file: Attachment): string[] => {
       const labels: string[] = [];
       if (file.reservation_id) labels.push(`Booking: ${reservations.get(file.reservation_id) ?? "removed booking"}`);
-      if (file.expense_id) labels.push(`Expense: ${expenses.get(file.expense_id) ?? "removed expense"}`);
+      const linked = expenseIds(file).map(id => expenses.get(id) ?? "removed expense");
+      if (linked.length) labels.push(`${linked.length === 1 ? "Expense" : "Expenses"}: ${linked.join(", ")}`);
       if (file.place_id) labels.push(`Place: ${places.get(file.place_id) ?? "removed place"}`);
       return labels;
     };
@@ -215,7 +218,7 @@ function FileEditDialog({ file, onClose, store }: { file: Attachment | null; onC
   const [name, setName] = useState("");
   const [kind, setKind] = useState<AttachmentKind>("document");
   const [reservationId, setReservationId] = useState("");
-  const [expenseId, setExpenseId] = useState("");
+  const [selectedExpenses, setSelectedExpenses] = useState<string[]>([]);
   const [placeId, setPlaceId] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -227,7 +230,7 @@ function FileEditDialog({ file, onClose, store }: { file: Attachment | null; onC
     setName(file.name);
     setKind(ATTACHMENT_KINDS.includes(file.kind as AttachmentKind) ? (file.kind as AttachmentKind) : "document");
     setReservationId(file.reservation_id ?? "");
-    setExpenseId(file.expense_id ?? "");
+    setSelectedExpenses(expenseIds(file));
     setPlaceId(file.place_id ?? "");
     setNote(file.note ?? "");
     setError(null);
@@ -247,7 +250,7 @@ function FileEditDialog({ file, onClose, store }: { file: Attachment | null; onC
     if (name.trim() !== file.name) patch.name = name.trim();
     if (kind !== (file.kind ?? "document")) patch.kind = kind;
     if ((reservationId || null) !== (file.reservation_id ?? null)) patch.reservation_id = reservationId || null;
-    if ((expenseId || null) !== (file.expense_id ?? null)) patch.expense_id = expenseId || null;
+    if (selectedExpenses.join() !== expenseIds(file).join()) patch.expense_ids = selectedExpenses;
     if ((placeId || null) !== (file.place_id ?? null)) patch.place_id = placeId || null;
     if ((note.trim() || null) !== (file.note ?? null)) patch.note = note.trim() || null;
     if (!Object.keys(patch).length) {
@@ -304,15 +307,8 @@ function FileEditDialog({ file, onClose, store }: { file: Attachment | null; onC
             {reservations.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
           </select>
         </label>
-        <label className="field">
-          <span className="field__label">Expense</span>
-          <select value={expenseId} onChange={(event) => setExpenseId(event.target.value)}>
-            <option value="">Not linked</option>
-            {expenses.map((item) => (
-              <option value={item.id} key={item.id}>{item.title} · {money(item.amount, item.currency || currency)}</option>
-            ))}
-          </select>
-        </label>
+        <LinkPicker label="Expenses" ids={selectedExpenses} onChange={setSelectedExpenses}
+          options={expenses.map(item => ({ id: item.id, label: `${item.title} · ${money(item.amount, item.currency || currency)}` }))} />
         <label className="field">
           <span className="field__label">Place</span>
           <select value={placeId} onChange={(event) => setPlaceId(event.target.value)}>

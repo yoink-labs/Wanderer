@@ -13,7 +13,8 @@ struct ExpensesView: View {
     @State private var showAdd = false
     @State private var showBudget = false
     @State private var settlePrefill: SettlePrefill?
-    @State private var convertedTotal: Double?
+    @State private var rates: [String: Double] = [:]
+    @State private var ratesCurrency = ""
     /// Money rows confirm before deleting: there is no undo for an expense.
     @State private var expensePendingDelete: ExpenseRecord?
     /// The expense whose receipts are open.
@@ -29,7 +30,7 @@ struct ExpensesView: View {
             totalCard
                 .tripToolListRow()
 
-            if store.memberBalances.count > 1 {
+            if store.memberBalances(in: currencyCode).count > 1 {
                 balancesCard
                     .tripToolListRow()
             }
@@ -46,15 +47,17 @@ struct ExpensesView: View {
                 .tripToolListRow()
                 .accessibilityIdentifier("expenses-empty-add")
             } else {
-                SpendByDayChart(
-                    series: DailySpend.series(expenses: store.expenses, days: store.days),
-                    dailyBudget: budget > 0 && !store.days.isEmpty ? budget / Double(store.days.count) : nil,
-                    currency: currencyCode
-                )
-                .tripToolListRow()
-
-                breakdownCard
+                if !pricedExpenses.isEmpty {
+                    SpendByDayChart(
+                        series: DailySpend.series(expenses: pricedExpenses, days: store.days),
+                        dailyBudget: budget > 0 && !store.days.isEmpty ? budget / Double(store.days.count) : nil,
+                        currency: currencyCode
+                    )
                     .tripToolListRow()
+
+                    breakdownCard
+                        .tripToolListRow()
+                }
 
                 TripToolGroupLabel(title: "Expenses", trailing: "\(store.expenses.count)")
                     .tripToolListRow()
@@ -116,12 +119,12 @@ struct ExpensesView: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showAdd) {
-            AddExpenseSheet(store: store)
+            AddExpenseSheet(store: store, preferredCurrency: currencyCode)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $settlePrefill) { prefill in
-            SettleUpSheet(store: store, prefill: prefill)
+            SettleUpSheet(store: store, prefill: prefill, currency: currencyCode)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -130,43 +133,52 @@ struct ExpensesView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
         }
-        .task(id: conversionKey) {
-            await convertTotal()
+        .task(id: [currencyCode] + foreignCurrencies.sorted()) {
+            await loadRates()
         }
     }
 
     // MARK: - Derived data
 
     private var currencyCode: String {
-        tripCurrency.tripToolsTrimmed.isEmpty ? "USD" : tripCurrency.tripToolsTrimmed.uppercased()
+        (store.trip.currency?.tripToolsNilIfEmpty ?? tripCurrency.tripToolsNilIfEmpty ?? "USD").uppercased()
     }
 
-    /// Spend in the trip currency: the converted total when foreign
-    /// expenses could be converted, otherwise the logged sum.
-    private var spent: Double {
-        convertedTotal ?? store.totalExpenses
+    /// Use the same amounts for the budget, daily chart and category totals.
+    /// The original expense rows and settlement amounts stay in their own currency.
+    private var pricedExpenses: [ExpenseRecord] {
+        store.expenses.compactMap { expense in
+            let code = currencyCode(for: expense).uppercased()
+            guard code != currencyCode else { return expense }
+            guard ratesCurrency == currencyCode, let rate = rates[code] else { return nil }
+            var priced = expense
+            priced.amount *= rate
+            priced.currency = currencyCode
+            return priced
+        }
     }
 
-    private var hasMixedCurrencies: Bool {
-        Set(store.expenses.map { currencyCode(for: $0).uppercased() }).count > 1
-    }
+    private var spent: Double { pricedExpenses.reduce(0) { $0 + $1.amount } }
 
     private var slices: [CategorySlice] {
-        store.expensesByCategory.map { CategorySlice(category: $0.0, amount: $0.1) }
+        let expenses = pricedExpenses
+        return ExpenseCategory.allCases.compactMap { category in
+            let total = expenses.filter { $0.category == category }.reduce(0) { $0 + $1.amount }
+            return total > 0 ? CategorySlice(category: category, amount: total) : nil
+        }
     }
 
     private var suggestions: [SuggestedPayment] {
-        SettleSuggestions.payments(from: store.memberBalances)
+        SettleSuggestions.payments(from: store.memberBalances(in: currencyCode))
     }
 
-    private var conversionKey: String {
-        let items = store.expenses.map { "\($0.id.uuidString)-\($0.currency)" }.joined(separator: ",")
-        return "\(tripCurrency)|\(items)"
+    private var foreignCurrencies: Set<String> {
+        Set(store.expenses.map { currencyCode(for: $0).uppercased() }).subtracting([currencyCode])
     }
 
     private func fraction(for slice: CategorySlice) -> Double {
-        guard store.totalExpenses > 0 else { return 0 }
-        return slice.amount / store.totalExpenses
+        let total = spent
+        return total > 0 ? slice.amount / total : 0
     }
 
     private func tint(for category: ExpenseCategory) -> Color {
@@ -261,11 +273,12 @@ struct ExpensesView: View {
 
     private var totalCaption: String {
         let count = "\(store.expenses.count) \(store.expenses.count == 1 ? "expense" : "expenses")"
-        if convertedTotal != nil {
-            return "\(count), converted to \(currencyCode)"
+        let missing = store.expenses.count - pricedExpenses.count
+        if missing > 0 {
+            return "\(count) · \(missing) excluded until exchange rates are available"
         }
-        if hasMixedCurrencies {
-            return "\(count), mixed currencies, not converted"
+        if !foreignCurrencies.isEmpty {
+            return "\(count), converted to \(currencyCode)"
         }
         return "\(count) in \(currencyCode)"
     }
@@ -354,8 +367,15 @@ struct ExpensesView: View {
                 .accessibilityIdentifier("expenses-settle-up")
             }
 
+            if store.expenses.contains(where: { $0.currency.uppercased() != currencyCode })
+                || store.settlements.contains(where: { $0.currency.uppercased() != currencyCode }) {
+                Text("Balances include only expenses and settlements in \(currencyCode).")
+                    .font(.ligga(.caption))
+                    .foregroundStyle(WandererTheme.muted)
+            }
+
             VStack(spacing: 0) {
-                ForEach(Array(store.memberBalances.enumerated()), id: \.element.id) { index, balance in
+                ForEach(Array(store.memberBalances(in: currencyCode).enumerated()), id: \.element.id) { index, balance in
                     if index > 0 {
                         Divider().overlay(WandererTheme.line)
                     }
@@ -585,9 +605,19 @@ struct ExpensesView: View {
     }
 
     private func rowSubtitle(for expense: ExpenseRecord) -> String {
-        var parts = [expense.category.title, dateLabel(for: expense)]
-        if expense.paidBy != nil {
+        var parts = [expense.subcategory == "flights" ? "Flights" : expense.category.title, dateLabel(for: expense)]
+        if let payers = expense.payers {
+            parts += payers.map { payer in
+                let label = payer.externalPayer ?? name(payer.userId)
+                return "\(label) \(TripToolsFormat.money(payer.amount, code: currencyCode(for: expense)))"
+            }
+        } else if let outside = expense.externalPayer {
+            parts.append("paid by \(outside)")
+        } else if expense.paidBy != nil {
             parts.append("paid by \(name(expense.paidBy))")
+        }
+        if let ids = expense.reservationIds {
+            parts += store.reservations.filter { ids.contains($0.id) }.map(\.title)
         }
         switch expense.splitMode {
         case .equal: break
@@ -600,47 +630,16 @@ struct ExpensesView: View {
 
     // MARK: - Currency conversion
 
-    /// Best-effort conversion of foreign-currency expenses into the trip
-    /// currency. Failures are silent so the screen never blocks on rates.
-    private func convertTotal() async {
-        let target = tripCurrency.tripToolsTrimmed.uppercased()
-        guard !store.expenses.isEmpty else {
-            convertedTotal = nil
-            return
+    private func loadRates() async {
+        let target = currencyCode
+        var fetched: [String: Double] = [:]
+        for code in foreignCurrencies {
+            guard !Task.isCancelled else { return }
+            fetched[code] = try? await CurrencyService.rate(from: code, to: target)
         }
-
-        let groups = Dictionary(grouping: store.expenses) { expense -> String in
-            let code = expense.currency.tripToolsTrimmed.uppercased()
-            return code.isEmpty ? target : code
-        }
-
-        var converted = 0.0
-        var convertedAny = false
-        var failed = false
-
-        for (code, items) in groups {
-            let sum = items.reduce(0) { $0 + $1.amount }
-            if code == target {
-                converted += sum
-                continue
-            }
-            do {
-                if let rate = try await CurrencyService.rate(from: code, to: target) {
-                    converted += sum * rate
-                    convertedAny = true
-                } else {
-                    failed = true
-                }
-            } catch {
-                failed = true
-            }
-        }
-
-        if failed || !convertedAny {
-            convertedTotal = nil
-        } else {
-            convertedTotal = converted
-        }
+        guard !Task.isCancelled else { return }
+        ratesCurrency = target
+        rates = fetched
     }
 }
 
@@ -839,7 +838,7 @@ enum SettleSuggestions {
 private struct AddExpenseSheet: View {
     @ObservedObject var store: TripDetailStore
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("wanderer.currency") private var preferredCurrency = "USD"
+    let preferredCurrency: String
 
     @State private var title = ""
     @State private var amountText = ""
@@ -848,7 +847,10 @@ private struct AddExpenseSheet: View {
     @State private var spentAt = Date()
     @State private var notes = ""
 
-    @State private var paidBy: UUID?
+    @State private var payers = [PayerDraft()]
+    @State private var asPaid = false
+    @State private var bookings: [UUID] = []
+    @State private var flights = false
     @State private var splitMode: ExpenseSplitMode = .equal
     @State private var selectedMembers: Set<UUID> = []
     @State private var splitInputs: [UUID: String] = [:]
@@ -865,6 +867,40 @@ private struct AddExpenseSheet: View {
         max(0, TripToolsParse.decimal(amountText) ?? 0)
     }
 
+    private var payments: [ExpensePayer] {
+        let amounts = payers.map { TripToolsParse.decimal($0.amount) ?? 0 }
+        let remainder = ((amount - amounts.dropFirst().reduce(0, +)) * 100).rounded() / 100
+        return payers.enumerated().map { index, row in
+            ExpensePayer(userId: row.member, externalPayer: row.member == nil ? row.name.tripToolsNilIfEmpty : nil,
+                         amount: index == 0 ? remainder : amounts[index])
+        }
+    }
+
+    private var memberTotal: Double {
+        max(0, (payments.filter { $0.userId != nil }.reduce(0) { $0 + $1.amount } * 100).rounded() / 100)
+    }
+
+    private var outsideOnly: Bool { payers.allSatisfy { $0.member == nil } }
+    private var noSplit: Bool { outsideOnly || asPaid }
+
+    private var paymentError: String? {
+        guard amount > 0 else { return nil }
+        guard amount.isFinite, amount <= 100_000_000, (amount * 100).rounded() / 100 == amount else {
+            return "Enter a total with up to two decimal places."
+        }
+        var seen = Set<String>()
+        for payment in payments {
+            guard payment.amount > 0, (payment.amount * 100).rounded() / 100 == payment.amount else {
+                return "Each payer needs a positive amount with up to two decimal places."
+            }
+            guard let key = payment.userId?.uuidString ?? payment.externalPayer?.lowercased(), key.count <= 100 else {
+                return "Enter a name of up to 100 characters for each outside payer."
+            }
+            guard seen.insert(key).inserted else { return "Combine payments from the same payer." }
+        }
+        return nil
+    }
+
     private var orderedParticipants: [UUID] {
         store.members.map(\.userId).filter { selectedMembers.contains($0) }
     }
@@ -878,7 +914,7 @@ private struct AddExpenseSheet: View {
     private var hasInvalidInput: Bool {
         orderedParticipants.contains { id in
             guard let value = inputValue(id) else { return true }
-            return value < 0
+            return value < 0 || !value.isFinite || (splitMode == .exact && (value * 100).rounded() / 100 != value)
         }
     }
 
@@ -888,7 +924,7 @@ private struct AddExpenseSheet: View {
 
     private var previewAmounts: [UUID: Double] {
         SplitMath.amounts(
-            total: amount,
+            total: memberTotal,
             mode: splitMode,
             participants: orderedParticipants,
             inputs: orderedParticipants.reduce(into: [UUID: Double]()) { $0[$1] = max(0, inputValue($1) ?? 0) }
@@ -896,7 +932,7 @@ private struct AddExpenseSheet: View {
     }
 
     private var equalShare: Double {
-        amount / Double(max(1, selectedMembers.count))
+        memberTotal / Double(max(1, selectedMembers.count))
     }
 
     private var resolvedCurrency: String {
@@ -930,21 +966,21 @@ private struct AddExpenseSheet: View {
         switch splitMode {
         case .equal:
             let people = count == 1 ? "1 person" : "\(count) people"
-            return amount > 0
+            return memberTotal > 0
                 ? ("\(money(equalShare)) each · \(people)", true)
                 : ("Split equally between \(people).", true)
 
         case .exact:
-            guard amount > 0 else {
+            guard memberTotal > 0 else {
                 return ("Enter the total first, then each person's part.", false)
             }
-            let difference = amount - splitTotal
-            if abs(difference) < 0.01 {
-                return ("Adds up to \(money(amount)).", true)
+            let difference = memberTotal - splitTotal
+            if abs(difference) < 0.005 {
+                return ("Adds up to \(money(memberTotal)).", true)
             }
             return difference > 0
-                ? ("\(money(difference)) left to assign of \(money(amount)).", false)
-                : ("\(money(-difference)) more than the \(money(amount)) total.", false)
+                ? ("\(money(difference)) left to assign of \(money(memberTotal)).", false)
+                : ("\(money(-difference)) more than the \(money(memberTotal)) total.", false)
 
         case .percent:
             let difference = 100 - splitTotal
@@ -960,8 +996,8 @@ private struct AddExpenseSheet: View {
                 return ("Give at least one person a share.", false)
             }
             let shares = "\(Self.number(splitTotal)) \(splitTotal == 1 ? "share" : "shares")"
-            return amount > 0
-                ? ("\(shares) · \(money(amount / splitTotal)) per share", true)
+            return memberTotal > 0
+                ? ("\(shares) · \(money(memberTotal / splitTotal)) per share", true)
                 : ("\(shares) in total.", true)
         }
     }
@@ -970,14 +1006,16 @@ private struct AddExpenseSheet: View {
         !isSaving
             && !title.tripToolsTrimmed.isEmpty
             && amount > 0
-            && splitStatus.isValid
+            && paymentError == nil
+            && (noSplit || splitStatus.isValid)
     }
 
     private var saveHint: String? {
         if title.tripToolsTrimmed.isEmpty && amount <= 0 { return "Add a title and amount to save." }
         if title.tripToolsTrimmed.isEmpty { return "Add a title to save." }
         if amount <= 0 { return "Add an amount to save." }
-        if !splitStatus.isValid { return "Fix the split to save." }
+        if let paymentError { return paymentError }
+        if !noSplit && !splitStatus.isValid { return "Fix the split to save." }
         return nil
     }
 
@@ -1054,7 +1092,7 @@ private struct AddExpenseSheet: View {
         case .equal:
             for id in participants { splitInputs[id] = "" }
         case .exact:
-            for (id, part) in zip(participants, Self.evenParts(of: amount, count: participants.count)) {
+            for (id, part) in zip(participants, Self.evenParts(of: memberTotal, count: participants.count)) {
                 splitInputs[id] = String(format: "%.2f", part)
             }
         case .percent:
@@ -1069,7 +1107,7 @@ private struct AddExpenseSheet: View {
 
     private static func evenParts(of total: Double, count: Int) -> [Double] {
         guard count > 0 else { return [] }
-        let units = Int((total * 100).rounded())
+        guard let units = Int(exactly: (total * 100).rounded()) else { return [] }
         let base = units / count
         let remainder = units - base * count
         return (0..<count).map { Double(base + ($0 < remainder ? 1 : 0)) / 100 }
@@ -1117,9 +1155,18 @@ private struct AddExpenseSheet: View {
                                 }
                             }
                         }
+                        if category == .transport {
+                            Toggle("Flights", isOn: $flights)
+                        }
+                        if !sharedBookings.isEmpty {
+                            Divider().overlay(WandererTheme.line)
+                            bookingPicker
+                        }
                     }
 
-                    splitCard
+                    PayerEditor(payers: $payers, asPaid: $asPaid, members: store.members, memberName: memberName,
+                                remainder: payments.first?.amount ?? 0, resolvedCurrency: resolvedCurrency)
+                    if !noSplit { splitCard }
 
                     TripToolFormCard {
                         DatePicker(selection: $spentAt, displayedComponents: .date) {
@@ -1192,12 +1239,12 @@ private struct AddExpenseSheet: View {
                 if selectedMembers.isEmpty {
                     selectedMembers = Set(store.members.map(\.userId))
                 }
-                if paidBy == nil {
-                    paidBy = store.currentUserId ?? store.members.first?.userId
+                if payers.count == 1, payers[0].member == nil, payers[0].name.isEmpty {
+                    payers[0].member = store.currentUserId ?? store.members.first?.userId
                 }
                 prepareSplitInputs(for: splitMode)
             }
-            .onChange(of: amountText) { _, _ in
+            .onChange(of: memberTotal) { _, _ in
                 if splitMode == .exact, inputsAutoFilled {
                     prepareSplitInputs(for: .exact)
                 }
@@ -1206,37 +1253,38 @@ private struct AddExpenseSheet: View {
         .tint(WandererTheme.controlTint)
     }
 
-    private var splitCard: some View {
-        TripToolFormCard {
-            HStack {
-                Text("Paid by")
-                    .font(.ligga(.subheadline, weight: .semibold))
-                    .foregroundStyle(WandererTheme.muted)
-                Spacer()
-                Menu {
-                    ForEach(store.members) { member in
-                        Button(memberName(member.userId)) {
-                            paidBy = member.userId
+    private var sharedBookings: [ReservationRecord] {
+        store.visibleReservations.filter { !store.isPrivate($0) }
+    }
+
+    private var bookingPicker: some View {
+        Menu {
+            ForEach(sharedBookings) { booking in
+                Button {
+                    if bookings.contains(booking.id) {
+                        bookings.removeAll { $0 == booking.id }
+                    } else if bookings.count < 100 {
+                        bookings.append(booking.id)
+                        if bookings.count == 1, booking.type == .flight {
+                            category = .transport
+                            flights = true
                         }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(paidBy.map(memberName) ?? "Choose")
-                            .font(.ligga(.subheadline, weight: .semibold))
-                            .foregroundStyle(WandererTheme.ink)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.ligga(.caption2, weight: .bold))
-                            .foregroundStyle(WandererTheme.muted)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    Label(booking.title, systemImage: bookings.contains(booking.id) ? "checkmark" : booking.type.icon)
                 }
-                .accessibilityLabel("Paid by \(paidBy.map(memberName) ?? "nobody yet")")
             }
+        } label: {
+            let names = sharedBookings.filter { bookings.contains($0.id) }.map(\.title)
+            Label(names.isEmpty ? "Link bookings" : names.joined(separator: " · "), systemImage: "ticket")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .menuActionDismissBehavior(.disabled)
+    }
 
-            Divider().overlay(WandererTheme.line)
-
-            Text("Split")
+    private var splitCard: some View {
+        TripToolFormCard {
+            Text(payers.count > 1 ? "Split \(money(memberTotal))" : "Split")
                 .font(.ligga(.subheadline, weight: .semibold))
                 .foregroundStyle(WandererTheme.muted)
 
@@ -1306,7 +1354,7 @@ private struct AddExpenseSheet: View {
             Spacer(minLength: 6)
 
             if splitMode == .equal {
-                Text(isSelected && amount > 0 ? money(equalShare) : "—")
+                Text(isSelected && memberTotal > 0 ? money(previewAmounts[id] ?? 0) : "—")
                     .font(.ligga(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(isSelected ? WandererTheme.ink : WandererTheme.muted)
@@ -1340,8 +1388,10 @@ private struct AddExpenseSheet: View {
         guard canSave, !trimmedTitle.isEmpty, amount > 0 else { return }
 
         let resolvedNotes = notes.tripToolsNilIfEmpty
-        let splitAmounts = previewAmounts
-        guard !splitAmounts.isEmpty else { return }
+        let splitAmounts = noSplit ? [:] : previewAmounts
+        guard noSplit || !splitAmounts.isEmpty else { return }
+        let weights = splitMode == .percent || splitMode == .shares
+            ? Dictionary(uniqueKeysWithValues: orderedParticipants.map { ($0, inputValue($0) ?? 0) }) : [:]
         isSaving = true
 
         let pendingReceipt = receipt
@@ -1351,9 +1401,12 @@ private struct AddExpenseSheet: View {
                 amount: amount,
                 currency: resolvedCurrency,
                 category: category,
-                paidBy: paidBy,
-                splitMode: splitMode,
+                payers: payments,
+                reservationIds: bookings,
+                flights: category == .transport && flights,
+                splitMode: noSplit ? .equal : splitMode,
                 splitAmounts: splitAmounts,
+                weights: weights,
                 spentAt: spentAt,
                 notes: resolvedNotes
             )
@@ -1373,7 +1426,7 @@ private struct SettleUpSheet: View {
     var prefill: SettlePrefill?
 
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("wanderer.currency") private var preferredCurrency = "USD"
+    let currency: String
 
     @State private var fromUser: UUID?
     @State private var toUser: UUID?
@@ -1390,10 +1443,6 @@ private struct SettleUpSheet: View {
     private var canSave: Bool {
         guard !isSaving, let fromUser, let toUser, fromUser != toUser else { return false }
         return amount > 0
-    }
-
-    private var currency: String {
-        preferredCurrency.tripToolsTrimmed.isEmpty ? "USD" : preferredCurrency.tripToolsTrimmed.uppercased()
     }
 
     private var summary: (text: String, isValid: Bool)? {
@@ -1491,7 +1540,7 @@ private struct SettleUpSheet: View {
                 .foregroundStyle(WandererTheme.muted)
             Spacer()
             Menu {
-                ForEach(store.memberBalances) { member in
+                ForEach(store.memberBalances(in: currency)) { member in
                     Button(name(member.userId)) {
                         selection.wrappedValue = member.userId
                     }
@@ -1530,7 +1579,7 @@ private struct SettleUpSheet: View {
             return
         }
 
-        if let first = SettleSuggestions.payments(from: store.memberBalances).first {
+        if let first = SettleSuggestions.payments(from: store.memberBalances(in: currency)).first {
             fromUser = first.from.userId
             toUser = first.to.userId
             amountText = String(format: "%.2f", first.amount)

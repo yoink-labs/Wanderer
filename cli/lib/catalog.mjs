@@ -14,6 +14,7 @@ const day = ref('Day', ' Also a 1-based day number or a YYYY-MM-DD date.');
 const place = ref('Stop (place)');
 const reservation = ref('Booking (reservation)');
 const expense = ref('Expense');
+const expense_ids = { ...strings('Expense references. On update, replace this record’s expense links. Use [] to unlink all.', expense, 100), minItems: 0 };
 const member = ref('Trip member', ' Also "me", a display name or an email.');
 const list = ref('List');
 const fileRef = ref('File (attachment)', ' Matches the file name.');
@@ -98,7 +99,7 @@ const reservationFields = {
   notes: clearable('Notes.'),
   metadata: {
     type: 'object',
-    description: 'Extra fields: flight_number, flight_date, airline, seat, cabin, terminal, gate, passengers[], address, phone, booking_url, subtype. Merged into existing metadata on update.',
+    description: 'Extra fields: flight_number, flight_date, airline, seat, cabin, terminal, gate, passengers[], address, phone, booking_url, subtype. Merged on update. Set a key to null to remove it.',
     maxProperties: 40,
   },
 };
@@ -107,12 +108,21 @@ const expenseFields = {
   title: text('What it was for.', 200),
   amount,
   currency,
-  category: enumeration('Category.', EXPENSE_CATEGORIES),
+  category: enumeration('Category. Flights is shorthand for transport with subcategory flights.', EXPENSE_CATEGORIES),
+  subcategory: enumeration('Flights sets the transport category. Use none to clear the subcategory.', ['flights', 'none']),
   payer: member,
-  external_payer: text('Name of a sponsor such as Work or Parents, instead of payer. No member split.', 100),
+  external_payer: text('Outside payer name. Covers the full amount unless external_payer_amount is supplied.', 100),
+  external_payer_amount: number('Part paid by external_payer. The member in payer (default me) pays the rest.', { exclusiveMinimum: 0 }),
+  payers: {
+    type: 'array', minItems: 1, maxItems: 50,
+    description: 'Replace payments with exact contributions totaling amount. Each entry has amount and either payer (member) or external_payer (name). Only the member-funded amount is shared using split, with and values.',
+    items: { type: 'object', properties: { payer: member, external_payer: text('Outside payer.', 100), amount },
+      required: ['amount'], oneOf: [{ required: ['payer'] }, { required: ['external_payer'] }], additionalProperties: false },
+  },
   card_label: clearable('Card nickname or last four only. Shared with trip members.', 100),
   reimbursement: enumeration('Full outside reimbursement. Pending and reimbursed charges do not create member debt.', ['none', 'pending', 'reimbursed']),
   reservation: text('Shared booking reference, or "none" to unlink. Payments replace the planned cost.', 200),
+  reservation_ids: { ...strings('All shared bookings for this expense, e.g. both legs of a return ticket. Send [] to unlink all.', reservation, 100), minItems: 0 },
   passenger: clearable('Passenger name.', 100),
   ticket_number: clearable('Ticket number, including leading zeros.', 100),
   exchanged_ticket_number: clearable('Previous ticket exchanged for this one.', 100),
@@ -120,7 +130,7 @@ const expenseFields = {
   credit_applied: number('Credit used. Enter only the new cash charge in amount.', { minimum: 0 }),
   credit_issued: number('Credit issued for later use. Does not change cash paid.', { minimum: 0 }),
   date: text('When: YYYY-MM-DD or a time (trip timezone).', 40),
-  split: enumeration('How to split. Defaults to equal.', SPLIT_MODES),
+  split: enumeration('Defaults to equal. With as_paid, each payer covers their own payment and nobody owes a balance.', [...SPLIT_MODES, 'as_paid']),
   with: strings('Who shares it (member references). Defaults to every member.', member),
   values: { type: 'array', description: 'One number per `with` member: amounts for exact, percentages for percent, weights for shares.', items: { type: 'number', minimum: 0 }, minItems: 1, maxItems: 50 },
   notes: clearable('Notes.'),
@@ -210,9 +220,9 @@ export const tools = [
   }, ['trip'], R),
   op('reservations_show', 'One booking in full: fields, metadata, linked files and live flight status (cached).', { trip, reservation }, ['trip', 'reservation'], R),
   op('reservations_add', 'Add a booking. Attach confirmation files with files. For a flight, set metadata.flight_number and flight_date (or use flights_track). To file a booking document you have read, prefer reservations_import (dedupes).', {
-    trip, ...reservationFields, allow_duplicate: flag('Confirm a possible duplicate.'), private: flag('Only you see this booking.'), files: files('Confirmation, ticket or boarding pass files to attach.'),
+    trip, ...reservationFields, expense_ids, allow_duplicate: flag('Confirm a possible duplicate.'), private: flag('Only you see this booking.'), files: files('Confirmation, ticket or boarding pass files to attach.'),
   }, ['trip', 'title']),
-  op('reservations_update', 'Change a booking\'s fields (shared or private).', { trip, reservation, ...reservationFields }, ['trip', 'reservation']),
+  op('reservations_update', 'Edit a booking. Set expense_ids on shared bookings without changing links to other bookings.', { trip, reservation, ...reservationFields, expense_ids }, ['trip', 'reservation']),
   op('reservations_remove', 'Delete a booking (shared or private).', { trip, reservation }, ['trip', 'reservation'], D),
   op('reservations_import', 'File bookings read from a confirmation document. Returns a preview (would create / duplicates) unless yes is set. Duplicates (same confirmation code, flight + date, or title + start) are skipped. Pass the document as file to keep it with the booking.', {
     trip,
@@ -241,8 +251,8 @@ export const tools = [
   op('expenses_add', 'Record an expense and how it is split. Attach receipt photos or PDFs with files.', {
     trip, ...expenseFields, files: files('Receipts to attach.'),
   }, ['trip', 'title', 'amount']),
-  op('expenses_update', 'Change an expense. Changing amount, split, with or values recomputes the shares.', { trip, expense, ...expenseFields }, ['trip', 'expense']),
-  op('expenses_remove', 'Delete an expense. Its receipts stay on the trip, unlinked.', { trip, expense }, ['trip', 'expense'], D),
+  op('expenses_update', 'Change an expense. Changing the amount of a multi-payer expense requires new payments. Shares are calculated on member contributions.', { trip, expense, ...expenseFields }, ['trip', 'expense']),
+  op('expenses_remove', 'Delete an expense. Its receipts stay on the trip and keep any other links.', { trip, expense }, ['trip', 'expense'], D),
   op('balances', 'Net balance per member (positive = is owed) and the fewest payments that settle everyone up. Amounts in the trip currency as recorded.', { trip }, ['trip'], R),
   op('settle_up', 'Record a payment from one member to another.', {
     trip, from: member, to: member, amount, currency, note: text('Note.', 500), date: text('When (default now).', 40),
@@ -259,18 +269,18 @@ export const tools = [
     trip, kind: enumeration('Only this kind.', ATTACHMENT_KINDS), reservation, expense, place,
   }, ['trip'], R),
   op('files_add', 'Upload a file to the trip and optionally link it to a booking, expense or stop.', {
-    trip, file: fileInput, kind: enumeration('What it is. Defaults to document.', ATTACHMENT_KINDS), reservation, expense, place, note: text('Note.', 2000), name: text('File name.', 180),
+    trip, file: fileInput, kind: enumeration('What it is. Defaults to document.', ATTACHMENT_KINDS), reservation, expense, expense_ids, place, note: text('Note.', 2000), name: text('File name.', 180),
   }, ['trip', 'file']),
   op('files_update', 'Relink, rename or re-kind a file. "none" unlinks.', {
     trip, file: fileRef, kind: enumeration('Kind.', ATTACHMENT_KINDS),
-    reservation: text('Booking reference, or "none".', 200), expense: text('Expense reference, or "none".', 200), place: text('Stop reference, or "none".', 200),
+    expense_ids, reservation: text('Booking reference, or "none".', 200), expense: text('Expense reference, or "none".', 200), place: text('Stop reference, or "none".', 200),
     note: clearable('Note.'), name: text('File name.', 180),
   }, ['trip', 'file']),
   op('files_get', 'Get a file: images up to 1 MiB come back as image content; other files and larger images as a signed link valid for one hour. CLI: --out PATH saves it.', { trip, file: fileRef }, ['trip', 'file'], R),
   op('files_remove', 'Delete a file.', { trip, file: fileRef }, ['trip', 'file'], D),
 
   // Receipts
-  op('receipts_add', 'Attach receipt photos or PDFs to an expense (files_add with kind=receipt).', { trip, expense, files: files('Receipts.') }, ['trip', 'expense', 'files']),
+  op('receipts_add', 'Attach receipts to expense or expense_ids. Reusing an attachment keeps its other links.', { trip, expense, expense_ids, files: files('Receipts.') }, ['trip', 'files']),
   op('receipts_list', 'List receipts, for one expense or the whole trip.', { trip, expense }, ['trip'], R),
 
   // Checklist
