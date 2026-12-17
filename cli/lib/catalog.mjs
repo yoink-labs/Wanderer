@@ -67,6 +67,7 @@ const confirm = {
   revision: text('Revision from the preview. Required with yes.', 64),
 };
 
+const lookup = flag('Fill missing address and coordinates using the name, address and trip location. Skipped on dry runs.');
 const placeFields = {
   name: text('Stop name.', 200),
   day,
@@ -205,11 +206,11 @@ export const tools = [
     tags_mode: enumeration('Match any (default) or all tags.', ['any', 'all']), unscheduled: flag('Only stops not on a day.'),
   }, ['trip'], R),
   op('places_add', 'Add a stop to a day (or unscheduled). Set lookup to fill the address and coordinates from a place search. private stops are only visible to you.', {
-    trip, ...placeFields, ...provenance, status: enumeration('Defaults to planned.', ['planned', 'suggested']), lookup: flag('Fill address and coordinates from the first search match.'), private: flag('Only you see this stop.'),
+    trip, ...placeFields, ...provenance, status: enumeration('Defaults to planned.', ['planned', 'suggested']), lookup, private: flag('Only you see this stop.'),
   }, ['trip', 'name']),
-  op('places_update', 'Change a stop\'s fields. Works on shared stops and your private stops.', { trip, place, ...placeFields, ...provenance, status: enumeration('Place status.', PLACE_STATUSES), add_tags: tags, remove_tags: tags }, ['trip', 'place']),
+  op('places_update', 'Change a stop\'s fields. Works on suggestions, shared stops and your private stops.', { trip, place, lookup, ...placeFields, ...provenance, status: enumeration('Place status.', PLACE_STATUSES), add_tags: tags, remove_tags: tags }, ['trip', 'place']),
   op('suggestions_add', 'Load recommendations, skipping existing names in any status.', {
-    trip, list, lookup: flag('Fill missing addresses and coordinates from place search.'),
+    trip, list, lookup,
     suggestions: { type: 'array', minItems: 1, maxItems: 25, items: {
       type: 'object', properties: { ...suggestionFields, ...provenance }, required: ['name'], additionalProperties: false,
     } },
