@@ -8,14 +8,41 @@ export function normalizeTags(input: string[]) {
   return tags;
 }
 
-export function suggestionFilters(places: Place[], status: PlaceStatus, category: PlaceCategory | null, tags: string[], all: boolean) {
+export interface SuggestionFilters {
+  status: "suggested" | "maybe" | "dismissed";
+  category: PlaceCategory | null;
+  tags: string[];
+  all: boolean;
+  query: string;
+}
+
+export const initialFilters: SuggestionFilters = {
+  status: "suggested", category: null, tags: [], all: false, query: "",
+};
+
+// Use only an explicit Commons file attached to the selected OpenStreetMap feature.
+export function suggestionPhoto(extra?: Record<string, string>): Partial<PlaceInput> {
+  const file = extra?.wikimedia_commons?.match(/^File:([^/]+\.(?:jpe?g|png|webp))$/i)?.[1];
+  if (!file) return {};
+  const name = encodeURIComponent(file);
+  return {
+    photo_url: "https://commons.wikimedia.org/wiki/Special:FilePath/" + name + "?width=500",
+    photo_credit: "Wikimedia Commons",
+    photo_source_url: "https://commons.wikimedia.org/wiki/File:" + name,
+  };
+}
+
+export function suggestionFilters(places: Place[], status: PlaceStatus, category: PlaceCategory | null, tags: string[], all: boolean, query = "") {
   const pool = places.filter(p => p.status === status);
   const categories = [...new Set(pool.map(p => p.category))].sort();
   const counts = new Map<string, number>();
   for (const place of pool) {
     for (const tag of place.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }
-  const matches = pool.filter(p => (!category || category === p.category) &&
+  const needle = query.trim().toLowerCase();
+  const matches = pool.filter(p =>
+    (!needle || [p.name, p.address, p.notes, p.recommended_by, p.source, ...(p.tags ?? [])]
+      .some(text => text?.toLowerCase().includes(needle))) && (!category || category === p.category) &&
     (!tags.length || tags[all ? "every" : "some"](tag => p.tags?.includes(tag))));
   return { categories, counts, matches };
 }

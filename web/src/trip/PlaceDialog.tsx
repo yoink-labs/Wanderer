@@ -1,4 +1,4 @@
-import { normalizeTags } from "../lib/suggestions";
+import { normalizeTags, suggestionPhoto } from "../lib/suggestions";
 import {
   ArrowLeft,
   Check,
@@ -19,6 +19,7 @@ import type { TripStore } from "./useTripStore";
 interface PlaceDialogProps {
   open: boolean;
   onClose: () => void;
+  onSaved?: () => void;
   store: TripStore;
   place?: Place | null;
   defaultDayId?: string | null;
@@ -86,6 +87,7 @@ interface NominatimResult {
 export function PlaceDialog({
   open,
   onClose,
+  onSaved,
   store,
   place = null,
   defaultDayId = null,
@@ -175,6 +177,7 @@ export function PlaceDialog({
 
   function chooseResult(result: NominatimResult) {
     setSourceDetails({
+      ...(suggestion && suggestionPhoto(result.extratags)),
       opening_hours: result.extratags?.opening_hours || null,
     });
     setFields((current) => ({
@@ -267,6 +270,7 @@ export function PlaceDialog({
           "success",
         );
       }
+      onSaved?.();
       onClose();
     } catch (caught) {
       setError(

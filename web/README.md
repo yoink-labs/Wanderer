@@ -12,6 +12,14 @@ with no pins or mapped flights falls back to the whole trip. Flight paths
 use offline [OurAirports coordinates](https://ourairports.com/data/) and
 illustrate the route. Reduce Motion holds the plane still.
 
+Suggestions has its own map that follows the current status, search and filters.
+Choose an address or Show on map to focus a pin. Editors can save missing
+locations or change them for the whole trip. Saved photos take priority.
+When a selected search result identifies a Wikimedia Commons image file,
+the suggestion can use that image and link to its source. Otherwise a category
+icon fills the space. Nearby pins on all planner maps group into counts as
+you zoom out. Select a count to see the individual locations.
+
 Stops and locations lists each stop and booking endpoint. Whole trip numbers
 stops across days. Day views use the itinerary’s day numbers. Select a location
 to zoom to it. Locate accepts coordinates or a place search and keeps your

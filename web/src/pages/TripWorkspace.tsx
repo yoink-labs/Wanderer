@@ -21,7 +21,7 @@ import {
   UserRound,
   Wallet,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -49,6 +49,7 @@ import { ChecklistView } from "../trip/ChecklistView";
 import { FilesView } from "../trip/FilesView";
 import { OverviewPane } from "../trip/OverviewPane";
 import { PlaceDetail } from "../trip/PlaceDetail";
+import { initialFilters, suggestionFilters } from "../lib/suggestions";
 import { SuggestionsView } from "../trip/SuggestionsView";
 import { ItineraryPane } from "../trip/ItineraryPane";
 import { dayUrl } from "../lib/tripLinks";
@@ -79,6 +80,9 @@ const TABS = [
   { id: "files", label: "Files", icon: Paperclip },
 ];
 
+const noPlaces: Place[] = [];
+const noBookings: Reservation[] = [];
+
 export default function TripWorkspace() {
   const { tripId = "", tool: rawTool } = useParams();
   const [params] = useSearchParams();
@@ -95,6 +99,11 @@ export default function TripWorkspace() {
     () => window.matchMedia(WIDE_PLANNER).matches,
   );
   const [mapVisible, setMapVisible] = useState<boolean | null>(null);
+  const [filters, setFilters] = useState(initialFilters);
+  const [pinTarget, setPinTarget] = useState<{ id: string } | null>(null);
+  const browsing = tool === "suggestions";
+  const results = useMemo(() => suggestionFilters(store.bundle?.suggestions ?? [],
+    filters.status, filters.category, filters.tags, filters.all, filters.query), [store.bundle?.suggestions, filters]);
   const [mobileMap, setMobileMap] = useState(false);
   useEffect(() => {
     const media = window.matchMedia(WIDE_PLANNER);
@@ -141,6 +150,8 @@ export default function TripWorkspace() {
   }, [trip]);
 
   useEffect(() => {
+    setFilters(initialFilters);
+    setPinTarget(null);
     if (tool !== "plan") setMobileMap(false);
     setSelectedPlaceId(null);
     setPlaceDialog((current) => ({ ...current, open: false }));
@@ -233,7 +244,7 @@ export default function TripWorkspace() {
   );
   const planner = tool === "overview" || tool === "plan" || tool === "suggestions";
   const canMap = planner;
-  const hasRoute = store.places.some(p => p.category !== "note" || hasCoordinates(p)) || store.reservations.length > 0;
+  const hasRoute = browsing ? !!store.bundle?.suggestions?.some(hasCoordinates) : store.places.some(p => p.category !== "note" || hasCoordinates(p)) || store.reservations.length > 0;
   const showMap =
     canMap && (wide ? (mapVisible ?? hasRoute) : mobileMap);
   const today = dateKeyInZone(new Date().toISOString(), trip.timezone);
@@ -518,7 +529,13 @@ export default function TripWorkspace() {
               onOpenOnlyYou={() => setOnlyYouOpen(true)}
             />
           )}
-          {tool === "suggestions" && <SuggestionsView store={store} />}
+          {tool === "suggestions" && <SuggestionsView store={store} filters={filters} results={results}
+            setFilters={next => { setFilters(next); setPinTarget(null); }}
+            onLocate={id => {
+              setPinTarget({ id });
+              if (wide) setMapVisible(true);
+              else setMobileMap(true);
+            }} />}
           {tool === "bookings" && (
             <BookingsView
               store={store}
@@ -536,10 +553,16 @@ export default function TripWorkspace() {
           <div className="planner-map">
             <Suspense fallback={<p role="status">Loading map…</p>}>
               <MapPane
-                bookings={store.reservations}
+                bookings={browsing ? noBookings : store.reservations}
                 zone={trip.timezone}
-                places={store.places}
-                suggestions={store.bundle?.suggestions}
+                places={browsing ? noPlaces : store.places}
+                suggestions={browsing ? results.matches : store.bundle?.suggestions}
+                suggestionsOnly={browsing}
+                pinTarget={browsing ? pinTarget : null}
+                onViewSuggestion={id => {
+                  setMobileMap(false);
+                  requestAnimationFrame(() => document.getElementById("suggestion-" + id)?.focus());
+                }}
                 days={days}
                 focusDayId={tool === "plan" ? selectedDayId : null}
                 onFocusDay={selectDay}
