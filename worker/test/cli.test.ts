@@ -735,6 +735,9 @@ it("tracks guest debt and settlements without creating accounts or sharing guest
   expect((await run(wnd, "balances", { trip })).payments).toMatchObject([{ from_name: "you", to_name: "Mom", amount: 20 }]);
   await run(wnd, "settle_up", { trip, from: "me", to: guest.user_id, amount: 20 });
   expect((await run(wnd, "balances", { trip })).payments).toEqual([]);
+  await run(wnd, "expenses_add", { trip, title: "Gift", amount: 5, external_payer: "Mom" });
+  const summary = await run(wnd, "spend_summary", { trip, by: "payer" });
+  expect(summary.groups.map((g: any) => g.amount)).toEqual([40, 5]);
   const other = await createTrip("family");
   expect((await call("POST", `/v1/trips/${other.id}/settlements`, {
     token: wnd, body: { from_user: owner_id, to_user: guest.user_id, amount: 10, settled_at: "2026-11-12" },

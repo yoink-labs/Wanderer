@@ -204,6 +204,8 @@ export const moneyHandlers: Record<string, Handler> = {
     const fx = await rates(base, currencies);
     const costs = tripCosts(b.expenses, b.reservations, ctx.user.id, base, fx ?? {});
     const groups = new Map<string, number>();
+    const labels = new Map<string, string>();
+    const usedLabels = new Set<string>();
     for (const e of b.expenses) {
       const value = inTripCurrency(Number(e.amount), String(e.currency || base).toUpperCase(), base, fx ?? {});
       if (value === null) continue;
@@ -213,8 +215,16 @@ export const moneyHandlers: Record<string, Handler> = {
         const parts = payersFor(e);
         const contributions = shares.length ? [...shares, ...parts.filter(p => p.external_payer)] : parts;
         for (const part of contributions) {
-          const key = ("external_payer" in part && part.external_payer) || memberName(b, part.user_id, ctx.user.id) || "Unknown";
-          add(key, e.amount ? value * part.amount / e.amount : 0);
+          const outside = "external_payer" in part && part.external_payer;
+          const id = outside ? "outside/" + outside.toLowerCase() : "member/" + part.user_id;
+          if (!labels.has(id)) {
+            const name = outside || memberName(b, part.user_id, ctx.user.id) || "Unknown";
+            let label = name;
+            for (let n = 2; usedLabels.has(label); n++) label = `${name} (${n})`;
+            usedLabels.add(label);
+            labels.set(id, label);
+          }
+          add(labels.get(id)!, e.amount ? value * part.amount / e.amount : 0);
         }
       } else add(a.by === "day" ? paymentDay(e.spent_at, tz(b)) : e.category, value);
     }

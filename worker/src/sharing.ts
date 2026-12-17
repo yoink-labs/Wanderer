@@ -1,5 +1,21 @@
-import { ApiError } from "./http";
+import { ApiError, optionalText } from "./http";
 import type { Env } from "./index";
+
+export function tripGuests(env: Env, tripId: string) {
+  return env.DB.prepare("SELECT id AS user_id, display_name FROM profiles WHERE guest_trip_id = ? ORDER BY created_at").bind(tripId);
+}
+
+export async function addGuest(env: Env, tripId: string, value: unknown) {
+  const name = optionalText(value, "name", 100)?.trim();
+  if (!name || /^(me|you)$/i.test(name)) throw new ApiError(400, "invalid_guest", "Choose a guest name other than me or you.");
+  const guest = await env.DB.prepare(
+    `INSERT INTO profiles (id, guest_trip_id, display_name)
+     SELECT ?, ?2, ?3 WHERE (SELECT count(*) FROM profiles WHERE guest_trip_id = ?2) < 100
+     ON CONFLICT DO NOTHING RETURNING id AS user_id, display_name AS name`,
+  ).bind(crypto.randomUUID(), tripId, name).first();
+  if (!guest) throw new ApiError(409, "invalid_guest", "That guest already exists or the trip has 100 guests.");
+  return guest;
+}
 
 export function tripMembers(env: Env, tripId: string) {
   return env.DB.prepare(

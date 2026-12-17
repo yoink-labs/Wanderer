@@ -1,7 +1,7 @@
 import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
-import { claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
+import { addGuest, tripGuests, claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
@@ -1078,11 +1078,22 @@ registerTripResource(routes, "settlements", {
   table: "settlements",
   writable: ["from_user", "to_user", "amount", "currency", "settled_at", "note"],
   required: ["from_user", "to_user", "amount"],
-  sideStatements: async (_env, target, _body, _mode, values) => {
+  sideStatements: async (env, target, _body, _mode, values) => {
     for (const key of ["from_user", "to_user"]) {
-      if (values[key] !== undefined && !(await target.members()).has(String(values[key]))) {
-        throw new ApiError(400, "invalid_settlement", "Choose members or guests on this trip.");
-      }
+      const id = values[key];
+      if (id === undefined) continue;
+      if (typeof id !== "string") throw new ApiError(400, "invalid_settlement", "Expected a participant ID.");
+      if ((await target.members()).has(id)) continue;
+      // Members can leave with an outstanding balance. Keep their history settleable.
+      const participant = await env.DB.prepare(
+        `SELECT 1 FROM expense_splits WHERE trip_id = ?1 AND user_id = ?2
+         UNION ALL SELECT 1 FROM settlements WHERE trip_id = ?1 AND (from_user = ?2 OR to_user = ?2)
+         UNION ALL SELECT 1 FROM expenses WHERE trip_id = ?1 AND (
+           paid_by = ?2 OR EXISTS (SELECT 1 FROM json_each(split_with) WHERE value = ?2)
+           OR EXISTS (SELECT 1 FROM json_each(payers) WHERE json_extract(value, '$.user_id') = ?2))
+         LIMIT 1`,
+      ).bind(target.tripId, id).first();
+      if (!participant) throw new ApiError(400, "invalid_settlement", "Choose members or guests on this trip.");
     }
     return [];
   },
@@ -1470,12 +1481,12 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     env.DB.prepare("SELECT * FROM checklist_items WHERE trip_id = ? ORDER BY position").bind(tripId),
     tripMembers(env, tripId),
     env.DB.prepare(`SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE trip_id = ? ORDER BY created_at DESC`).bind(tripId),
-    env.DB.prepare("SELECT id AS user_id, display_name FROM profiles WHERE guest_trip_id = ? ORDER BY created_at").bind(tripId),
+    tripGuests(env, tripId),
     ...personalStatements(env, tripId, user.id),
   ]);
   checkAccess(accessFrom(access.results[0] as { owner_id: string; role: string | null } | undefined, user.id, tripId), "read");
-  const [trips, days, places, lists, reservations, expenses, splits, settlements, checklist, members, attachments, guests] = results;
-  const personal = personalFrom(results.slice(12));
+  const [trips, days, places, lists, reservations, expenses, splits, settlements, checklist, members, attachments, guests, ...personalRows] = results;
+  const personal = personalFrom(personalRows);
   const trip = trips.results[0];
   if (!trip) throw new ApiError(404, "not_found", "That trip was not found.");
   return json({
@@ -1503,14 +1514,7 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
 on("POST", "/v1/trips/:tripId/guests", async ({ env, user, params, request }) => {
   await requireTrip(env, user.id, params.tripId, "write");
   const body = await readJson<Record<string, unknown>>(request);
-  const name = optionalText(body.name, "name", 100)?.trim();
-  if (!name || /^(me|you)$/i.test(name)) throw new ApiError(400, "invalid_guest", "Choose a guest name other than me or you.");
-  const guest = await env.DB.prepare(
-    `INSERT INTO profiles (id, guest_trip_id, display_name)
-     SELECT ?, ?2, ?3 WHERE (SELECT count(*) FROM profiles WHERE guest_trip_id = ?2) < 100
-     ON CONFLICT DO NOTHING RETURNING id AS user_id, display_name AS name`,
-  ).bind(crypto.randomUUID(), params.tripId, name).first();
-  if (!guest) throw new ApiError(409, "invalid_guest", "That guest already exists or the trip has 100 guests.");
+  const guest = await addGuest(env, params.tripId, body?.name);
   return json({ ...guest, role: "guest" }, 201);
 });
 
