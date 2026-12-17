@@ -1,4 +1,5 @@
 import SwiftUI
+import OSLog
 
 struct TripsHomeView: View {
     @EnvironmentObject private var auth: AuthStore
@@ -668,19 +669,25 @@ struct TripsHomeView: View {
         guard !didImportGuestTrips else { return }
         didImportGuestTrips = true
         let pending = guestTrips
-        guard !pending.isEmpty else { return }
+        guard !pending.isEmpty, let cloud = CloudSession.shared.api else { return }
 
         for trip in pending.reversed() {
-            await store.create(trip.guestDraft)
-            if store.errorMessage != nil { return }
-            // Carry over what was planned on the device, not just the trip.
-            if let created = store.trips.first, let cloud = CloudSession.shared.api {
-                let payer = try? await cloud.profile().id
-                _ = try? await GuestTripImporter.copy(localTripID: trip.id, into: created.id, to: cloud, payer: payer)
+            do {
+                try await GuestTripImporter.checkFiles(for: trip.id)
+                guard let created = await store.create(trip.guestDraft) else {
+                    errorText = store.errorMessage
+                    return
+                }
+                // The account that just created the trip is its owner.
+                _ = try await GuestTripImporter.copy(localTripID: trip.id, into: created.id, to: cloud, payer: created.ownerId)
+                let remaining = guestTrips.filter { $0.id != trip.id }
+                guard GuestTripsStore.save(remaining) else { throw CocoaError(.fileWriteUnknown) }
+                guestTrips = remaining
+            } catch {
+                Logger(subsystem: "com.wanderer.ios", category: "import").error("Could not finish copying a guest trip")
+                errorText = "The transfer didn’t finish. Your trip is still on this device. A partial copy may appear in your account."
             }
         }
-        guestTrips = []
-        GuestTripsStore.clear()
     }
 
     private func recordOpened(_ trip: Trip) {

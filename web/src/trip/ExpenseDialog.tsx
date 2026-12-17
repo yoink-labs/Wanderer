@@ -61,7 +61,10 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
   const [issued, setIssued] = useState(String(expense?.credit_issued ?? ""));
   const [splitMode, setSplitMode] = useState<SplitMode | "as_paid">(() =>
     expense && asPaid(expense, bundle.expense_splits) ? "as_paid" : expense?.split_mode ?? "equal");
-  const [participants, setParticipants] = useState(expense && participantsFor(expense).length ? participantsFor(expense) : members.map(m => m.user_id));
+  const [participants, setParticipants] = useState(() => {
+    const existing = expense && participantsFor(expense, bundle.expense_splits);
+    return existing?.length ? existing : members.map(m => m.user_id);
+  });
   const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
     Object.fromEntries(bundle.expense_splits.filter(s => s.expense_id === expense?.id).map(s => [s.user_id, String(s.amount)])));
   const [spentAt, setSpentAt] = useState(expense?.spent_at.slice(0, 10) ?? todayKey());

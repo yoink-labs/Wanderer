@@ -88,7 +88,7 @@ function expenseBody(ctx: Ctx, b: Bundle, a: Row, e?: Row): Row {
   }
   const due = memberAmount(next);
   const mode = a.split ?? e?.split_mode ?? "equal";
-  const previous = e && !covered(e) ? participantsFor(e) : [];
+  const previous = e && !covered(e) ? participantsFor(e, b.expense_splits) : [];
   const ids = a.with ? [...new Set((a.with as string[]).map(ref => memberRef(ctx, b, ref)))]
     : previous.length ? previous : e && covered(e) ? participantsFor(next) : b.members.map(m => String(m.user_id));
   let values = a.values as number[] | undefined;
@@ -113,7 +113,7 @@ export const moneyHandlers: Record<string, Handler> = {
         payers: e.payers ?? undefined, subcategory: e.subcategory ?? undefined, reservation_ids: e.reservation_ids,
         reservation_id: e.reservation_id ?? undefined, passenger: e.passenger ?? undefined, ticket_number: e.ticket_number ?? undefined,
         reimbursement: e.reimbursement !== "none" ? e.reimbursement : undefined,
-        with: (Array.isArray(e.split_with) ? e.split_with : []).map((id: string) => memberName(b, id, ctx.user.id)),
+        with: covered(e) || asPaid(e, b.expense_splits) ? [] : participantsFor(e, b.expense_splits).map(id => memberName(b, id, ctx.user.id)),
         receipts: b.attachments.filter((f) => expenseIds(f).includes(e.id)).length || undefined,
         place: e.place_id ? b.places.find((p) => p.id === e.place_id)?.name : undefined,
       }));

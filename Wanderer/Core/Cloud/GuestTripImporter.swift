@@ -13,12 +13,23 @@ enum GuestTripImporter {
         var files = 0
     }
 
+    /// Check local files before creating anything in the account.
+    static func checkFiles(
+        for tripID: UUID,
+        local: WandererAPI = LocalTripServer.api(),
+        store: LocalTripStore = LocalTripServer.shared.store
+    ) async throws {
+        for file in try await local.attachments(tripID: tripID) {
+            guard await store.canReadFile(storagePath: file.storagePath) else { throw CocoaError(.fileReadNoSuchFile) }
+        }
+    }
+
     static func copy(
         localTripID: UUID,
         into tripID: UUID,
         from local: WandererAPI = LocalTripServer.api(),
         to cloud: WandererAPI,
-        payer: UUID?,
+        payer: UUID,
         localStore: LocalTripStore = LocalTripServer.shared.store
     ) async throws -> Summary {
         var summary = Summary()
@@ -88,7 +99,7 @@ enum GuestTripImporter {
                 "currency": .string(expense.currency),
                 "category": .string(expense.category.rawValue),
                 "paid_by": .optional(payer),
-                "split_with": .array(payer.map { [.string($0.uuidString)] } ?? []),
+                "split_with": .array(expense.splitWith.isEmpty ? [] : [.optional(payer)]),
                 "split_mode": .string(ExpenseSplitMode.equal.rawValue),
                 "spent_at": .string(expense.spentAt),
                 "notes": .optional(expense.notes),
@@ -96,12 +107,12 @@ enum GuestTripImporter {
                 "splits": .array([])
             ]
             if let payments = expense.payers {
-                body["paid_by"] = .null
-                body["payers"] = .array(payments.map { payment in
+                let mapped = payments.map { payment in
                     var mapped = payment
                     if mapped.userId != nil { mapped.userId = payer }
-                    return mapped.payment
-                })
+                    return mapped
+                }
+                mapped.writePayments(to: &body)
             } else if let outside = expense.externalPayer {
                 body["paid_by"] = .null
                 body["external_payer"] = .string(outside)
@@ -122,8 +133,8 @@ enum GuestTripImporter {
             summary.checklist += 1
         }
         // Files: read the stored bytes on the device and upload them.
-        for file in (try? await local.attachments(tripID: localTripID)) ?? [] {
-            guard let data = await localStore.fileData(storagePath: file.storagePath) else { continue }
+        for file in try await local.attachments(tripID: localTripID) {
+            guard let data = await localStore.fileData(storagePath: file.storagePath) else { throw CocoaError(.fileReadNoSuchFile) }
             let ids = file.linkedExpenseIds.compactMap { expenseMap[$0] }
             let uploaded = try await cloud.uploadAttachment(
                 tripID: tripID,

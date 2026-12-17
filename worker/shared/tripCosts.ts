@@ -45,9 +45,28 @@ export function asPaid(payment: Payment & { split_with?: string[]; id?: string }
   return !covered(payment) && !payment.split_with?.length && !splits.some(s => s.expense_id === payment.id);
 }
 
-/** With no explicit split each member bears their own payment. */
-export function participantsFor(payment: Payment & { split_with?: string[] }): string[] {
-  if (payment.split_with?.length) return payment.split_with;
+export function equalShares(amount: number, userIds: string[]): Array<{ user_id: string; amount: number }> {
+  userIds = [...new Set(userIds.filter(id => typeof id === "string" && id.length > 0))];
+  if (!userIds.length) return [];
+  const totalCents = Math.round(amount * 100);
+  const base = Math.floor(totalCents / userIds.length);
+  const remainder = totalCents - base * userIds.length;
+  return userIds.map((user_id, index) => ({
+    user_id,
+    amount: (base + (index < remainder ? 1 : 0)) / 100,
+  }));
+}
+
+/** Older clients sometimes wrote split rows without a matching participant
+ * list. Respect those rows, retaining the original order for rounding ties. */
+export function participantsFor(
+  payment: Payment & { id?: string; split_with?: string[] },
+  splits: { expense_id?: string; user_id?: string }[] = [],
+): string[] {
+  const listed = [...new Set(payment.split_with)];
+  const stored = new Set(splits.flatMap(s => s.expense_id === payment.id && s.user_id ? [s.user_id] : []));
+  if (stored.size && (stored.size !== listed.length || listed.some(id => !stored.has(id)))) return [...stored];
+  if (listed.length) return listed;
   return payersFor(payment).flatMap(p => p.user_id ? [p.user_id] : []);
 }
 

@@ -92,7 +92,8 @@ struct TripRecord: Codable, Identifiable, Hashable {
             notes: notes,
             timezone: timezone,
             shareToken: shareToken,
-            travelers: travelers
+            travelers: travelers,
+            currency: currency
         )
     }
 

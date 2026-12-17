@@ -220,6 +220,10 @@ actor LocalTripStore {
         }
     }
 
+    func canReadFile(storagePath: String) -> Bool {
+        FileManager.default.isReadableFile(atPath: filesDirectory.appendingPathComponent(storagePath).path)
+    }
+
     /// Raw bytes of a stored guest file, for copying into an account.
     func fileData(storagePath: String) -> Data? {
         try? Data(contentsOf: filesDirectory.appendingPathComponent(storagePath))

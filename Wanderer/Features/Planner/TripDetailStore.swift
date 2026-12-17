@@ -1215,43 +1215,13 @@ final class TripDetailStore: ObservableObject {
 
     // MARK: - Expenses
 
-    func addExpense(
-        title: String,
-        amount: Double,
-        currency: String,
-        category: ExpenseCategory,
-        paidBy: UUID?,
-        splitWith: [UUID],
-        spentAt: Date,
-        notes: String?
-    ) async {
-        let participants = splitWith.isEmpty ? members.map(\.userId) : splitWith
-        let share = amount / Double(max(1, participants.count))
-        var splitAmounts: [UUID: Double] = [:]
-        for participant in participants {
-            splitAmounts[participant] = share
-        }
-        _ = await addExpense(
-            title: title,
-            amount: amount,
-            currency: currency,
-            category: category,
-            paidBy: paidBy ?? currentUserId,
-            splitMode: .equal,
-            splitAmounts: splitAmounts,
-            spentAt: spentAt,
-            notes: notes
-        )
-    }
-
     @discardableResult
     func addExpense(
         title: String,
         amount: Double,
         currency: String,
         category: ExpenseCategory,
-        paidBy: UUID?,
-        payers: [ExpensePayer] = [],
+        payers: [ExpensePayer],
         reservationIds: [UUID] = [],
         flights: Bool = false,
         splitMode: ExpenseSplitMode,
@@ -1275,20 +1245,13 @@ final class TripDetailStore: ObservableObject {
                 "amount": .number(amount),
                 "currency": .string(currency),
                 "category": .string(category.rawValue),
-                "paid_by": .optional(paidBy),
                 "split_with": .array(participants.map { .string($0) }),
                 "split_mode": .string(splitMode.rawValue),
                 "spent_at": .string(Self.dayString(spentAt)),
                 "notes": .optional(notes),
                 "splits": .array(splitRows)
             ]
-            if payers.count > 1 {
-                body["paid_by"] = .null
-                body["payers"] = .array(payers.map(\.payment))
-            } else if let outside = payers.first?.externalPayer {
-                body["paid_by"] = .null
-                body["external_payer"] = .string(outside)
-            }
+            payers.writePayments(to: &body)
             if !reservationIds.isEmpty { body["reservation_ids"] = .array(reservationIds.map { .optional($0) }) }
             if flights { body["subcategory"] = .string("flights") }
             let created = try await cloud.addExpense(tripID: trip.id, body: body)

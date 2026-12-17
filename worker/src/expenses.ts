@@ -127,7 +127,9 @@ async function preparePayment(env: Env, target: SideTarget, body: Row, values: R
     values.paid_by = null;
     values.external_payer = null;
     values.payers = JSON.stringify(payers);
-  } else if (values.paid_by !== undefined || values.external_payer !== undefined) {
+  } else if (values.paid_by != null || values.external_payer != null) {
+    // Multi-payer expenses already have null legacy columns. Echoing those
+    // columns on an unrelated edit must not clear the contributions.
     if (values.external_payer && values.paid_by) throw new ApiError(400, "invalid_payer", "Use payers to record multiple payments.");
     if (values.paid_by != null && !(await target.members()).has(String(values.paid_by))) {
       throw new ApiError(400, "invalid_payer", "Choose a trip member or name an external payer.");
@@ -145,25 +147,36 @@ async function preparePayment(env: Env, target: SideTarget, body: Row, values: R
     values.split_mode = "equal";
     return [];
   }
-  if (payers && body.split_with !== undefined) {
+  const shared = payers || previous.payers;
+  if (body.split_with !== undefined) {
     const members = await target.members();
     if (!Array.isArray(body.split_with) || body.split_with.some(id => typeof id !== "string" || !members.has(normalizeId(id)))) {
       throw new ApiError(400, "invalid_split", "Split costs with trip members only.");
     }
+    if (new Set(body.split_with.map(normalizeId)).size !== body.split_with.length) {
+      throw new ApiError(400, "invalid_split", "Include each participant only once.");
+    }
   }
   const changedMembers = values.split_with !== undefined && values.split_with !== stored?.split_with;
-  if (mode === "update" && (payers || previous.payers) && body.splits === undefined &&
+  if (mode === "update" && shared && body.splits === undefined &&
       (memberAmount(previous) !== memberAmount(payment) || changedMembers)) {
     if ((values.split_mode ?? stored?.split_mode) !== "equal") throw new ApiError(400, "invalid_split", "Update the split amounts with the payments.");
     return []; // equal shares are derived from split_with when no stored amounts remain
   }
-  if (payers && Array.isArray(body.splits) && body.splits.length) {
+  if (Array.isArray(body.splits) && body.splits.length) {
+    const ids = new Set(body.splits.map(s => typeof s?.user_id === "string" ? normalizeId(s.user_id) : null));
+    const listed = splitWithList(values.split_with);
+    if (ids.size !== body.splits.length || (values.split_with !== undefined &&
+        (listed.length !== ids.size || listed.some(id => typeof id !== "string" || !ids.has(id))))) {
+      throw new ApiError(400, "invalid_split", "Include one share per participant.");
+    }
+    values.split_with ??= JSON.stringify([...ids]);
+    if (!shared) return body.splits;
     if (body.splits.some(s => typeof s?.amount !== "number" || Math.round(s.amount * 100) / 100 !== s.amount)) {
       throw new ApiError(400, "invalid_split", "Each share must be an amount with up to two decimal places.");
     }
     const cents = body.splits.reduce((sum, s) => sum + Math.round(s.amount * 100), 0);
-    if (cents !== Math.round(memberAmount(payment) * 100) ||
-        new Set(body.splits.map(s => String(s?.user_id).toLowerCase())).size !== body.splits.length) {
+    if (cents !== Math.round(memberAmount(payment) * 100)) {
       throw new ApiError(400, "invalid_split", "Split only the amount contributed by trip members, once per person.");
     }
   }

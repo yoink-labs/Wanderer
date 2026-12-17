@@ -102,3 +102,45 @@ export function storageName(fileName: string): string {
       .slice(0, 180) || "file"
   );
 }
+
+export async function mediaResponse(media: R2Bucket, key: string, request: Request): Promise<Response> {
+  // PDF.js can request the cross-reference table and first page before a
+  // large file finishes streaming. All byte requests use the same signed URL.
+  const partial = /^bytes=(\d+)-(\d*)$/i.exec(request.headers.get("range") ?? "");
+  const object = await media.get(key, partial ? { range: request.headers } : undefined);
+  if (!object) throw new ApiError(404, "not_found", "Not found.");
+  const headers: Record<string, string> = {
+    "cache-control": key.startsWith("public/") ? "public, max-age=31536000, immutable" : "private, max-age=3600",
+    "x-content-type-options": "nosniff",
+  };
+  const type = (object.httpMetadata?.contentType ?? "").split(";")[0].trim().toLowerCase();
+  if (INLINE_MEDIA_TYPES.has(type)) {
+    headers["content-type"] = type;
+  } else {
+    // HTML, SVG and anything else uploaded by a member must never run as a
+    // page on the API origin: download it, sandboxed.
+    const name = key.split("/").pop()!.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/, "");
+    headers["content-type"] = object.httpMetadata?.contentType ?? "application/octet-stream";
+    headers["content-disposition"] = `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+    headers["content-security-policy"] = "sandbox";
+  }
+  headers["accept-ranges"] = "bytes";
+  if (partial && (Number(partial[1]) >= object.size || (partial[2] && Number(partial[2]) < Number(partial[1])))) {
+    await object.body.cancel();
+    return new Response(null, { status: 416, headers: { "content-range": `bytes */${object.size}`, "accept-ranges": "bytes" } });
+  }
+  if (partial && object.range && "offset" in object.range) {
+    const offset = object.range.offset ?? 0;
+    const length = object.range.length ?? object.size - offset;
+    headers["content-range"] = `bytes ${offset}-${offset + length - 1}/${object.size}`;
+    headers["content-length"] = String(length);
+    return new Response(object.body, { headers, status: 206 });
+  }
+  headers["content-length"] = String(object.size);
+  return new Response(object.body, { headers });
+}
+
+/** Shown in place by the apps (images, PDFs). Everything else is served as a sandboxed download. */
+const INLINE_MEDIA_TYPES = new Set([
+  "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "application/pdf",
+]);

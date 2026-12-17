@@ -50,6 +50,7 @@
 		524538897E715B9819A432D9 /* ConnectModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A07E5A74BA50B572C95557 /* ConnectModels.swift */; };
 		57A521B6954E1170B80C66EE /* DestinationListsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC32E03A392E7EC0B990494D /* DestinationListsView.swift */; };
 		584EB3B2DC0918223D7A2B28 /* TravelVisitEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 858A2C1167DE98DA8F3DA784 /* TravelVisitEditor.swift */; };
+		59FE6C150E1A8BC75C8ACFD0 /* PayerEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6F33284E4F58BF7BA61B4B6 /* PayerEditor.swift */; };
 		5D333E21EF1CBE0C66D5A54E /* TripAttachmentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB86F69472D5706EAFB68DBC /* TripAttachmentsView.swift */; };
 		5EBF60E66093E5D81979DC05 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E171BD7ADC742A374405A144 /* RootView.swift */; };
 		5FAEB6005A3BD8BEA33613BF /* PlaceSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCC8BFA35C9D4C5BDBC16353 /* PlaceSearchView.swift */; };
@@ -69,6 +70,7 @@
 		77E2670E3A179071A1AF4BA2 /* FlightModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E84324DD90E9C2C4F1DD844E /* FlightModels.swift */; };
 		7C1FE113C89958EAD1323C28 /* ProfileAvatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71ADCE542CB24AB187F20814 /* ProfileAvatar.swift */; };
 		7CA2B278DA0C98AFBCBEC3C9 /* TripsBacking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 139E6CDC21F9B4DB1ECA89A7 /* TripsBacking.swift */; };
+		7E7BFFE1F8C532B8767E4175 /* ExpenseRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AE533480373E41EE6A029BB /* ExpenseRecord.swift */; };
 		7F6533E2197D2654B54ABCF5 /* ExpenseReceipts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CB14A0B41FC9CC47C7782C7 /* ExpenseReceipts.swift */; };
 		7FAD8E36BE9F9E7939056B49 /* TripsHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F821EEAC812B7309DAAB142 /* TripsHomeView.swift */; };
 		84C1A21D029A8C34D999EE04 /* GuideDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49D629CDD6308CB3B73C8BB7 /* GuideDetailView.swift */; };
@@ -185,6 +187,7 @@
 		47D71F678F3B4C1FC21ED47D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		485340E25E1BB38F5575799C /* ExpensesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpensesView.swift; sourceTree = "<group>"; };
 		49D629CDD6308CB3B73C8BB7 /* GuideDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideDetailView.swift; sourceTree = "<group>"; };
+		4AE533480373E41EE6A029BB /* ExpenseRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseRecord.swift; sourceTree = "<group>"; };
 		4E8C79615FAB050DEC30A5E3 /* TripDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripDetailView.swift; sourceTree = "<group>"; };
 		52C06AAE34D1878A99251406 /* TipJarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJarTests.swift; sourceTree = "<group>"; };
 		53CE45DE2D1E4D3D8DA0E507 /* OfflineReadCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineReadCache.swift; sourceTree = "<group>"; };
@@ -230,6 +233,7 @@
 		9CED402C874738F92140CF85 /* PlannerUndoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerUndoTests.swift; sourceTree = "<group>"; };
 		A397EC5A5BBC91655CF501D2 /* ShareTripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareTripView.swift; sourceTree = "<group>"; };
 		A5A07E5A74BA50B572C95557 /* ConnectModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectModels.swift; sourceTree = "<group>"; };
+		A6F33284E4F58BF7BA61B4B6 /* PayerEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayerEditor.swift; sourceTree = "<group>"; };
 		ACE4703B1CEF2FC247DD6686 /* Trip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trip.swift; sourceTree = "<group>"; };
 		AD6A451F9F6A80AC5AD6869A /* DestinationBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationBrowser.swift; sourceTree = "<group>"; };
 		AE27CCE1B726D127167825E0 /* EmailAuthSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailAuthSheet.swift; sourceTree = "<group>"; };
@@ -469,6 +473,7 @@
 			children = (
 				5DE407DB71B219355E1164AB /* AttachmentModels.swift */,
 				A5A07E5A74BA50B572C95557 /* ConnectModels.swift */,
+				4AE533480373E41EE6A029BB /* ExpenseRecord.swift */,
 				E84324DD90E9C2C4F1DD844E /* FlightModels.swift */,
 				CDBC5B12D3AB93D2E0281C13 /* ISODate.swift */,
 				606D36FA95F6EE1648FEACD7 /* LanguageOption.swift */,
@@ -576,6 +581,7 @@
 				485340E25E1BB38F5575799C /* ExpensesView.swift */,
 				DAD998292E9E4BC7FFA9303D /* FilePicking.swift */,
 				39264A92DC0B4BDC12899344 /* LinkedFiles.swift */,
+				A6F33284E4F58BF7BA61B4B6 /* PayerEditor.swift */,
 				2D0680C192F6E732C0B2FA0D /* ReservationsView.swift */,
 				A397EC5A5BBC91655CF501D2 /* ShareTripView.swift */,
 				E01F040C1B9770F6A1F0255C /* SpendByDay.swift */,
@@ -740,6 +746,7 @@
 				57A521B6954E1170B80C66EE /* DestinationListsView.swift in Sources */,
 				CC66BEAE5BE8C7927890CCD7 /* EmailAuthSheet.swift in Sources */,
 				7F6533E2197D2654B54ABCF5 /* ExpenseReceipts.swift in Sources */,
+				7E7BFFE1F8C532B8767E4175 /* ExpenseRecord.swift in Sources */,
 				2A86BCA769BE5C0C54B726B3 /* ExpensesView.swift in Sources */,
 				9FA8AA633269ED1A2C8C05FF /* ExploreView.swift in Sources */,
 				1C69090C4D55778AC72999EA /* FilePicking.swift in Sources */,
@@ -763,6 +770,7 @@
 				7040B5C635E6D135AB22A5B9 /* NearbyIdeasView.swift in Sources */,
 				45DE9336C856C18DE7ADEC47 /* OfflineReadCache.swift in Sources */,
 				EFAEB0A6ABD7836B7092DD8B /* OnDeviceAI.swift in Sources */,
+				59FE6C150E1A8BC75C8ACFD0 /* PayerEditor.swift in Sources */,
 				9D9A2486F68D784D51824E2C /* PersonalItemsView.swift in Sources */,
 				D273DCCCEE15690F22C676B7 /* PhotoTravelImport.swift in Sources */,
 				FB89472B82212A69C85C79F5 /* PhotoTravelImportView.swift in Sources */,

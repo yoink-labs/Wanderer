@@ -1,5 +1,5 @@
 import type { Expense, ExpenseSplit, Member, Settlement } from "../types";
-import { covered, memberAmount, participantsFor, payersFor } from "../../../worker/shared/tripCosts";
+import { covered, equalShares, memberAmount, participantsFor, payersFor } from "../../../worker/shared/tripCosts";
 import { summaryName } from "./format";
 
 export interface DirectedDebt {
@@ -18,17 +18,7 @@ export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-export function equalShares(amount: number, userIds: string[]): Array<{ user_id: string; amount: number }> {
-  userIds = [...new Set(userIds.filter(id => typeof id === "string" && id.length > 0))];
-  if (!userIds.length) return [];
-  const totalCents = Math.round(amount * 100);
-  const base = Math.floor(totalCents / userIds.length);
-  const remainder = totalCents - base * userIds.length;
-  return userIds.map((user_id, index) => ({
-    user_id,
-    amount: (base + (index < remainder ? 1 : 0)) / 100,
-  }));
-}
+export { equalShares };
 
 export function sharesForExpense(expense: Expense, splits: ExpenseSplit[]): Array<{ user_id: string; amount: number }> {
   if (covered(expense)) return [];

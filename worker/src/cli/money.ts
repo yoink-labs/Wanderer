@@ -3,19 +3,11 @@
  * lib/money.ts: equal shares to the cent, largest-remainder rounding for
  * weighted splits, net balances and the fewest payments that settle them.
  */
-import { covered, memberAmount, participantsFor, payersFor } from "../../shared/tripCosts";
+import { covered, equalShares, memberAmount, participantsFor, payersFor } from "../../shared/tripCosts";
 import { ApiError } from "../http";
 import type { Bundle, Row } from "./shared";
 
 export const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
-
-function equalShares(amount: number, ids: string[]) {
-  if (!ids.length) return [];
-  const cents = Math.round(amount * 100);
-  const base = Math.floor(cents / ids.length);
-  const remainder = cents - base * ids.length;
-  return ids.map((user_id, index) => ({ user_id, amount: (base + (index < remainder ? 1 : 0)) / 100 }));
-}
 
 export function sharesFor(expense: Row, splits: Row[]) {
   if (covered(expense)) return [];

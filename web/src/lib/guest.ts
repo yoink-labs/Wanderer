@@ -388,3 +388,11 @@ export function guestTripDayForDate(bundle: Bundle, date: string): TripDay | nul
 export function guestNowStamp(): string {
   return isoFromZoned(dateOnly(new Date()), "12:00", estimatedTimezone());
 }
+
+export function deleteGuestReservation(local: Bundle, reservationId: string) {
+  local.reservations = local.reservations.filter((item) => item.id !== reservationId);
+  for (const e of local.expenses) {
+    e.reservation_ids = reservationIds(e).filter(id => id !== reservationId);
+    e.reservation_id = e.reservation_ids[0] ?? null;
+  }
+}

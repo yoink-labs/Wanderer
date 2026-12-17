@@ -39,6 +39,27 @@ struct SplitMathSettlement {
 }
 
 enum SplitMath {
+    /// Balances and settlements use a single currency, even when spending
+    /// summaries can show an estimated conversion of other expenses.
+    static func balances(
+        in currency: String, members: [UUID], expenses: [ExpenseRecord],
+        expenseSplits: [ExpenseSplitRecord], settlements: [SettlementRecord]
+    ) -> [UUID: Double] {
+        let expenseModels = expenses.filter { $0.currency.uppercased() == currency }.compactMap { expense in
+            SplitMathExpense(expense: expense, splits: expenseSplits.filter { $0.expenseId == expense.id })
+        }
+
+        let settlementModels = settlements.filter { $0.currency.uppercased() == currency }.map {
+            SplitMathSettlement(from: $0.fromUser, to: $0.toUser, amount: $0.amount)
+        }
+
+        return balances(
+            members: members,
+            expenses: expenseModels,
+            settlements: settlementModels
+        )
+    }
+
     /// Turns a total and per-person inputs into the amount each participant owes.
     static func amounts(
         total: Double,
