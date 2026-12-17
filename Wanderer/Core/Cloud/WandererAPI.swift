@@ -303,6 +303,24 @@ struct WandererAPI: Sendable {
         try await send("PATCH", "/v1/trips/\(tripID.uuidString)/places/\(placeID.uuidString)", body: body)
     }
 
+    func votePlace(tripID: UUID, placeID: UUID, value: Int) async throws -> PlaceVoteSummary {
+        try await send("PUT", "/v1/trips/\(tripID.uuidString)/places/\(placeID.uuidString)/vote",
+                       body: ["value": .integer(value)])
+    }
+
+    func placeComments(tripID: UUID, placeID: UUID) async throws -> [PlaceCommentRecord] {
+        try await send("GET", "/v1/trips/\(tripID.uuidString)/places/\(placeID.uuidString)/comments")
+    }
+
+    func addPlaceComment(tripID: UUID, placeID: UUID, body: String) async throws -> PlaceCommentRecord {
+        try await send("POST", "/v1/trips/\(tripID.uuidString)/places/\(placeID.uuidString)/comments",
+                       body: ["body": .string(body)])
+    }
+
+    func deletePlaceComment(tripID: UUID, placeID: UUID, commentID: UUID) async throws {
+        try await sendEmpty("DELETE", "/v1/trips/\(tripID.uuidString)/places/\(placeID.uuidString)/comments/\(commentID.uuidString)")
+    }
+
     func deletePlace(tripID: UUID, placeID: UUID) async throws {
         try await sendEmpty("DELETE", "/v1/trips/\(tripID.uuidString)/places/\(placeID.uuidString)")
     }

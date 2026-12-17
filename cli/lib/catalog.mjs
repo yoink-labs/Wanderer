@@ -215,6 +215,16 @@ export const tools = [
       type: 'object', properties: { ...suggestionFields, ...provenance }, required: ['name'], additionalProperties: false,
     } },
   }, ['trip', 'suggestions']),
+  op('suggestions_vote', 'Set or clear your vote on a suggestion.', {
+    trip, place, vote: enumeration('Your vote.', ['up', 'down', 'clear']),
+  }, ['trip', 'place', 'vote']),
+  op('suggestions_comments_list', 'Read suggestion comments oldest first.', { trip, place }, ['trip', 'place'], R),
+  op('suggestions_comment_add', 'Comment on a suggestion.', {
+    trip, place, body: text('Comment text.', 2000),
+  }, ['trip', 'place', 'body']),
+  op('suggestions_comment_delete', 'Delete your comment, or any comment as trip owner.', {
+    trip, place, comment: text('Comment id or unique prefix (6+ characters).'),
+  }, ['trip', 'place', 'comment']),
   op('suggestions_promote', 'Add a suggestion to a day or omit day to save to Ideas.', {
     trip, place, day, time: placeFields.time,
   }, ['trip', 'place']),
@@ -373,7 +383,7 @@ export const serverTools = tools.filter(tool => !tool.local);
 /** MCP `initialize` instructions and the start of `wanderer guide`. Keep under ~1200 characters. */
 export const instructions = [
   'Wanderer plans trips: days with stops, bookings and their files, expenses and receipts, flights and updates.',
-  'Use suggestions_add for recommendations. places_list defaults to planned stops including Ideas. Filter by status and tags, use tags_list for counts, suggestions_promote to plan, suggestions_dismiss to hide or restore.',
+  'Use suggestions_add for recommendations. All members can use suggestions_vote, suggestions_comments_list and suggestions_comment_add. places_list defaults to planned stops including Ideas. Filter by status and tags, use tags_list for counts, suggestions_promote to plan, suggestions_dismiss to hide or restore.',
   'Start with trips_list, then trips_context for the trip you work on.',
   'References accept names: trips, days (number or date), stops, bookings, expenses, members ("me", name, email) and files can be given by title, id or id prefix; an ambiguous name returns candidates to choose from.',
   'Bookings use endpoint zones inferred from flight airports or set explicitly. Other times use the trip zone. Z and offsets take precedence.',

@@ -20,6 +20,7 @@ import type {
   PersonalLayer,
   PersonalOverride,
   Place,
+  PlaceComment,
   PlaceInput,
   Profile,
   Reservation,
@@ -166,6 +167,28 @@ export class WandererApi {
   }
 
   // Places
+  private suggestionPath(tripId: string, id: string) {
+    return `/v1/trips/${encodeURIComponent(tripId)}/places/${encodeURIComponent(id)}`;
+  }
+
+  votePlace(tripId: string, id: string, value: -1 | 0 | 1): Promise<{
+    place_id: string; upvotes: number; downvotes: number; score: number; my_vote: -1 | 0 | 1;
+  }> {
+    return this.request(this.suggestionPath(tripId, id) + "/vote", { method: "PUT", body: JSON.stringify({ value }) });
+  }
+
+  listPlaceComments(tripId: string, id: string): Promise<PlaceComment[]> {
+    return this.request(this.suggestionPath(tripId, id) + "/comments");
+  }
+
+  addPlaceComment(tripId: string, id: string, body: string): Promise<PlaceComment> {
+    return this.request(this.suggestionPath(tripId, id) + "/comments", { method: "POST", body: JSON.stringify({ body }) });
+  }
+
+  deletePlaceComment(tripId: string, id: string, commentId: string): Promise<{ deleted: boolean }> {
+    return this.request(this.suggestionPath(tripId, id) + "/comments/" + encodeURIComponent(commentId), { method: "DELETE" });
+  }
+
   addList(tripId:string,title:string,position:number):Promise<Bundle["lists"][number]> {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/lists`,{method:'POST',body:JSON.stringify({title,position})});
   }

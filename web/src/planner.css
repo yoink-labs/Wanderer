@@ -1110,3 +1110,18 @@ button.expense-row__copy:hover strong { color: var(--sea); }
   .suggestion-image { height: 98px; }
   .suggestion-card .button--small { padding-inline: 9px; }
 }
+
+.suggestion-card .discussion {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.discussion strong { color: var(--sea); }
+.discussion-comment { overflow-wrap: anywhere; }
+.discussion-comment p { white-space: pre-wrap; }
+.discussion form { display: grid; gap: 8px; }
+.discussion form button { justify-self: end; }

@@ -100,6 +100,16 @@ extension NewTripDraft {
     }
 }
 
+/// Returned by both the local and remote suggestion vote endpoints.
+struct PlaceVoteSummary: Decodable {
+    let upvotes, downvotes, score, myVote: Int
+
+    enum CodingKeys: String, CodingKey {
+        case upvotes, downvotes, score
+        case myVote = "my_vote"
+    }
+}
+
 /// Storage behind `TripsStore`.
 protocol TripsBacking {
     func load() async throws -> [TripRecord]

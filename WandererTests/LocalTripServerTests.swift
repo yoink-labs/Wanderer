@@ -35,10 +35,22 @@ final class LocalTripServerTests: XCTestCase {
         XCTAssertTrue(planned.isEmpty)
         let all = try await api.allPlaces(tripID: tripID)
         XCTAssertEqual(all.first?.tags, ["tea"])
+        let vote = try await api.votePlace(tripID: tripID, placeID: place.id, value: -1)
+        XCTAssertEqual(vote.score, -1)
+        let comment = try await api.addPlaceComment(tripID: tripID, placeID: place.id, body: " Early ")
+        let updated = try await api.allPlaces(tripID: tripID)
+        XCTAssertEqual(updated.first?.myVote, -1)
+        XCTAssertEqual(updated.first?.commentCount, 1)
         _ = try await api.updatePlace(tripID: tripID, placeID: place.id, body: ["status": .string("planned")])
         let ideas = try await api.places(tripID: tripID)
         XCTAssertEqual(ideas.map(\.id), [place.id])
         XCTAssertNil(ideas.first?.dayId)
+        _ = try await api.updatePlace(tripID: tripID, placeID: place.id, body: ["status": .string("maybe")])
+        let rows = try await api.placeComments(tripID: tripID, placeID: place.id)
+        XCTAssertEqual(rows.first?.body, "Early")
+        try await api.deletePlaceComment(tripID: tripID, placeID: place.id, commentID: comment.id)
+        let remaining = try await api.placeComments(tripID: tripID, placeID: place.id)
+        XCTAssertTrue(remaining.isEmpty)
     }
 
     func testMaybeClearsAnExistingScheduleAndRejectsAnExplicitDay() async throws {

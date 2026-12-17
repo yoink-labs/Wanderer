@@ -5,6 +5,9 @@ struct SuggestionsView: View {
     @Binding var showSuggestions: Bool
     @State private var editing: PlaceRecord?
     @State private var tagText = ""
+    @State private var top = false
+    @State private var discussion: PlaceRecord?
+    @State private var voting = Set<UUID>()
     @State private var adding = false
     @State private var status = "suggested"
     @State private var category: PlaceCategory?
@@ -20,10 +23,16 @@ struct SuggestionsView: View {
     }
 
     private var matches: [PlaceRecord] {
-        candidates.filter { place in
+        let rows = candidates.filter { place in
             guard category == nil || category == place.category else { return false }
             let available = Set(place.tags ?? [])
             return tags.isEmpty || (matchAll ? tags.isSubset(of: available) : !tags.isDisjoint(with: available))
+        }
+        guard top else { return rows }
+        return rows.sorted {
+            if ($0.score ?? 0) != ($1.score ?? 0) { return ($0.score ?? 0) > ($1.score ?? 0) }
+            if ($0.upvotes ?? 0) != ($1.upvotes ?? 0) { return ($0.upvotes ?? 0) > ($1.upvotes ?? 0) }
+            return $0.position < $1.position
         }
     }
 
@@ -49,6 +58,10 @@ struct SuggestionsView: View {
                 if store.suggestions.contains(where: { $0.status != "dismissed" && $0.mapCoordinate != nil }) {
                     Toggle("Show suggestions", isOn: $showSuggestions).font(.subheadline)
                 }
+                Picker("Sort", selection: $top) {
+                    Text("Default").tag(false)
+                    Text("Top voted").tag(true)
+                }.pickerStyle(.segmented)
                 filters
                 if matches.isEmpty {
                     Text(candidates.isEmpty ? "No \(status) places yet." : "No places match these filters.")
@@ -65,11 +78,23 @@ struct SuggestionsView: View {
                         if !details.isEmpty {
                             Text(details.joined(separator: " · ")).font(.footnote).foregroundStyle(WandererTheme.muted)
                         }
+                        HStack {
+                            voteButton(place, 1)
+                            voteButton(place, -1)
+                            Text("Score \(place.score ?? 0)").font(.footnote)
+                            Spacer()
+                            Button("\(place.commentCount ?? 0)", systemImage: "bubble.left") {
+                                discussion = place
+                            }.accessibilityLabel("Comments, \(place.commentCount ?? 0)")
+                        }.buttonStyle(.bordered)
                         if store.canEditSuggestions { actions(place) }
                     }
                 }
             }
             .padding(WandererTheme.screenPadding)
+        }
+        .sheet(item: $discussion) { place in
+            SuggestionComments(store: store, place: place)
         }
         .alert("Edit tags", isPresented: Binding(
             get: { editing != nil },
@@ -86,6 +111,24 @@ struct SuggestionsView: View {
         } message: { place in
             Text("Separate tags for \(place.name) with commas.")
         }
+    }
+
+    private func voteButton(_ place: PlaceRecord, _ value: Int) -> some View {
+        let active = place.myVote == value
+        let count = (value == 1 ? place.upvotes : place.downvotes) ?? 0
+        let icon = value == 1 ? "hand.thumbsup" : "hand.thumbsdown"
+        return Button("\(count)", systemImage: active ? icon + ".fill" : icon) {
+            Task {
+                guard voting.insert(place.id).inserted else { return }
+                defer { voting.remove(place.id) }
+                do { try await store.vote(on: place, value: active ? 0 : value) }
+                catch { store.errorMessage = error.localizedDescription }
+            }
+        }
+        .tint(active ? Color.accentColor : WandererTheme.muted)
+        .accessibilityLabel(value == 1 ? "Upvotes, \(count)" : "Downvotes, \(count)")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .disabled(voting.contains(place.id))
     }
 
     @ViewBuilder private var filters: some View {
@@ -154,6 +197,70 @@ struct SuggestionsView: View {
                 }
                 Button("Dismiss") { Task { await store.dismiss(place) } }
             }.font(.subheadline).buttonStyle(.bordered)
+        }
+    }
+}
+
+private struct SuggestionComments: View {
+    @ObservedObject var store: TripDetailStore
+    let place: PlaceRecord
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [PlaceCommentRecord] = []
+    @State private var draft = ""
+    @State private var busy = false
+    @State private var failure: String?
+
+    private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        failure = nil
+        Task {
+            defer { busy = false }
+            do { try await operation() }
+            catch { failure = error.localizedDescription }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(place.name) {
+                    ForEach(rows) { row in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(row.authorName ?? row.authorEmail ?? "Traveler").font(.headline)
+                            if let date = ReservationRecord.date(from: row.createdAt) {
+                                Text(date.formatted()).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(row.body)
+                            if store.canDelete(row) {
+                                Button("Delete", role: .destructive) {
+                                    perform {
+                                        try await store.deleteComment(row, on: place)
+                                        rows.removeAll { $0.id == row.id }
+                                    }
+                                }.buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+                if busy { ProgressView() }
+                if let failure { Text(failure).foregroundStyle(.red) }
+                Section {
+                    TextField("Add a comment", text: $draft, axis: .vertical)
+                    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Button("Post comment") {
+                        perform {
+                            let row = try await store.addComment(to: place, body: text)
+                            rows.append(row)
+                            draft = ""
+                        }
+                    }.disabled(!(1...2000).contains(text.utf16.count))
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("Comments")
+            .toolbar { Button("Done") { dismiss() } }
+            .onAppear { perform { rows = try await store.comments(for: place) } }
         }
     }
 }

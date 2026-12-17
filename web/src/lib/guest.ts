@@ -1,6 +1,6 @@
 import { normalizeTags } from "./suggestions";
 import { memberAmount, reservationIds } from "../../../worker/shared/tripCosts";
-import type { Bundle, ChecklistItem, Expense, Member, NewTripInput, Place, Reservation, Settlement, Trip, TripDay } from "../types";
+import type { Bundle, ChecklistItem, Expense, Member, NewTripInput, Place, PlaceComment, Reservation, Settlement, Trip, TripDay } from "../types";
 import type { WandererApi } from "./api";
 import { addDays, dateOnly, dayCount, estimatedTimezone, isoFromZoned, rangeDays } from "./dates";
 
@@ -18,6 +18,27 @@ export const GUEST_MEMBER: Member = {
 
 function makeId(): string {
   return crypto.randomUUID();
+}
+
+export function guestSuggestion(bundle: Bundle, id: string) {
+  const place = bundle.suggestions.find(p => p.id === id);
+  if (!place) throw new Error("Suggestion not found.");
+  return place;
+}
+
+export function guestVote(place: Place, value: -1 | 0 | 1) {
+  place.my_vote = place.score = value;
+  place.upvotes = Number(value === 1);
+  place.downvotes = Number(value === -1);
+}
+
+export function guestComment(tripId: string, placeId: string, body: string): PlaceComment {
+  const now = new Date().toISOString();
+  return {
+    id: makeId(), trip_id: tripId, place_id: placeId, user_id: GUEST_OWNER_ID,
+    author_name: "You", author_email: null, author_avatar_url: null,
+    body, created_at: now, updated_at: now,
+  };
 }
 
 function emptyBundle(trip: Trip, days: TripDay[]): Bundle {

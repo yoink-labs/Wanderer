@@ -359,6 +359,66 @@ describe("idempotency", () => {
 });
 
 describe("trip suggestions", () => {
+  it("scopes discussion to suggestions and lets every member participate", async () => {
+    const { id } = await createTrip("voter_owner");
+    const other = await createTrip("voter_owner");
+    const base = `/v1/trips/${id}`;
+    const owner = token("voter_owner");
+    const editor = token("voter_editor");
+    const viewer = token("voter_viewer");
+    await addMember(id, await seedProfile("voter_editor"));
+    await addMember(id, await seedProfile("voter_viewer"), "viewer");
+    const [place, planned] = await json(await call("POST", base + "/places", {
+      token: owner, body: [{ name: "Garden", status: "suggested" }, { name: "Hotel" }],
+    }));
+    const path = base + "/places/" + place.id;
+    const vote = (token: string, value: unknown) => call("PUT", path + "/vote", { token, body: { value } });
+    const post = (token: string, body: unknown) => call("POST", path + "/comments", { token, body: { body } });
+    const get = async (url: string, token = viewer) => json(await call("GET", url, { token }));
+    const comments: { id: string }[] = [];
+    for (const member of [owner, editor, viewer]) {
+      for (const value of [1, 1, -1, 0]) {
+        expect(await json(await vote(member, value))).toMatchObject({
+          place_id: place.id, score: value, my_vote: value, upvotes: Number(value === 1), downvotes: Number(value === -1),
+        });
+      }
+      const res = await post(member, "  Morning  ");
+      expect(res.status).toBe(201);
+      const comment = await json(res);
+      expect(comment).toMatchObject({ trip_id: id, place_id: place.id, body: "Morning", author_email: null, author_avatar_url: null });
+      comments.push(comment);
+    }
+    expect(await get(path + "/comments")).toEqual(comments);
+    expect((await vote(viewer, "1")).status).toBe(400);
+    for (const body of [" ", "x".repeat(2001), 12]) expect((await post(viewer, body)).status).toBe(400);
+    await vote(owner, 1);
+    await vote(editor, 1);
+    await vote(viewer, -1);
+    const summary = { upvotes: 2, downvotes: 1, score: 1, comment_count: 3 };
+    const bundle = await get(base + "/bundle");
+    expect(bundle.suggestions).toMatchObject([{ ...summary, my_vote: -1 }]);
+    expect(bundle.places).toMatchObject([{ id: planned.id }]);
+    expect(bundle.trip.place_count).toBe(1);
+    expect(await get(base + "/places")).toMatchObject([{ id: planned.id }]);
+    expect(await get(base + "/places?status=suggested", owner)).toMatchObject([{ ...summary, my_vote: 1 }]);
+    for (const wrong of [path.replace(id, other.id), base + "/places/" + planned.id]) {
+      expect((await call("PUT", wrong + "/vote", { token: owner, body: { value: 1 } })).status).toBe(404);
+      expect((await call("GET", wrong + "/comments", { token: owner })).status).toBe(404);
+      expect((await call("POST", wrong + "/comments", { token: owner, body: { body: "No" } })).status).toBe(404);
+      expect((await call("DELETE", wrong + "/comments/" + comments[0].id, { token: owner })).status).toBe(404);
+    }
+    for (const status of ["planned", "dismissed"]) {
+      expect((await call("PATCH", path, { token: owner, body: { status } })).ok).toBe(true);
+    }
+    expect((await get(base + "/bundle")).suggestions).toMatchObject([summary]);
+    const remove = (token: string, index: number) => call("DELETE", path + "/comments/" + comments[index].id, { token });
+    expect((await remove(editor, 2)).status).toBe(403);
+    expect(await json(await remove(viewer, 2))).toEqual({ deleted: true });
+    expect(await json(await remove(owner, 1))).toEqual({ deleted: true });
+    expect((await remove(owner, 1)).status).toBe(404);
+    expect(await get(path + "/comments")).toEqual([comments[0]]);
+  });
+
   it("keeps recommendations separate through filtering, dismissal, restoration and promotion", async () => {
     const owner = token("suggestion_owner");
     const { id } = await createTrip("suggestion_owner");

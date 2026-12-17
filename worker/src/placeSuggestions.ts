@@ -4,8 +4,17 @@ import type { ResourceSpec } from "./index";
 
 export const placeColumns = `places.*, (SELECT json_group_array(tag ORDER BY tag) FROM place_tags
   WHERE place_id = places.id AND trip_id = places.trip_id) AS tags`;
+// Indexed lookups share the outer place and trip. Bind the requesting profile first.
+const forPlace = "place_id = places.id AND trip_id = places.trip_id";
+export const voteColumns = `
+  (SELECT count(*) FROM place_votes WHERE ${forPlace} AND value = 1) AS upvotes,
+  (SELECT count(*) FROM place_votes WHERE ${forPlace} AND value = -1) AS downvotes,
+  COALESCE((SELECT value FROM place_votes WHERE ${forPlace} AND user_id = ?), 0) AS my_vote`;
+export const memberColumns = `${placeColumns}, ${voteColumns},
+  (SELECT count(*) FROM place_comments WHERE ${forPlace}) AS comment_count`;
+
 export function withTags(row: Record<string, unknown>): Record<string, unknown> {
-  return { ...row, tags: JSON.parse(String(row.tags)) as string[] };
+  return { ...row, ...(row.upvotes == null ? {} : { score: Number(row.upvotes) - Number(row.downvotes) }), tags: JSON.parse(String(row.tags)) as string[] };
 }
 
 export function normalizeTags(input: unknown): string[] {

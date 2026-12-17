@@ -25,6 +25,11 @@ account.
 
 ## What is built
 
+Trip members, including viewers, can vote and comment on suggestions, sort by
+top votes, and delete their own comments. Owners can moderate all comments.
+Guest discussions stay on the device. Adding a suggestion to the plan hides
+its discussion and preserves it if the place returns to Suggestions.
+
 - **iPhone Duo / iPad** — the same SwiftUI app adapts by available width: the
   tab bar becomes a sidebar on a regular-width canvas, Home becomes a grid, and
   the planner puts the itinerary and map side by side. Large accessibility text

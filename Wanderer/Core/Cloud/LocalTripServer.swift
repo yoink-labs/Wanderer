@@ -109,6 +109,9 @@ actor LocalTripStore {
 
         var body = body
         if collection == "places" {
+            if parts.count >= 6 {
+                return interact(tripID, method, parts, body as? Row ?? [:])
+            }
             if method == "GET" {
                 func param(_ key: String) -> String? { query.first { $0.name == key }?.value }
                 let status = param("status") ?? "planned"
@@ -168,6 +171,46 @@ actor LocalTripStore {
         default:
             return notFound()
         }
+    }
+
+    private func interact(_ trip: String, _ method: String, _ parts: [String], _ body: Row) -> (Int, Any) {
+        let id = parts[4].lowercased()
+        var doc = document(trip)
+        guard var places = doc["places"], let index = places.firstIndex(where: { $0["id"] as? String == id }),
+              let status = places[index]["status"] as? String,
+              ["suggested", "maybe", "dismissed"].contains(status) else { return notFound() }
+        let invalid = (400, ["error": ["code": "invalid_input", "message": "Check your vote or comment."]])
+        var comments = doc["comments"] ?? []
+        var result: Row
+        switch (method, parts[5], parts.count) {
+        case ("PUT", "vote", 6):
+            guard let value = body["value"] as? Int, (-1...1).contains(value) else { return invalid }
+            result = ["upvotes": max(value, 0), "downvotes": max(-value, 0), "my_vote": value, "score": value]
+            places[index].merge(result) { _, new in new }
+            result["place_id"] = id
+        case ("GET", "comments", 6):
+            return (200, comments.filter { $0["place_id"] as? String == id })
+        case ("POST", "comments", 6):
+            guard let text = (body["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  (1...2000).contains(text.utf16.count) else { return invalid }
+            let now = Self.now()
+            result = ["id": UUID().uuidString.lowercased(), "trip_id": trip, "place_id": id,
+                      "user_id": Self.localUserID, "author_name": "You", "body": text,
+                      "created_at": now, "updated_at": now]
+            comments.append(result)
+        case ("DELETE", "comments", 7):
+            guard let i = comments.firstIndex(where: {
+                $0["place_id"] as? String == id && $0["id"] as? String == parts[6].lowercased()
+            }) else { return notFound() }
+            comments.remove(at: i)
+            result = ["deleted": true]
+        default: return notFound()
+        }
+        places[index]["comment_count"] = comments.filter { $0["place_id"] as? String == id }.count
+        doc["comments"] = comments
+        doc["places"] = places
+        save(trip, doc)
+        return (method == "POST" ? 201 : 200, result)
     }
 
     // MARK: Files
@@ -341,6 +384,8 @@ actor LocalTripStore {
         doc[collection]?.removeAll { ($0["id"] as? String)?.lowercased() == key }
 
         switch collection {
+        case "places":
+            doc["comments"]?.removeAll { $0["place_id"] as? String == key }
         case "days":
             // Deleting a day unschedules its places instead of losing them.
             doc["places"] = doc["places"]?.map { place in

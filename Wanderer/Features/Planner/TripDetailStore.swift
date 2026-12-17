@@ -935,6 +935,51 @@ final class TripDetailStore: ObservableObject {
         suggestions = rows.filter { ($0.status ?? "planned") != "planned" }
     }
 
+    func canDelete(_ comment: PlaceCommentRecord) -> Bool {
+        LocalTrips.isActive || comment.userId == currentUserId ||
+            members.contains { $0.userId == currentUserId && $0.role == .owner }
+    }
+
+    func vote(on place: PlaceRecord, value: Int) async throws {
+        guard let cloud else { throw APIError.notConfigured }
+        let summary = try await cloud.votePlace(tripID: trip.id, placeID: place.id, value: value)
+        guard let i = suggestions.firstIndex(where: { $0.id == place.id }) else { return }
+        var updated = suggestions[i]
+        updated.upvotes = summary.upvotes
+        updated.downvotes = summary.downvotes
+        updated.myVote = summary.myVote
+        updated.score = summary.score
+        suggestions[i] = updated
+    }
+
+    func comments(for place: PlaceRecord) async throws -> [PlaceCommentRecord] {
+        guard let cloud else { throw APIError.notConfigured }
+        let rows = try await cloud.placeComments(tripID: trip.id, placeID: place.id)
+        if let i = suggestions.firstIndex(where: { $0.id == place.id }) {
+            suggestions[i].commentCount = rows.count
+        }
+        return rows
+    }
+
+    func addComment(to place: PlaceRecord, body: String) async throws -> PlaceCommentRecord {
+        guard let cloud else { throw APIError.notConfigured }
+        let row = try await cloud.addPlaceComment(tripID: trip.id, placeID: place.id, body: body)
+        adjustCount(place, by: 1)
+        return row
+    }
+
+    func deleteComment(_ comment: PlaceCommentRecord, on place: PlaceRecord) async throws {
+        guard let cloud else { throw APIError.notConfigured }
+        try await cloud.deletePlaceComment(tripID: trip.id, placeID: place.id, commentID: comment.id)
+        adjustCount(place, by: -1)
+    }
+
+    private func adjustCount(_ place: PlaceRecord, by delta: Int) {
+        if let i = suggestions.firstIndex(where: { $0.id == place.id }) {
+            suggestions[i].commentCount = max(0, (suggestions[i].commentCount ?? 0) + delta)
+        }
+    }
+
     var canEditSuggestions: Bool {
         LocalTrips.isActive || members.contains { $0.userId == currentUserId && $0.role != .viewer }
     }
