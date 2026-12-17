@@ -19,6 +19,7 @@ import type { TripStore } from "./useTripStore";
 interface PlaceDialogProps {
   open: boolean;
   onClose: () => void;
+  onSaved?: () => void;
   store: TripStore;
   place?: Place | null;
   defaultDayId?: string | null;
@@ -86,6 +87,7 @@ interface NominatimResult {
 export function PlaceDialog({
   open,
   onClose,
+  onSaved,
   store,
   place = null,
   defaultDayId = null,
@@ -268,6 +270,7 @@ export function PlaceDialog({
           "success",
         );
       }
+      onSaved?.();
       onClose();
     } catch (caught) {
       setError(

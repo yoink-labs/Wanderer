@@ -50,7 +50,7 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
   if (!store.bundle) return <p className="tool-page" role="status">Loading suggestions…</p>;
   const days = store.bundle.days;
   const active = tags.length + Number(!!category);
-  const shownTags = [...counts.keys()].filter(tag => tag.toLowerCase().includes(tagQuery.trim().toLowerCase()))
+  const shownTags = !filtering ? [] : [...counts.keys()].filter(tag => tag.toLowerCase().includes(tagQuery.trim().toLowerCase()))
     .sort((a, b) => Number(tags.includes(b)) - Number(tags.includes(a)) ||
       counts.get(b)! - counts.get(a)! || a.localeCompare(b));
 
@@ -97,7 +97,7 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
       {tags.length > 2 && <span>+{tags.length - 2}</span>}
       <button className="text-link" onClick={() => setFilters({ ...initialFilters, status, query })}>Clear filters</button>
     </div>}
-    <Dialog open={filtering} className="suggestion-filters" title="Filter suggestions" onClose={() => setFiltering(false)}
+    {filtering && <Dialog open className="suggestion-filters" title="Filter suggestions" onClose={() => setFiltering(false)}
       footer={<>
         <button className="button" onClick={() => { setFilters({ ...initialFilters, status, query }); setTagQuery(""); }}>Reset</button>
         <button className="button button--primary" onClick={() => setFiltering(false)}>Show results ({matches.length})</button>
@@ -118,7 +118,7 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
           {!shownTags.length && <p>No matching tags.</p>}
         </div>
       </>}
-    </Dialog>
+    </Dialog>}
     {!matches.length && <p>{active || query ? "No places match these filters." : `No ${status} places yet.`}</p>}
     {matches.map(place => <article key={place.id} id={"suggestion-" + place.id} tabIndex={-1} className="suggestion-card">
       <div className="suggestion-summary">
@@ -164,7 +164,7 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
             ...point, address: address ?? locating.address, ...(!locating.photo_url && suggestionPhoto(extra)),
           }), "Location saved")} />
       </Dialog>}
-      {adding && <PlaceDialog open suggestion store={store} onClose={() => { setAdding(false); setFilters(initialFilters); }} />}
+      {adding && <PlaceDialog open suggestion store={store} onClose={() => setAdding(false)} onSaved={() => setFilters(initialFilters)} />}
       <Dialog open={!!moving} title="Add to itinerary" description={moving?.name} onClose={() => setMoving(null)}
         footer={<button className="button button--primary" disabled={busy || !day} onClick={() => moving && run(() => store.promote(moving, day), "Added to itinerary")}>Add to itinerary</button>}>
         <label className="field">Day<select value={day} onChange={e => setDay(e.target.value)}>

@@ -75,12 +75,12 @@ export function LocationSearch({ initial, onChoose, saving = false }: {
   saving?: boolean;
 }) {
   const { api } = useSession();
-  const [query, setQuery] = useState(initial);
+  const [query, setQuery] = useState(initial.slice(0, 180));
   const [results, setResults] = useState<Awaited<ReturnType<typeof api.searchPlaces>>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function search() {
-    if (saving || busy || !query.trim()) return;
+    if (saving || busy || query.trim().length < 2) return;
     const point = locationPoint(query, []);
     if (point) return onChoose(point);
     setBusy(true);
@@ -98,7 +98,7 @@ export function LocationSearch({ initial, onChoose, saving = false }: {
         <label className="field">Place or address
           <input placeholder="Name, address or coordinates" disabled={busy || saving} value={query} maxLength={180} onChange={e => { setQuery(e.target.value); setResults([]); setError(""); }} />
         </label>
-        <button className="button button--primary" disabled={busy || saving || !query.trim()}>Find on map</button>
+        <button className="button button--primary" disabled={busy || saving || query.trim().length < 2}>Find on map</button>
       </form>
       {results.map(hit => <button className="location-row" key={hit.place_id} disabled={saving} onClick={() => {
         const point = { lat: Number(hit.lat), lng: Number(hit.lon) };
