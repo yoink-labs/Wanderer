@@ -55,10 +55,14 @@ account.
 - **Home** — smart ordering (in progress / recently opened / up next), combined
   trip-and-guide search, covers, guide carousel, Booking.com stay search,
   travel stats, loading skeletons and a recoverable load error.
-- **Planner** — day-scoped MapKit map with numbered pins and a routed day line,
+- **Planner** — day and whole-trip MapKit views with numbered pins, dotted
+  trails and animated flight paths using offline [OurAirports coordinates](https://ourairports.com/data/),
   a draggable sheet, day chips, place rows, booking strips, editable day notes,
   add-place search, place detail, manual arrange, route optimize, pin↔row
   selection sync, travel connectors, pin spreading and a fit-day control.
+  Trip map → Stops and locations lists itinerary stops and booking endpoints.
+  Tap a location to zoom or choose Locate to match a missing pin with Apple
+  Maps or coordinates. These personal pins last while the trip is open.
 - **Named lists** — unscheduled places group by list; create/delete in the tray
   and assign from the place sheet.
 - **Day management** — insert a day after another or delete one; later days and
@@ -79,8 +83,10 @@ account.
 - **Checklist** — packing/task list with progress and toggles.
 - **Share** — owners and editors can invite people by email as editors or
   viewers, withdraw pending invitations, or add travelers by name without
-  giving them access. Guest trips also support names. Owners can remove
-  members without losing earlier expenses or balances. The read-only public
+  giving them access. Guest trips also support names. Link a placeholder to an
+  existing member or an email invitation. The latter links on verified acceptance.
+  Review passengers, payers, shares and settlements before removal. Owners
+  can preserve history, transfer entries or leave them unassigned. The read-only public
   link stays active until the owner resets it. Invites use Resend with a Mail
   fallback when email is unconfigured.
 - **Nearby ideas** — MapKit local search around the selected day.

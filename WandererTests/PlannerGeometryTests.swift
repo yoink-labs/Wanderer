@@ -4,6 +4,31 @@ import XCTest
 @testable import Wanderer
 
 final class PlannerGeometryTests: XCTestCase {
+    func testFlightAcrossDateLineUsesAirportLocalDayAndShortArc() throws {
+        let flight = ReservationRecord(id: UUID(), tripId: UUID(), type: .flight, title: "SFO → NRT")
+        let route = try XCTUnwrap(FlightPath(flight))
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-07-02T03:00:00Z"))
+        XCTAssertEqual(route.departureDay(date, fallback: "Asia/Tokyo"), "2026-07-01")
+        XCTAssertGreaterThan(abs(route.position(at: 0.5).coordinate.longitude), 140)
+        XCTAssertNil(FlightPath(ReservationRecord(id: UUID(), tripId: UUID(), type: .flight, title: "Flight")))
+    }
+
+    func testWholeTripIncludesUnscheduledStopsAndBothEndsOfABooking() throws {
+        let trip = UUID()
+        let stop = PlaceRecord(id: UUID(), tripId: trip, name: "Station", lat: 34, lng: -118, category: .transport, position: 0)
+        let train = ReservationRecord(id: UUID(), tripId: trip, type: .train, title: "Train",
+                                      startLocation: "Station", endLocation: "35, -119")
+        let hotel = ReservationRecord(id: UUID(), tripId: trip, type: .lodging, title: "Find this hotel")
+        let rows = TripMapLocation.build(places: [stop], bookings: [train, hotel], days: [],
+                                         flights: [], zone: "America/Los_Angeles", personal: [:])
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows.compactMap { $0.point?.latitude }, [34, 34, 35])
+        XCTAssertNil(rows.last?.point)
+        var other = stop
+        other.lat = 37
+        XCTAssertNil(TripMapLocation.resolve("Station", places: [stop, other]))
+    }
+
     func testDistanceBetweenKnownCoordinates() {
         let copacabana = CLLocationCoordinate2D(latitude: -22.9711, longitude: -43.1822)
         let lapa = CLLocationCoordinate2D(latitude: -22.9134, longitude: -43.1797)

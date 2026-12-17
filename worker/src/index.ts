@@ -1,7 +1,8 @@
 import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
-import { addGuest, tripGuests, claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
+import { addGuest, tripGuests, transferEntries, claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
+
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
@@ -1546,12 +1547,20 @@ on("DELETE", "/v1/trips/:tripId/members/:id", async ({ env, user, params }) => {
   return json({ deleted: true });
 });
 
+on("POST", "/v1/trips/:tripId/attribution", async ({ env, user, request, params }) => {
+  const { tripId } = params;
+  const { ownerId } = await requireTrip(env, user.id, tripId, "write");
+  const body = await readJson<Record<string, unknown>>(request);
+  await transferEntries(env, tripId, user.id, ownerId, body);
+  return json({ deleted: true });
+});
+
 // --- invites ---------------------------------------------------------------
 
 on("GET", "/v1/trips/:tripId/invites", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");
   const rows = await env.DB.prepare(
-    "SELECT id, trip_id, email, role, expires_at, accepted_at, created_at FROM trip_invites WHERE trip_id = ? ORDER BY created_at DESC",
+    "SELECT id, trip_id, email, role, traveler, expires_at, accepted_at, created_at FROM trip_invites WHERE trip_id = ? ORDER BY created_at DESC",
   )
     .bind(params.tripId)
     .all();
@@ -1573,9 +1582,11 @@ on("POST", "/v1/trips/:tripId/invites", async ({ env, request, user, params }) =
     .bind(params.tripId)
     .first<{ title: string }>();
   const token = crypto.randomUUID();
-  const row = await saveInvite(env, params.tripId, user.id, email, role, token);
+  const traveler = typeof body.traveler === "string" ? body.traveler.trim() || null : null;
+  const row = await saveInvite(env, params.tripId, user.id, email, role, token, traveler);
   if (!row) {
     await requireTrip(env, user.id, params.tripId, "write");
+    if (traveler) throw new ApiError(409, "invite_conflict", "Check the traveler, pending invites and current members.");
     throw new ApiError(409, "already_member", "That person already has access to this trip.");
   }
 

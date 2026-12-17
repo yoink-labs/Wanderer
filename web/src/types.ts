@@ -115,6 +115,7 @@ export interface PaymentDetails {
   reimbursement?: "none" | "pending" | "reimbursed";
   reservation_id?: string | null;
   passenger?: string | null;
+  passenger_id?: string | null;
   ticket_number?: string | null;
   exchanged_ticket_number?: string | null;
   credit_reference?: string | null;
@@ -296,6 +297,7 @@ export interface Bundle {
 }
 
 export interface Invite {
+  traveler?: string | null;
   id: string;
   trip_id: string;
   email: string;

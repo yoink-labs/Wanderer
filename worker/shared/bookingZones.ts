@@ -18,20 +18,27 @@ export interface Route {
 
 const validZones = new Set<string>();
 
-function airport(location: unknown, fallback?: string) {
+export function airportCode(location: unknown, fallback?: string) {
   const value = typeof location === "string" ? location.trim() : "";
   const code = /^[A-Za-z]{3}$/.test(value) ? value.toUpperCase()
     : value.match(/\(([A-Z]{3})\)|^([A-Z]{3})\b/)?.slice(1).find(Boolean);
-  return byCode.get(code || fallback || "");
+  return code || fallback;
+}
+
+export function bookingAirportCodes(row: Route) {
+  const route = row.type === "flight" && typeof row.title === "string"
+    ? row.title.match(/\b([A-Z]{3})\s*(?:→|->|–|-|to)\s*([A-Z]{3})\b/) : null;
+  return {
+    from: airportCode(row.start_location, route?.[1]),
+    to: airportCode(row.end_location, route?.[2]),
+  };
 }
 
 export function bookingZones(row: Route, tripZone: string) {
   const metadata = row.metadata as Record<string, unknown> | undefined;
-  const flight = row.type === "flight";
-  const route = flight && typeof row.title === "string"
-    ? row.title.match(/\b([A-Z]{3})\s*(?:→|->|–|-|to)\s*([A-Z]{3})\b/) : null;
-  const choose = (explicit: unknown, location: unknown, code?: string) => {
-    const zone = typeof explicit === "string" && explicit ? explicit : flight ? airport(location, code) : undefined;
+  const { from, to } = bookingAirportCodes(row);
+  const choose = (explicit: unknown, code?: string) => {
+    const zone = typeof explicit === "string" && explicit ? explicit : row.type === "flight" && code ? byCode.get(code) : undefined;
     if (!zone) return tripZone;
     try {
       if (!validZones.has(zone)) {
@@ -44,8 +51,8 @@ export function bookingZones(row: Route, tripZone: string) {
     }
   };
   return {
-    departure: choose(metadata?.departure_timezone, row.start_location, route?.[1]),
-    arrival: choose(metadata?.arrival_timezone, row.end_location, route?.[2]),
+    departure: choose(metadata?.departure_timezone, from),
+    arrival: choose(metadata?.arrival_timezone, to),
   };
 }
 

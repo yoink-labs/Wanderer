@@ -1,6 +1,28 @@
 import Foundation
 
-enum TripRemoval {
+enum AttributionChoice: Hashable {
+    case keep, orphan, assign(UUID), transfer(String)
+}
+
+enum TripRemoval: Identifiable {
+    var id: String {
+        switch self {
+        case .traveler(let name): return "name-" + name
+        case .member(let member): return member.userId.uuidString
+        case .invite(let invite): return invite.id.uuidString
+        }
+    }
+
+    var memberID: UUID? {
+        if case .member(let member) = self { return member.userId }
+        return nil
+    }
+
+    var travelerName: String? {
+        if case .traveler(let name) = self { return name }
+        return nil
+    }
+
     case member(TripMemberProfile)
     case traveler(String)
     case invite(TripInviteRecord)
@@ -18,9 +40,9 @@ enum TripRemoval {
         case .member(let member):
             let email = member.profiles?.email
             let label = email.map { $0.isEmpty || $0 == member.displayName ? member.displayName : "\(member.displayName) (\($0))" }
-            return "\(label ?? member.displayName) will lose access to this trip. Past expenses stay on the trip. The public link will still work."
+            return "\(label ?? member.displayName) will lose access to this trip. The public link will still work."
         case .traveler(let name):
-            return "\(name) will leave the traveler list. Existing tickets and payments will stay as they are."
+            return "\(name) will leave the traveler list."
         case .invite(let invite):
             return "\(invite.email) won’t be able to join with this invitation."
         }
@@ -67,6 +89,7 @@ final class ShareStore: ObservableObject {
         let trip = detail.trip
         do {
             try await detail.refreshMembers()
+            try await detail.refreshAttributions()
             if LocalTrips.isActive {
                 let saved = GuestTripsStore.load().first { $0.id == trip.id }
                 travelers = saved?.travelers ?? trip.travelers ?? []
@@ -128,7 +151,7 @@ final class ShareStore: ObservableObject {
     }
 
     /// The Worker emails the invitation. A saved invitation can still need Mail.
-    func invite(tripID: UUID, email: String, role: TripRole) async -> Bool? {
+    func invite(tripID: UUID, email: String, role: TripRole, traveler: String?) async -> Bool? {
         guard let api, canWrite, !busy else { return nil }
         guard !invites.contains(where: { $0.isPending && $0.email.lowercased() == email }) else {
             errorMessage = "An invitation is already pending for this address."
@@ -137,7 +160,7 @@ final class ShareStore: ObservableObject {
         isSaving = true
         defer { isSaving = false }
         do {
-            let result = try await api.createInvite(tripID: tripID, email: email, role: role.rawValue)
+            let result = try await api.createInvite(tripID: tripID, email: email, role: role.rawValue, traveler: traveler)
             invites.removeAll { $0.id == result.invite.id }
             invites.insert(result.invite, at: 0)
             return result.emailed
@@ -147,11 +170,24 @@ final class ShareStore: ObservableObject {
         }
     }
 
-    func remove(_ target: TripRemoval, from detail: TripDetailStore) async -> Bool {
+    func remove(_ target: TripRemoval, from detail: TripDetailStore, choice: AttributionChoice) async -> Bool {
         guard canWrite, !busy else { return false }
         isSaving = true
         defer { isSaving = false }
         do {
+            if choice != .keep {
+                guard let api else { throw APIError.notConfigured }
+                var destination: UUID?
+                var replacement: String?
+                if case .transfer(let name) = choice { replacement = name }
+                if case .assign(let id) = choice { destination = id }
+                try await api.transferEntries(tripID: detail.trip.id, member: target.memberID,
+                                              traveler: target.travelerName, destination: destination, replacement: replacement)
+                NotificationCenter.default.post(name: .tripsChanged, object: nil)
+                isSaving = false
+                await load(detail)
+                return true
+            }
             switch target {
             case .member(let member):
                 guard role == .owner, member.role != .owner, member.userId != detail.currentUserId else { return false }
@@ -159,6 +195,7 @@ final class ShareStore: ObservableObject {
                 invites.removeAll { $0.email.lowercased() == member.profiles?.email?.lowercased() }
             case .traveler(let name):
                 try await saveTravelers(travelers.filter { $0 != name }, trip: detail.trip)
+                for index in invites.indices where invites[index].traveler == name { invites[index].traveler = nil }
             case .invite(let invite):
                 guard let api else { throw APIError.notConfigured }
                 try await api.withdrawInvite(tripID: detail.trip.id, inviteID: invite.id)

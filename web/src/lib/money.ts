@@ -47,6 +47,7 @@ export function sharesForExpense(expense: Expense, splits: ExpenseSplit[]): Arra
 }
 
 export function formerMemberName(id: string) {
+  if (/^00000000-....-8/.test(id)) return `Unassigned · ${id.slice(-6).toUpperCase()}`;
   return `Former member · ${id.slice(0, 6).toUpperCase()}`;
 }
 

@@ -20,7 +20,7 @@ import {
   UserRound,
   Wallet,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -51,7 +51,6 @@ import { PlaceDetail } from "../trip/PlaceDetail";
 import { ItineraryPane } from "../trip/ItineraryPane";
 import { dayUrl } from "../lib/tripLinks";
 import { hasCoordinates } from "../lib/route";
-import { MapPane } from "../trip/MapPane";
 import { NotesView } from "../trip/NotesView";
 import { OnlyYouPanel } from "../trip/OnlyYouPanel";
 import { PlaceDialog } from "../trip/PlaceDialog";
@@ -63,6 +62,7 @@ import { reservationDateKey } from "../lib/bookingDates";
 import { useTripStore } from "../trip/useTripStore";
 import type { Place, Reservation } from "../types";
 
+const MapPane = lazy(() => import("../trip/MapPane").then(module => ({ default: module.MapPane })));
 const WIDE_PLANNER = "(min-width: 1000px)";
 
 const TABS = [
@@ -229,9 +229,10 @@ export default function TripWorkspace() {
     (tab) => tab.id !== "files" || store.filesAvailable || tool === "files",
   );
   const planner = tool === "overview" || tool === "plan";
-  const canMap = planner && store.places.some(hasCoordinates);
+  const canMap = planner;
+  const hasRoute = store.places.some(p => p.category !== "note" || hasCoordinates(p)) || store.reservations.length > 0;
   const showMap =
-    canMap && (wide ? (mapVisible ?? tool === "plan") : mobileMap);
+    canMap && (wide ? (mapVisible ?? hasRoute) : mobileMap);
   const today = dateKeyInZone(new Date().toISOString(), trip.timezone);
   const day = params.get("day");
   const selectedDayId =
@@ -529,14 +530,18 @@ export default function TripWorkspace() {
         </div>
         {showMap && (
           <div className="planner-map">
-            <MapPane
-              places={store.places}
-              days={days}
-              focusDayId={tool === "plan" ? selectedDayId : null}
-              onFocusDay={selectDay}
-              selectedPlaceId={selectedPlaceId}
-              onSelectPlace={selectPlace}
-            />
+            <Suspense fallback={<p role="status">Loading map…</p>}>
+              <MapPane
+                bookings={store.reservations}
+                zone={trip.timezone}
+                places={store.places}
+                days={days}
+                focusDayId={tool === "plan" ? selectedDayId : null}
+                onFocusDay={selectDay}
+                selectedPlaceId={selectedPlaceId}
+                onSelectPlace={selectPlace}
+              />
+            </Suspense>
             {dayRoute && (
               <a
                 className="planner-directions"

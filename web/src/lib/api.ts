@@ -301,6 +301,12 @@ export class WandererApi {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/members`);
   }
 
+  transferEntries(tripId: string, source: { member: string } | { traveler: string }, destination: string | null, replacement?: string) {
+    return this.request(`/v1/trips/${encodeURIComponent(tripId)}/attribution`, {
+      method: "POST", body: JSON.stringify({ ...source, destination, replacement }),
+    });
+  }
+
   removeMember(tripId: string, userId: string): Promise<{ deleted: boolean }> {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" });
   }
@@ -309,10 +315,10 @@ export class WandererApi {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/invites`);
   }
 
-  invite(tripId: string, email: string, role: "editor" | "viewer"): Promise<Invite> {
+  invite(tripId: string, email: string, role: "editor" | "viewer", traveler?: string): Promise<Invite> {
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/invites`, {
       method: "POST",
-      body: JSON.stringify({ email, role }),
+      body: JSON.stringify({ email, role, traveler }),
     });
   }
 

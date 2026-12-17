@@ -133,7 +133,13 @@ cannot break the cron's query.
 
 ## Shared booking costs
 
-Apply migrations through `0011_expense_guests.sql` before deploying the API.
+Apply migrations through `0012_traveler_invites.sql` before deploying the API.
+
+A name-only traveler can be linked through the optional `traveler` field on
+an invitation or transferred to an existing member via
+`POST /v1/trips/:tripId/attribution`. Only an owner can transfer and remove
+an account member. Expense guests use distinct profile IDs. Sharing a name
+with a traveler never transfers an expense guest’s balance.
 Old expenses keep their amounts, payer and links. An expense can link to
 multiple shared bookings via `reservation_ids`, and a receipt to multiple
 expenses via `expense_ids`. Links must belong to the same trip. Lists replace

@@ -22,6 +22,10 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: worker/shared/airportZones.json
+        buildPhase: resources
+      - path: worker/shared/airportCoordinates.json
+        buildPhase: resources
       - path: Wanderer
         excludes:
           # StoreKit testing config: used by the scheme and unit tests, never

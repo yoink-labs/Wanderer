@@ -360,7 +360,12 @@ struct MemberBalance: Identifiable, Hashable {
     let initials: String
     let net: Double
 
-    static func formerName(_ id: UUID) -> String { "Former member · \(id.uuidString.prefix(6))" }
+    static func formerName(_ id: UUID) -> String {
+        if id.uuidString.firstMatch(of: #/^00000000-....-8/#) != nil {
+            return "Unassigned · \(id.uuidString.suffix(6))"
+        }
+        return "Former member · \(id.uuidString.prefix(6))"
+    }
     var id: UUID { userId }
     var isOwed: Bool { net > 0.005 }
     var owes: Bool { net < -0.005 }
@@ -514,6 +519,8 @@ struct TripInviteRecord: Codable, Identifiable, Hashable {
     let acceptedAt: String?
     let expiresAt: String?
 
+    var traveler: String?
+
     var isPending: Bool {
         acceptedAt == nil && (ReservationRecord.date(from: expiresAt) ?? .distantFuture) > Date()
     }
@@ -523,6 +530,7 @@ struct TripInviteRecord: Codable, Identifiable, Hashable {
         case tripId = "trip_id"
         case email
         case role
+        case traveler
         case acceptedAt = "accepted_at"
         case expiresAt = "expires_at"
     }
