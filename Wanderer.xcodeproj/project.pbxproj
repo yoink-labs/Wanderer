@@ -40,8 +40,10 @@
 		43F0E4D9B372A4F50382F3C6 /* GuestTripImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A938EDE5556DD46D58EA8B0 /* GuestTripImporter.swift */; };
 		45DE9336C856C18DE7ADEC47 /* OfflineReadCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53CE45DE2D1E4D3D8DA0E507 /* OfflineReadCache.swift */; };
 		47CB67A52FBE055B1FD12F2C /* TripToolComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2606A9BFCF3A50DFDF4F08F7 /* TripToolComponents.swift */; };
+		48FB1AAE35CDC69D7220D9E3 /* FlightPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6718C68A26B953E9366A1C32 /* FlightPath.swift */; };
 		4C73E07E662AB58A860AC19A /* CountryBoundaries.json in Resources */ = {isa = PBXBuildFile; fileRef = E9E7D9C5E1D9343F55DE86E7 /* CountryBoundaries.json */; };
 		4C81785AA566F238D3A642A2 /* LocalTripServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D802EE4CA804C7B6A8A7FD /* LocalTripServerTests.swift */; };
+		4CE10AEF0B87EE1D79BCCC7C /* airportCoordinates.json in Resources */ = {isa = PBXBuildFile; fileRef = 838132A509D0CE4FDCD33B28 /* airportCoordinates.json */; };
 		4D352ABD7864FE41761B6CF7 /* Wanderer.storekit in Resources */ = {isa = PBXBuildFile; fileRef = 607C35D11EE1B722BCDF03C4 /* Wanderer.storekit */; };
 		4DE7F6D17D21FE981D5FF0FA /* PlannerUndoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CED402C874738F92140CF85 /* PlannerUndoTests.swift */; };
 		4EF3498A30F986350829261F /* TripPDFExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FFE84B509D6A42620681B9B /* TripPDFExporter.swift */; };
@@ -50,6 +52,7 @@
 		524538897E715B9819A432D9 /* ConnectModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A07E5A74BA50B572C95557 /* ConnectModels.swift */; };
 		57A521B6954E1170B80C66EE /* DestinationListsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC32E03A392E7EC0B990494D /* DestinationListsView.swift */; };
 		584EB3B2DC0918223D7A2B28 /* TravelVisitEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 858A2C1167DE98DA8F3DA784 /* TravelVisitEditor.swift */; };
+		594FD8FBBFEDB2A64E0B3063 /* TripMapLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 463D3336A641E74DEDA41A27 /* TripMapLocation.swift */; };
 		59FE6C150E1A8BC75C8ACFD0 /* PayerEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6F33284E4F58BF7BA61B4B6 /* PayerEditor.swift */; };
 		5D333E21EF1CBE0C66D5A54E /* TripAttachmentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB86F69472D5706EAFB68DBC /* TripAttachmentsView.swift */; };
 		5EBF60E66093E5D81979DC05 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E171BD7ADC742A374405A144 /* RootView.swift */; };
@@ -127,6 +130,7 @@
 		EF37C8450DF59471988C3034 /* DailySpendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ACDC46B84107502F7CA4821 /* DailySpendTests.swift */; };
 		EFAEB0A6ABD7836B7092DD8B /* OnDeviceAI.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB9D3613420973DAF2FF8320 /* OnDeviceAI.swift */; };
 		EFF47E86C885FDA6E67160D9 /* TripExportsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A2746550DE2F87D6C59194 /* TripExportsTests.swift */; };
+		F137E62506B221F9A1B3E0BE /* airportZones.json in Resources */ = {isa = PBXBuildFile; fileRef = F013697CF4DF5B4B46FFB1B1 /* airportZones.json */; };
 		F84CA46EB066CAE3A265D416 /* PlannerStartDayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10A4DEB75CB30643D8E2EB7C /* PlannerStartDayTests.swift */; };
 		FA3EB09B8010329A8F7C82AE /* SampleItinerary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 594639FA8BE0BD4B6F45DCE9 /* SampleItinerary.swift */; };
 		FA767ED6DD3A13B1D33783D7 /* BookingTicket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 706F29C6FD72AEE60AA9F2F0 /* BookingTicket.swift */; };
@@ -183,6 +187,7 @@
 		3CB14A0B41FC9CC47C7782C7 /* ExpenseReceipts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseReceipts.swift; sourceTree = "<group>"; };
 		429FC03BBEA9FC63A71A2B8C /* PlannerGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerGeometry.swift; sourceTree = "<group>"; };
 		4593CAD5D6124451B87A0F0A /* PlannerGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerGeometryTests.swift; sourceTree = "<group>"; };
+		463D3336A641E74DEDA41A27 /* TripMapLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripMapLocation.swift; sourceTree = "<group>"; };
 		46E5D5651A1DD3D86ADC6AC5 /* TripExports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripExports.swift; sourceTree = "<group>"; };
 		47D71F678F3B4C1FC21ED47D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		485340E25E1BB38F5575799C /* ExpensesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpensesView.swift; sourceTree = "<group>"; };
@@ -205,6 +210,7 @@
 		63569DDAE2EC69C16A58C274 /* CloudAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAPITests.swift; sourceTree = "<group>"; };
 		6529D84648694842189BCC07 /* TravelStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelStores.swift; sourceTree = "<group>"; };
 		65635783A92321DA9B83473F /* DebugLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLaunch.swift; sourceTree = "<group>"; };
+		6718C68A26B953E9366A1C32 /* FlightPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightPath.swift; sourceTree = "<group>"; };
 		6DCC795CE658B7BD1697781E /* CloudConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudConfiguration.swift; sourceTree = "<group>"; };
 		6E0DBA9C09B5F697577A3EF3 /* TripSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripSettingsView.swift; sourceTree = "<group>"; };
 		6EC58C21C4AE6CEE2BF0538E /* TipJarConfigClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJarConfigClient.swift; sourceTree = "<group>"; };
@@ -218,6 +224,7 @@
 		78C3D65A830D477EAB3E28DC /* AIDaySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDaySheet.swift; sourceTree = "<group>"; };
 		7995E8A175F060E562A7EC70 /* WandererAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandererAPI.swift; sourceTree = "<group>"; };
 		7C75E3A80FA06040D0682622 /* VisitedPlacesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisitedPlacesView.swift; sourceTree = "<group>"; };
+		838132A509D0CE4FDCD33B28 /* airportCoordinates.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = airportCoordinates.json; sourceTree = "<group>"; };
 		85224A44E9AFA3B3A16611D5 /* ExploreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreView.swift; sourceTree = "<group>"; };
 		858A2C1167DE98DA8F3DA784 /* TravelVisitEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelVisitEditor.swift; sourceTree = "<group>"; };
 		8A83EEA0876887D4C66F8263 /* TripNotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripNotesView.swift; sourceTree = "<group>"; };
@@ -273,6 +280,7 @@
 		E9E7D9C5E1D9343F55DE86E7 /* CountryBoundaries.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = CountryBoundaries.json; sourceTree = "<group>"; };
 		EC32E03A392E7EC0B990494D /* DestinationListsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationListsView.swift; sourceTree = "<group>"; };
 		EE938851E76A6594D1D2B6A9 /* PlaceDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceDetailSheet.swift; sourceTree = "<group>"; };
+		F013697CF4DF5B4B46FFB1B1 /* airportZones.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = airportZones.json; sourceTree = "<group>"; };
 		F08DFC9293EDE1EB208DB540 /* WandererApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WandererApp.swift; sourceTree = "<group>"; };
 		F118BFE5839775BC82248AAA /* CountryAtlas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CountryAtlas.swift; sourceTree = "<group>"; };
 		F35A0CAB64FC2D39649C5BD5 /* FlightAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightAlerts.swift; sourceTree = "<group>"; };
@@ -453,6 +461,7 @@
 				7B88100EF22FC21F91A3ED02 /* Config */,
 				B49CE18C14D70B2746BAC060 /* Wanderer */,
 				09EFEBCCC1A3584D7F56F77E /* WandererTests */,
+				FBBE790773B6ACAFD4108274 /* worker */,
 				CF8B5AE04BBDDE470F8467D6 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -516,6 +525,7 @@
 			children = (
 				78C3D65A830D477EAB3E28DC /* AIDaySheet.swift */,
 				17CA550B1A652A690CE62511 /* DayNoteView.swift */,
+				6718C68A26B953E9366A1C32 /* FlightPath.swift */,
 				540B4AAB58475E1CC20E0B65 /* NearbyIdeasView.swift */,
 				37E90060C0555135B8D76B41 /* PersonalItemsView.swift */,
 				EE938851E76A6594D1D2B6A9 /* PlaceDetailSheet.swift */,
@@ -526,6 +536,7 @@
 				767CE56211A97036FA75CA5F /* PlannerView.swift */,
 				603331EBAB677D57E2040D95 /* TripDetailStore.swift */,
 				548D579388875871354EB0DA /* TripDetailStore+Balances.swift */,
+				463D3336A641E74DEDA41A27 /* TripMapLocation.swift */,
 			);
 			path = Planner;
 			sourceTree = "<group>";
@@ -592,6 +603,15 @@
 			path = TripTools;
 			sourceTree = "<group>";
 		};
+		F0EE791E6ACA43BB1F229C94 /* shared */ = {
+			isa = PBXGroup;
+			children = (
+				838132A509D0CE4FDCD33B28 /* airportCoordinates.json */,
+				F013697CF4DF5B4B46FFB1B1 /* airportZones.json */,
+			);
+			path = shared;
+			sourceTree = "<group>";
+		};
 		F6834E6ABC1C8A337EBCEB11 /* Home */ = {
 			isa = PBXGroup;
 			children = (
@@ -600,6 +620,14 @@
 				07BCF1FD5AB8A2D095611C80 /* HomeSkeleton.swift */,
 			);
 			path = Home;
+			sourceTree = "<group>";
+		};
+		FBBE790773B6ACAFD4108274 /* worker */ = {
+			isa = PBXGroup;
+			children = (
+				F0EE791E6ACA43BB1F229C94 /* shared */,
+			);
+			path = worker;
 			sourceTree = "<group>";
 		};
 		FBFEAB8F612B314B66573F09 /* Cloud */ = {
@@ -709,6 +737,8 @@
 				D139EFE2DA68DFA507F1DEB4 /* Assets.xcassets in Resources */,
 				B447BD5E990E6FB5FF2D3264 /* AtlasCities.json in Resources */,
 				4C73E07E662AB58A860AC19A /* CountryBoundaries.json in Resources */,
+				4CE10AEF0B87EE1D79BCCC7C /* airportCoordinates.json in Resources */,
+				F137E62506B221F9A1B3E0BE /* airportZones.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -753,6 +783,7 @@
 				925A3BEFFE32C0CE7A601B8E /* FileThumbnail.swift in Sources */,
 				62A1775E120BAE6997E021DD /* FlightAlerts.swift in Sources */,
 				77E2670E3A179071A1AF4BA2 /* FlightModels.swift in Sources */,
+				48FB1AAE35CDC69D7220D9E3 /* FlightPath.swift in Sources */,
 				43F0E4D9B372A4F50382F3C6 /* GuestTripImporter.swift in Sources */,
 				CC3D5714E664E124A84C30C7 /* GuestTripsBacking.swift in Sources */,
 				0377ADC9CCC4A161D2461FBD /* GuestTripsStore.swift in Sources */,
@@ -812,6 +843,7 @@
 				C5AF9EF650590A855022CD30 /* TripDetailView.swift in Sources */,
 				CCF896C8100C17DBD9F6B5D9 /* TripExports.swift in Sources */,
 				77110250E360EE29082A074E /* TripJournalView.swift in Sources */,
+				594FD8FBBFEDB2A64E0B3063 /* TripMapLocation.swift in Sources */,
 				3C3026BE42C761CC1E8D9285 /* TripNotesView.swift in Sources */,
 				4EF3498A30F986350829261F /* TripPDFExporter.swift in Sources */,
 				0DF95B391AB997430DD57CEC /* TripRecord.swift in Sources */,

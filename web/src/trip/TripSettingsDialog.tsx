@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { estimatedTimezone, isValidTimezone, timezoneOptions } from "../lib/dates";
@@ -36,8 +37,6 @@ export function TripSettingsDialog({
   const [startDate, setStartDate] = useState(trip?.start_date ?? "");
   const [endDate, setEndDate] = useState(trip?.end_date ?? "");
   const [ledgerly, setLedgerly] = useState(trip?.ledgerly_id ?? "");
-  const savedTravelers = (trip?.travelers ?? []).join("\n");
-  const [travelers, setTravelers] = useState(savedTravelers);
   const [currency, setCurrency] = useState(trip?.currency ?? "USD");
   const [timezone, setTimezone] = useState(
     trip?.timezone ?? estimatedTimezone(),
@@ -45,9 +44,6 @@ export function TripSettingsDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const zones = timezoneOptions();
-
-  // A conflicting edit refreshes the list. Keep the rest of the draft and its error.
-  useEffect(() => setTravelers(savedTravelers), [savedTravelers]);
 
   if (!trip) return null;
 
@@ -76,9 +72,6 @@ export function TripSettingsDialog({
         currency,
         timezone: timezone.trim(),
         ledgerly_id: ledgerly.trim() || null,
-        ...(travelers === savedTravelers ? {} : {
-          travelers: travelers.split("\n").map(name => name.trim()).filter(Boolean),
-        }),
       });
       toast("Trip settings saved", "success");
       onClose();
@@ -182,11 +175,9 @@ export function TripSettingsDialog({
             </datalist>
           </label>
         </div>
-        <label className="field">
-          <span className="field__label">Travelers without accounts</span>
-          <textarea rows={2} value={travelers} onChange={e => setTravelers(e.target.value)} />
-          <span className="field__hint">One name per line. Available for tickets and payments, without giving access.</span>
-        </label>
+        <Link className="text-link" to={`/trips/${trip.id}/share`} onClick={onClose}>
+          Manage travelers and invitations
+        </Link>
         <label className="field">
           <span className="field__label">Ledgerly trip ID</span>
           <input maxLength={120} value={ledgerly} onChange={e => setLedgerly(e.target.value)} />

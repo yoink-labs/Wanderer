@@ -15,6 +15,8 @@ struct ShareTripView: View {
     @State private var travelerName = ""
     @State private var inviteEmail = ""
     @State private var inviteRole = TripRole.editor
+    @State private var linkedTraveler = ""
+    @State private var choice = AttributionChoice.keep
     @State private var removal: TripRemoval?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var delivery: InviteDelivery?
@@ -88,22 +90,11 @@ struct ShareTripView: View {
         .background(WandererTheme.platinum.ignoresSafeArea())
         .task { await store.load(detail) }
         .refreshable { await store.load(detail) }
-        .confirmationDialog(
-            removal?.action ?? "Remove",
-            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
-            titleVisibility: .visible, presenting: removal
-        ) { target in
-            Button(target.action, role: .destructive) {
-                Task {
-                    if await store.remove(target, from: detail) {
-                        if case .invite = target { delivery = nil }
-                        LiggaHaptics.success()
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { target in
-            Text(target.message)
+        .onChange(of: store.travelers) { _, names in
+            if !names.contains(linkedTraveler) { linkedTraveler = "" }
+        }
+        .sheet(item: $removal) { target in
+            review(target)
         }
         .onChange(of: store.errorMessage) { _, message in
             if let message {
@@ -189,20 +180,20 @@ struct ShareTripView: View {
         let members = detail.members.map { member in
             let isYou = member.userId == detail.currentUserId
             let email = member.profiles?.email?.tripToolsNilIfEmpty ?? (isYou && !guest ? auth.userEmail.tripToolsNilIfEmpty : nil)
-            let name = isYou ? "You" : member.displayName
+            let name = member.displayName
             let canRemove = store.role == .owner && member.role != .owner && !isYou
             return Person(
                 id: member.id.uuidString,
                 name: name,
                 detail: name == email ? nil : email,
-                badge: member.role.title,
+                badge: isYou && !guest ? "\(member.role.title) · Your account" : member.role.title,
                 initials: member.initials,
                 removal: canRemove ? .member(member) : nil
             )
         }
         return members + store.travelers.map { name in
             Person(
-                id: "name-\(name)", name: name, detail: "Name only", badge: "No access",
+                id: "name-\(name)", name: name, detail: store.canWrite && !guest ? "Placeholder · Tap … to link" : "Placeholder", badge: "No access",
                 initials: String(name.split(separator: " ").prefix(2).compactMap(\.first)).uppercased(),
                 removal: store.canWrite ? .traveler(name) : nil
             )
@@ -213,7 +204,7 @@ struct ShareTripView: View {
         store.invites.filter(\.isPending).map { invite in
             let expiry = ReservationRecord.date(from: invite.expiresAt)?.formatted(date: .abbreviated, time: .omitted)
             return Person(
-                id: invite.id.uuidString, name: invite.email, detail: expiry.map { "Expires \($0)" },
+                id: invite.id.uuidString, name: invite.traveler.map { "\($0) · \(invite.email)" } ?? invite.email, detail: expiry.map { "Expires \($0)" },
                 badge: invite.role.title, initials: nil, removal: .invite(invite)
             )
         }
@@ -265,9 +256,10 @@ struct ShareTripView: View {
             if let target = person.removal {
                 Button {
                     fieldFocused = false
+                    choice = .keep
                     removal = target
                 } label: {
-                    Image(systemName: person.initials == nil ? "xmark.circle" : "person.badge.minus")
+                    Image(systemName: person.initials == nil ? "xmark.circle" : "ellipsis.circle")
                         .font(.ligga(.body, weight: .medium))
                         .foregroundStyle(WandererTheme.coralDeep)
                         .frame(width: 44, height: 44)
@@ -275,12 +267,116 @@ struct ShareTripView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(store.busy)
-                .accessibilityLabel("\(target.action), \(person.name)")
+                .accessibilityLabel("Manage \(person.name)")
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .frame(minHeight: 62)
+    }
+
+    private func entries(for target: TripRemoval) -> [String] {
+        let member = target.memberID
+        var passengerLabel = target.travelerName
+        if case .member(let person) = target, let name = person.profiles?.displayName?.tripToolsTrimmed.lowercased(),
+           !store.travelers.contains(where: { $0.lowercased() == name }),
+           !detail.members.contains(where: { $0.userId != member && $0.displayName.lowercased() == name }) {
+            passengerLabel = name
+        }
+        func matches(_ text: String?) -> Bool {
+            guard let name = target.travelerName, !name.isEmpty else { return false }
+            return text?.tripToolsTrimmed.lowercased() == name.lowercased()
+        }
+        var rows: [String] = []
+        for expense in detail.expenses {
+            var roles: [String] = []
+            let paid = expense.payers?.contains { payer in
+                member.map { $0 == payer.userId } ?? matches(payer.externalPayer)
+            } ?? false
+            if paid || (member.map { $0 == expense.paidBy } ?? matches(expense.externalPayer)) {
+                roles.append("Payer")
+            }
+            if expense.passengerId.map({ $0 == member }) ?? (
+                passengerLabel?.isEmpty == false && expense.passenger?.tripToolsTrimmed.lowercased() == passengerLabel?.lowercased()
+            ) {
+                roles.append("Passenger")
+            }
+            if let member, expense.splitWith.contains(member) || detail.expenseSplits.contains(where: {
+                $0.expenseId == expense.id && $0.userId == member
+            }) { roles.append("Split") }
+            if !roles.isEmpty {
+                rows.append("\(expense.title) · \(roles.joined(separator: ", ")) · \(expense.amount.formatted(.currency(code: expense.currency)))")
+            }
+        }
+        if let member {
+            for payment in detail.settlements where payment.fromUser == member || payment.toUser == member {
+                rows.append("Settlement · \(payment.settledAt.prefix(10)) · \(payment.amount.formatted(.currency(code: payment.currency)))")
+            }
+        }
+        return rows
+    }
+
+    private func review(_ target: TripRemoval) -> some View {
+        let rows = entries(for: target)
+        let canTransfer = !guest && (target.travelerName != nil || target.memberID != nil)
+        let action: String
+        switch choice {
+        case .assign where target.travelerName != nil: action = "Link account"
+        case .transfer: action = "Transfer and remove"
+        default: action = target.action
+        }
+        return NavigationStack {
+            List {
+                Section {
+                    Text(target.message)
+                    if let name = target.travelerName, let invite = store.invites.first(where: { $0.traveler == name }) {
+                        Text("The invitation to \(invite.email) stays active unless you withdraw it.")
+                    }
+                }
+                if target.travelerName != nil || target.memberID != nil {
+                    Section("Tagged entries · \(rows.count)") {
+                        if rows.isEmpty { Text("No tagged entries").foregroundStyle(.secondary) }
+                        ForEach(rows.indices, id: \.self) { Text(rows[$0]) }
+                    }
+                }
+                if canTransfer {
+                    Section {
+                        Picker("Entries", selection: $choice) {
+                            Text("Keep history unchanged").tag(AttributionChoice.keep)
+                            if !rows.isEmpty { Text("Leave unassigned").tag(AttributionChoice.orphan) }
+                            if let source = target.travelerName, !rows.isEmpty {
+                                ForEach(store.travelers.filter { $0 != source }, id: \.self) { name in
+                                    Text("Transfer to \(name) · Placeholder").tag(AttributionChoice.transfer(name))
+                                }
+                            }
+                            ForEach(detail.members.filter { $0.userId != target.memberID }) { member in
+                                Text(member.displayName + (member.userId == detail.currentUserId ? " (your account)" : member.profiles?.email.map { " · \($0)" } ?? ""))
+                                    .tag(AttributionChoice.assign(member.userId))
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } footer: {
+                        Text("Choose an account to move all listed entries to it. Unassigned payments stay in the trip totals.")
+                    }
+                }
+                Button(action, role: .destructive) {
+                    let selected = choice
+                    removal = nil
+                    Task {
+                        if await store.remove(target, from: detail, choice: selected) {
+                            if case .invite = target { delivery = nil }
+                            LiggaHaptics.success()
+                        }
+                    }
+                }
+                .disabled(store.busy)
+            }
+            .navigationTitle(target.travelerName ?? target.action)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { removal = nil } }
+            }
+        }
     }
 
     // MARK: - Add people
@@ -334,6 +430,23 @@ struct ShareTripView: View {
                     Text("View only").tag(TripRole.viewer)
                 }
                 .pickerStyle(.segmented)
+            }
+
+            if !addingName && !store.travelers.isEmpty {
+                Picker("Link on acceptance", selection: $linkedTraveler) {
+                    Text("New member").tag("")
+                    ForEach(store.travelers, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.menu)
+            }
+            let preview = addingName ? travelerName.tripToolsTrimmed : linkedTraveler
+            if !preview.isEmpty {
+                let rows = entries(for: .traveler(preview))
+                if !rows.isEmpty {
+                    Text(addingName ? "Matching entries" : "Moves to this account on acceptance")
+                        .font(.ligga(.subheadline, weight: .semibold))
+                    ForEach(rows.indices, id: \.self) { Text(rows[$0]).font(.ligga(.footnote)) }
+                }
             }
 
             TripToolPrimaryButton(
@@ -399,6 +512,10 @@ struct ShareTripView: View {
         fieldFocused = false
         if addingName {
             let name = travelerName.tripToolsTrimmed
+            guard !detail.members.contains(where: { $0.displayName.lowercased() == name.lowercased() }) else {
+                inviteError = "That name is already on an account here. Use a different name or initial for another traveler."
+                return
+            }
             Task {
                 if await store.addTraveler(name, trip: trip) {
                     travelerName = ""
@@ -418,11 +535,12 @@ struct ShareTripView: View {
         }
         delivery = .sending(email)
         Task {
-            guard let sent = await store.invite(tripID: trip.id, email: email, role: inviteRole) else {
+            guard let sent = await store.invite(tripID: trip.id, email: email, role: inviteRole, traveler: linkedTraveler.tripToolsNilIfEmpty) else {
                 delivery = nil
                 return
             }
             inviteEmail = ""
+            linkedTraveler = ""
             delivery = sent ? .sent(email) : .notSent(email)
             LiggaHaptics.success()
         }

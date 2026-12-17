@@ -173,3 +173,93 @@ describe("invites", () => {
     expect(after?.email).toBe("later@example.com");
   });
 });
+
+describe("trip attribution", () => {
+  it("links a duplicate name to the owner without adding a membership or losing their payment", async () => {
+    const trip = await createTrip("duplicate_owner");
+    const root = `/v1/trips/${trip.id}`;
+    const owner = { token: token("duplicate_owner") };
+    await call("PATCH", root, { ...owner, body: { travelers: ["Alex", "Pat"] } });
+    await call("POST", root + "/expenses", { ...owner, body: { title: "Ticket", amount: 35, passenger: "Alex", external_payer: "Alex" } });
+    const body = { traveler: "Alex", destination: trip.owner_id };
+    expect((await call("POST", root + "/attribution", { ...owner, body })).status).toBe(200);
+    const bundle = await json(await call("GET", root + "/bundle", owner));
+    expect(bundle.trip.travelers).toEqual(["Pat"]);
+    expect(bundle.members).toHaveLength(1);
+    expect(bundle.expenses[0]).toMatchObject({ passenger_id: trip.owner_id, paid_by: trip.owner_id, external_payer: null, amount: 35 });
+  });
+
+  it("links only on verified acceptance, preserving a shared payment's existing debt", async () => {
+    const trip = await createTrip("link_owner");
+    const root = `/v1/trips/${trip.id}`;
+    const owner = { token: token("link_owner") };
+    await call("PATCH", root, { ...owner, body: { travelers: ["Jo", "Pat"] } });
+    const friend = await seedProfile("link_friend", "jo@example.com");
+    await env.DB.prepare(`INSERT INTO expenses (id,trip_id,title,amount,spent_at,passenger,payers,split_with)
+      VALUES (?,?, 'Flight', 100,'2026-01-01','Jo',?,?)`).bind(crypto.randomUUID(),trip.id,
+      JSON.stringify([{ user_id: trip.owner_id, amount: 60 },{ external_payer: "Jo", amount: 40 }]),
+      JSON.stringify([trip.owner_id])).run();
+    const invite = await call("POST", root + "/invites", { ...owner, body: { email: "jo@example.com", traveler: "Jo" } });
+    expect(invite.status).toBe(201);
+    expect((await call("POST", root + "/invites", { ...owner, body: { email: "other@example.com", traveler: "Jo" } })).status).toBe(409);
+    const result = await call("POST", "/v1/invites/claim", { token: token("link_friend|jo@example.com") });
+    expect(await result.json()).toEqual({ claimed: [trip.id] });
+    const bundle = await json<any>(await call("GET", root + "/bundle", owner));
+    expect(bundle.trip.travelers).toEqual(["Pat"]);
+    expect(bundle.expenses[0].passenger).toBe("link_friend");
+    expect(bundle.expenses[0].payers[1]).toEqual({ user_id: friend, amount: 40 });
+    expect(bundle.expense_splits.map((s:any) => s.amount).sort()).toEqual([40,60]);
+  });
+
+  it("combines overlapping shares only for an owner and orphans named tickets without deleting them", async () => {
+    const trip = await createTrip("move_owner");
+    const root = `/v1/trips/${trip.id}`;
+    const owner = { token: token("move_owner") };
+    const member = await seedProfile("move_editor");
+    await addMember(trip.id, member);
+    await call("PATCH", root, { ...owner, body: { travelers: ["Jo"] } });
+    await env.DB.prepare(`INSERT INTO expenses (id,trip_id,title,amount,spent_at,passenger,paid_by,split_with)
+      VALUES (?,?, 'Dinner', 99,'2026-01-01','Jo',?,?)`).bind(crypto.randomUUID(),trip.id,member,
+      JSON.stringify([trip.owner_id, member])).run();
+    const body = { member, destination: trip.owner_id };
+    expect((await call("POST", root+"/attribution", { token: token("move_editor"), body })).status).toBe(403);
+    expect((await call("POST", root+"/attribution", { ...owner, body })).status).toBe(200);
+    expect((await call("POST", root+"/attribution", { ...owner, body: { traveler:"Jo", destination:null } })).status).toBe(200);
+    const bundle = await json<any>(await call("GET", root + "/bundle", owner));
+    expect(bundle.members).toHaveLength(1);
+    expect(bundle.expenses[0]).toMatchObject({ paid_by: trip.owner_id, passenger: null, split_with:[trip.owner_id] });
+    expect(bundle.expense_splits[0].amount).toBe(99);
+  });
+
+  it("rejects a self-settlement transfer and preserves the amount when unassigned", async () => {
+    const trip = await createTrip("settle_owner");
+    const member = await seedProfile("settle_member");
+    await addMember(trip.id, member);
+    const root = `/v1/trips/${trip.id}`;
+    const owner = { token: token("settle_owner") };
+    await env.DB.prepare(`INSERT INTO settlements (id,trip_id,from_user,to_user,amount,settled_at)
+      VALUES (?,?,?,?,15,'2026-01-01')`).bind(crypto.randomUUID(), trip.id, member, trip.owner_id).run();
+    const transfer = (destination: string | null) => call("POST", root + "/attribution", { ...owner, body: { member, destination } });
+    expect((await transfer(trip.owner_id)).status).toBe(409);
+    expect((await transfer(await seedProfile("not_on_trip"))).status).toBe(409);
+    expect((await transfer(null)).status).toBe(200);
+    const bundle = await json(await call("GET", root + "/bundle", owner));
+    expect(bundle.members).toHaveLength(1);
+    expect(bundle.settlements[0]).toMatchObject({ amount: 15, to_user: trip.owner_id });
+    expect(bundle.settlements[0].from_user).toMatch(/^00000000-....-8/);
+  });
+
+  it("moves a placeholder to another name without giving either person access", async () => {
+    const trip = await createTrip("placeholder_owner");
+    const root = `/v1/trips/${trip.id}`;
+    const owner = { token: token("placeholder_owner") };
+    await call("PATCH", root, { ...owner, body: { travelers: ["Jo", "Pat"] } });
+    await call("POST", root + "/expenses", { ...owner, body: { title: "Ticket", amount: 35, passenger: "Jo", external_payer: "Jo" } });
+    const body = { traveler: "Jo", destination: null, replacement: "Pat" };
+    expect((await call("POST", root + "/attribution", { ...owner, body })).status).toBe(200);
+    const bundle = await json(await call("GET", root + "/bundle", owner));
+    expect(bundle.members).toHaveLength(1);
+    expect(bundle.trip.travelers).toEqual(["Pat"]);
+    expect(bundle.expenses[0]).toMatchObject({ passenger: "Pat", external_payer: "Pat", amount: 35 });
+  });
+});

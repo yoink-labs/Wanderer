@@ -30,6 +30,8 @@ struct ExpenseRecord: Codable, Identifiable, Hashable {
     var payers: [ExpensePayer]?
     var externalPayer: String?
     var reimbursement: String?
+    var passenger: String?
+    var passengerId: UUID?
     var subcategory: String?
     var reservationIds: [UUID]?
     var splitWith: [UUID]
@@ -46,7 +48,8 @@ struct ExpenseRecord: Codable, Identifiable, Hashable {
         case currency
         case category
         case paidBy = "paid_by"
-        case payers, reimbursement, subcategory
+        case payers, reimbursement, subcategory, passenger
+        case passengerId = "passenger_id"
         case externalPayer = "external_payer"
         case reservationIds = "reservation_ids"
         case splitWith = "split_with"

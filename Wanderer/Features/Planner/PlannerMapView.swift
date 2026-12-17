@@ -5,18 +5,24 @@ extension PlaceRecord {
     /// The place's location bridged to MapKit, or `nil` when it has no pin yet.
     var mapCoordinate: CLLocationCoordinate2D? {
         guard let coordinate else { return nil }
-        return CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let point = CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        return CLLocationCoordinate2DIsValid(point) ? point : nil
     }
 }
 
 /// The full-bleed itinerary map. The selected day gets numbered pins and a
-/// solid route; the rest of the trip is a quiet layer of charcoal dots.
+/// dotted route; the rest of the trip is a quiet layer of charcoal dots.
 struct PlannerMapView: View {
     let selectedPlaces: [PlaceRecord]
     let otherPlaces: [PlaceRecord]
     @Binding var cameraPosition: MapCameraPosition
     /// The stop highlighted in both the map and the itinerary.
     let focusedPlaceID: UUID?
+    var flights: [FlightPath] = []
+    var wholeTrip = false
+    var bookingPins: [TripMapLocation] = []
+    @State private var selectedBooking: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onSelectPlace: (PlaceRecord) -> Void = { _ in }
     var onRegionChange: (MKCoordinateRegion) -> Void = { _ in }
 
@@ -36,24 +42,57 @@ struct PlannerMapView: View {
         otherPlaces.filter { $0.mapCoordinate != nil }
     }
 
-    private var legs: [(start: CLLocationCoordinate2D, end: CLLocationCoordinate2D)] {
-        let route = locatedSelected.map(\.coordinate)
+    private func legs(for pins: [PlannerPinItem]) -> [(start: CLLocationCoordinate2D, end: CLLocationCoordinate2D)] {
+        let route = pins.filter { !wholeTrip || $0.place.dayId != nil }.map(\.coordinate)
         guard route.count > 1 else { return [] }
         return (1..<route.count).map { (route[$0 - 1], route[$0]) }
     }
 
     /// Pin positions, spread apart when stops overlap at the current zoom.
-    private var displayCoordinates: [UUID: CLLocationCoordinate2D] {
-        PlannerGeometry.displayCoordinates(
-            for: locatedSelected.map { (id: $0.id, coordinate: $0.coordinate) },
+    private func displayCoordinates(for pins: [PlannerPinItem]) -> [String: CLLocationCoordinate2D] {
+        let stops = pins.map { (id: $0.id.uuidString, coordinate: $0.coordinate) }
+        let bookings = bookingPins.compactMap { row in row.point.map { (id: row.id, coordinate: $0) } }
+        return PlannerGeometry.displayCoordinates(
+            for: stops + bookings,
             metersPerPoint: metersPerPoint
         )
     }
 
     var body: some View {
-        let display = displayCoordinates
+        let pins = locatedSelected
+        let display = displayCoordinates(for: pins)
+        let trails = legs(for: pins)
 
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: flights.isEmpty || reduceMotion)) { tick in
+            let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) / 9
+            map(pins: pins, legs: trails, display: display, progress: reduceMotion ? 0.5 : phase)
+        }
+    }
+
+    private func map(
+        pins: [PlannerPinItem], legs: [(start: CLLocationCoordinate2D, end: CLLocationCoordinate2D)],
+        display: [String: CLLocationCoordinate2D], progress: Double
+    ) -> some View {
         Map(position: $cameraPosition) {
+            ForEach(flights) { flight in
+                MapPolyline(coordinates: flight.points)
+                    .stroke(WandererTheme.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [1, 6]))
+                Annotation(flight.origin, coordinate: flight.points[0]) {
+                    Text(flight.origin).font(.caption.bold()).padding(5).background(.regularMaterial, in: Capsule())
+                }.annotationTitles(.hidden)
+                Annotation(flight.destination, coordinate: flight.points[flight.points.count - 1]) {
+                    Text(flight.destination).font(.caption.bold()).padding(5).background(.regularMaterial, in: Capsule())
+                }.annotationTitles(.hidden)
+                let plane = flight.position(at: progress)
+                Annotation("Flight", coordinate: plane.coordinate) {
+                    Image(systemName: "airplane")
+                        .rotationEffect(.radians(plane.heading))
+                        .foregroundStyle(WandererTheme.charcoal)
+                        .padding(6).background(WandererTheme.route, in: Circle())
+                        .accessibilityLabel("Flight from \(flight.origin) to \(flight.destination)")
+                }.annotationTitles(.hidden)
+            }
+
             ForEach(locatedOthers) { place in
                 if let coordinate = place.mapCoordinate {
                     Annotation("", coordinate: coordinate, anchor: .center) {
@@ -76,15 +115,41 @@ struct PlannerMapView: View {
                             lineWidth: isLongTransfer(leg) ? 2 : 3,
                             lineCap: .round,
                             lineJoin: .round,
-                            dash: isLongTransfer(leg) ? [6, 8] : []
+                            dash: isLongTransfer(leg) ? [2, 7] : [1, 6]
                         )
                     )
             }
 
-            ForEach(locatedSelected) { item in
+            ForEach(bookingPins) { row in
+                if let point = display[row.id] {
+                    Annotation(row.name, coordinate: point) {
+                        Button {
+                            selectedBooking = selectedBooking == row.id ? nil : row.id
+                        } label: {
+                            Image(systemName: row.symbol)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(WandererTheme.charcoal)
+                                .frame(width: 30, height: 30)
+                                .background(WandererTheme.route, in: Circle())
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                                .shadow(radius: 2)
+                                .overlay(alignment: .top) {
+                                    if selectedBooking == row.id {
+                                        PlannerPinCallout(name: row.name).offset(y: -32)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(row.name), \(row.label)")
+                    }
+                    .annotationTitles(.hidden)
+                }
+            }
+
+            ForEach(pins) { item in
                 Annotation(
                     item.place.name,
-                    coordinate: display[item.place.id] ?? item.coordinate,
+                    coordinate: display[item.place.id.uuidString] ?? item.coordinate,
                     anchor: .center
                 ) {
                     Button {

@@ -10,6 +10,11 @@ struct PlannerView: View {
     @StateObject private var store: TripDetailStore
 
     @State private var selection: PlannerSelection = .unscheduled
+    @State private var showLocations = false
+    @State private var personalPins: [String: CLLocationCoordinate2D] = [:]
+    @State private var inspectedLocation: TripMapLocation?
+    @State private var tripCamera: MapCameraPosition = .automatic
+    @State private var tripMapOpen = false
     @State private var cameraPosition: MapCameraPosition = .automatic
     /// The stop highlighted on both the map and the itinerary list.
     @State private var focusedPlaceID: UUID?
@@ -129,6 +134,49 @@ struct PlannerView: View {
             .joined(separator: "|")
     }
 
+    private func flightPaths(_ bookings: [ReservationRecord]) -> [FlightPath] {
+        bookings.compactMap { FlightPath($0, status: store.flightStatus(for: $0.id)) }
+    }
+
+    private var dayFlights: [FlightPath] {
+        guard let currentDay else { return [] }
+        return store.visibleReservations.compactMap { booking in
+            guard let start = booking.parsedStart, booking.type == .flight,
+                  let path = FlightPath(booking, status: store.flightStatus(for: booking.id)),
+                  path.departureDay(start, fallback: trip.timezone) == currentDay.date else { return nil }
+            return path
+        }
+    }
+
+    private var mapLocations: [TripMapLocation] {
+        TripMapLocation.build(places: orderedPlaces, bookings: store.visibleReservations, days: store.days,
+                              flights: flightPaths(store.visibleReservations), zone: trip.timezone, personal: personalPins)
+    }
+
+    private var dayBookingPins: [TripMapLocation] {
+        mapLocations.filter { $0.bookingPin && $0.dayID == currentDayID && $0.point != nil }
+    }
+
+    private func mapPlaces(_ places: [PlaceRecord], locations: [TripMapLocation]) -> [PlaceRecord] {
+        let points = Dictionary(uniqueKeysWithValues: locations.compactMap { row in
+            row.point.map { (row.id, $0) }
+        })
+        return places.map { place in
+            var pin = place
+            if let point = points[place.id.uuidString] {
+                pin.lat = point.latitude
+                pin.lng = point.longitude
+            }
+            return pin
+        }
+    }
+
+    private var dayMapPlaces: [PlaceRecord] { mapPlaces(selectedPlaces, locations: mapLocations) }
+
+    private var dayMapPoints: [CLLocationCoordinate2D] {
+        dayMapPlaces.compactMap(\.mapCoordinate) + dayBookingPins.compactMap(\.point) + dayFlights.flatMap(\.points)
+    }
+
     private var selectedPlaces: [PlaceRecord] {
         switch selection {
         case .day(let dayID):
@@ -209,13 +257,23 @@ struct PlannerView: View {
         .overlay(alignment: .topTrailing) {
             VStack(spacing: 10) {
                 plannerMenu
+                Button { inspectedLocation = nil; tripCamera = .automatic; tripMapOpen = true } label: {
+                    Label("Trip map", systemImage: "map.fill")
+                        .font(.ligga(.subheadline, weight: .semibold))
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .accessibilityIdentifier("planner-trip-map")
                 // At the top detent the panel covers this spot and the map.
-                if panelFraction < 0.8, selectedPlaces.contains(where: { $0.coordinate != nil }) {
+                if panelFraction < 0.8, !dayMapPoints.isEmpty {
                     fitDayButton
                 }
             }
             .padding(.trailing, 16)
             .padding(.top, 8)
+        }
+        .fullScreenCover(isPresented: $tripMapOpen) {
+            tripMap
         }
         .task { await bootstrap() }
         .task {
@@ -242,6 +300,9 @@ struct PlannerView: View {
                 panelFraction = Self.detents[detentIndex]
             }
         }
+        .onChange(of: store.visibleReservations) { _, _ in framePlaces() }
+        .onChange(of: personalPins.keys.sorted()) { _, _ in framePlaces() }
+        .onChange(of: dayFlights.map { $0.origin + $0.destination }) { _, _ in framePlaces() }
         .onChange(of: coordinateSignature) { _, _ in
             framePlaces()
         }
@@ -368,10 +429,11 @@ struct PlannerView: View {
     private func compactLayout(_ proxy: GeometryProxy) -> some View {
         ZStack(alignment: .bottom) {
             PlannerMapView(
-                selectedPlaces: selectedPlaces,
+                selectedPlaces: dayMapPlaces,
                 otherPlaces: otherPlaces,
                 cameraPosition: $cameraPosition,
                 focusedPlaceID: focusedPlaceID,
+                flights: dayFlights, bookingPins: dayBookingPins,
                 onSelectPlace: { place in selectFromMap(place) },
                 onRegionChange: { region in visibleRegion = region }
             )
@@ -394,10 +456,11 @@ struct PlannerView: View {
     private func wideLayout(_ proxy: GeometryProxy) -> some View {
         ZStack(alignment: .leading) {
             PlannerMapView(
-                selectedPlaces: selectedPlaces,
+                selectedPlaces: dayMapPlaces,
                 otherPlaces: otherPlaces,
                 cameraPosition: $cameraPosition,
                 focusedPlaceID: focusedPlaceID,
+                flights: dayFlights, bookingPins: dayBookingPins,
                 onSelectPlace: { place in selectFromMap(place) },
                 onRegionChange: { region in visibleRegion = region }
             )
@@ -952,7 +1015,9 @@ struct PlannerView: View {
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: date)
 
+        let departures = Set(dayFlights.map(\.id))
         return store.visibleReservations.filter { reservation in
+            if departures.contains(reservation.id) { return true }
             guard let start = reservation.parsedStart else { return false }
             let end = reservation.parsedEnd ?? start
             let startDay = calendar.startOfDay(for: start)
@@ -1513,6 +1578,64 @@ struct PlannerView: View {
         .accessibilityIdentifier("planner-tools")
     }
 
+    private var tripMap: some View {
+        let locations = mapLocations
+        let missing = locations.filter { $0.point == nil }.count
+        let paths = flightPaths(store.visibleReservations)
+        return NavigationStack {
+            PlannerMapView(
+                selectedPlaces: mapPlaces(orderedPlaces.filter { $0.category != .note || $0.address != nil || $0.mapCoordinate != nil }, locations: locations),
+                otherPlaces: [], cameraPosition: $tripCamera,
+                focusedPlaceID: nil, flights: paths, wholeTrip: true,
+                bookingPins: locations.filter { $0.bookingPin && $0.point != nil },
+                onSelectPlace: { place in
+                    selection = place.dayId.map(PlannerSelection.day) ?? .unscheduled
+                    tripMapOpen = false
+                    selectFromMap(place)
+                }
+            )
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    if let inspectedLocation {
+                        Text(inspectedLocation.name).font(.headline)
+                    }
+                    Button { showLocations = true } label: {
+                        HStack {
+                            Label("Stops and locations (\(locations.count))", systemImage: "list.bullet")
+                            Spacer()
+                            if missing > 0 { Text("\(missing) to locate").font(.caption) }
+                            Image(systemName: "chevron.up")
+                        }
+                        .font(.ligga(.subheadline, weight: .semibold))
+                        .frame(minHeight: 44)
+                    }
+                    .disabled(locations.isEmpty)
+                    if !paths.isEmpty { Text("Planes illustrate the planned route.").font(.caption) }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(.regularMaterial)
+            }
+            .sheet(isPresented: $showLocations) {
+                TripLocationList(rows: locations, days: store.days, personal: personalPins) { row, point in
+                    showLocations = false
+                    inspectedLocation = row
+                    tripCamera = .region(MKCoordinateRegion(center: point, latitudinalMeters: 750, longitudinalMeters: 750))
+                } setPin: { row, point in
+                    personalPins[row.lookupKey] = point
+                    if point == nil { inspectedLocation = nil; tripCamera = .automatic }
+                }
+            }
+            .navigationTitle("Whole trip")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fit all") { inspectedLocation = nil; tripCamera = .automatic }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { tripMapOpen = false } }
+            }
+        }
+    }
+
     private var fitDayButton: some View {
         Button {
             withAnimation(.easeOut(duration: 0.18)) {
@@ -1646,7 +1769,7 @@ struct PlannerView: View {
     }
 
     private func framePlaces() {
-        let coordinates = selectedPlaces.compactMap(\.mapCoordinate)
+        let coordinates = dayMapPoints
         guard let region = PlannerGeometry.fittingRegion(
             for: coordinates,
             in: mapSize,
@@ -1667,7 +1790,7 @@ struct PlannerView: View {
         guard !didCenterOnDestination else { return }
         didCenterOnDestination = true
         Task {
-            guard let coordinate = await DestinationLocator.coordinate(for: trip.destination) else { return }
+            guard let coordinate = await DestinationLocator.coordinate(for: trip.destination), dayMapPoints.isEmpty else { return }
             let region = MKCoordinateRegion(
                 center: coordinate,
                 latitudinalMeters: 18_000,
@@ -1751,7 +1874,7 @@ struct PlannerView: View {
 
     /// When a trip has no pinned places yet, still start the map on the destination.
     private func frameDestinationIfNeeded() async {
-        guard store.visiblePlaces.contains(where: { $0.coordinate != nil }) == false else { return }
+        guard dayMapPoints.isEmpty, store.visiblePlaces.contains(where: { $0.coordinate != nil }) == false else { return }
         guard let results = try? await MapSearchService.search(trip.destination, near: nil),
               let first = results.first else {
             return

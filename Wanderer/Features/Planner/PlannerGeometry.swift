@@ -107,12 +107,12 @@ enum PlannerGeometry {
     /// on screen)` are pushed apart around their shared center so every number
     /// stays visible and tappable. Exact coordinates are untouched; callers keep
     /// using them for routes and distances.
-    static func displayCoordinates(
-        for places: [(id: UUID, coordinate: CLLocationCoordinate2D)],
+    static func displayCoordinates<ID: Hashable>(
+        for places: [(id: ID, coordinate: CLLocationCoordinate2D)],
         metersPerPoint: Double,
         pinDiameter: Double = 34
-    ) -> [UUID: CLLocationCoordinate2D] {
-        var result: [UUID: CLLocationCoordinate2D] = [:]
+    ) -> [ID: CLLocationCoordinate2D] {
+        var result: [ID: CLLocationCoordinate2D] = [:]
         for place in places {
             result[place.id] = place.coordinate
         }

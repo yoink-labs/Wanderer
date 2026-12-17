@@ -6,13 +6,21 @@ open the matching entry directly, including after a refresh.
 
 Overview shows the trip cover, up to four booking previews, travelers, trip
 notes and named saved-place lists. Open a preview to see its full ticket.
-The map is available in Overview and Itinerary when a place has coordinates.
-It starts open on wide itineraries. If the selected day has no pins, the map
-shows all pinned places and explains why.
+Overview and Itinerary both offer a map. Wide screens show it automatically
+for trips with pins or flights. Whole trip includes unscheduled stops. A day
+with no pins or mapped flights falls back to the whole trip. Flight paths
+use offline [OurAirports coordinates](https://ourairports.com/data/) and
+illustrate the route. Reduce Motion holds the plane still.
+
+Stops and locations lists each stop and booking endpoint. Whole trip numbers
+stops across days. Day views use the itinerary’s day numbers. Select a location
+to zoom to it. Locate accepts coordinates or a place search and keeps your
+choice in this tab only. Exact saved addresses can supply a booking pin
+when they match one unambiguous location.
 
 Select any stop or pin to open its details and edit notes. Times use the
 trip timezone for stops and each airport's timezone for flight reservations.
-Dashed map lines are straight-line connections, not driving routes. Travel labels
+Dotted lines connect stops in itinerary order. Travel labels
 estimate walking at 4.5 km/h from great-circle distances and say so explicitly.
 Missing coordinates, photos, hours, or addresses stay absent.
 
@@ -44,15 +52,16 @@ payment stays in the ledger.
 In Share, owners and editors can invite an editor or viewer by email,
 withdraw a pending invitation, or add travelers by name for tickets and
 payments. Name-only travelers have no trip access and also work on guest
-trips. Owners can remove members. Past payments and balances stay in Budget
-under a former member label. Reset the public link separately if needed.
+trips. Link a placeholder to an existing member or select it when sending
+an invitation. The link takes effect on verified acceptance. Review affected
+entries when removing someone. Keep history unchanged, transfer it or leave
+it unassigned. Only owners can remove account members. Reset the public link separately if needed.
 
 Under Paid by, choose Add payer for each additional contribution. Choose
 a trip member or Someone else for a named outside payer. The first payer
 covers the remainder. Split only the portion paid by members. Choose
 As paid if each person already paid their own share.
-Trip settings also supports editing the
-traveler list and Ledgerly ID. Neither grants access. A pending reimbursement
+Trip settings links to Share and lets you edit the Ledgerly ID. A pending reimbursement
 remains out of pocket until marked reimbursed. Both reimbursement states
 and external payments are excluded from group settlement. The web budget
 flags amounts it excludes in other currencies.

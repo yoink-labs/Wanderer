@@ -186,6 +186,14 @@ final class TripDetailStore: ObservableObject {
     var currentUserId: UUID? { cloudUserId }
 
     /// Share and Expenses must see the same set of active members.
+    func refreshAttributions() async throws {
+        guard let cloud else { throw APIError.notConfigured }
+        async let payments = cloud.expenses(tripID: trip.id)
+        async let shares = cloud.expenseSplits(tripID: trip.id)
+        async let transfers = cloud.settlements(tripID: trip.id)
+        (expenses, expenseSplits, settlements) = try await (payments, shares, transfers)
+    }
+
     func refreshMembers() async throws {
         guard let cloud else { throw APIError.notConfigured }
         let revision = membershipRevision

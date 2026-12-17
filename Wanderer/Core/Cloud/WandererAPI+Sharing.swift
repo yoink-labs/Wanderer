@@ -12,6 +12,14 @@ extension WandererAPI {
         ])
     }
 
+    func transferEntries(tripID: UUID, member: UUID?, traveler: String?, destination: UUID?, replacement: String?) async throws {
+        struct Result: Decodable { let deleted: Bool }
+        let _: Result = try await send("POST", "/v1/trips/\(tripID.uuidString)/attribution", body: [
+            "member": .optional(member), "traveler": .optional(traveler), "destination": .optional(destination),
+            "replacement": .optional(replacement)
+        ])
+    }
+
     func removeMember(tripID: UUID, userID: UUID) async throws {
         try await sendEmpty("DELETE", "/v1/trips/\(tripID.uuidString)/members/\(userID.uuidString)")
     }
@@ -45,7 +53,7 @@ extension WandererAPI {
 
     /// Creates the invite and asks the server to email it. `emailed` is false
     /// when Resend is not configured, so the UI can offer the Mail sheet.
-    func createInvite(tripID: UUID, email: String, role: String = "editor") async throws -> (invite: TripInviteRecord, emailed: Bool) {
+    func createInvite(tripID: UUID, email: String, role: String = "editor", traveler: String? = nil) async throws -> (invite: TripInviteRecord, emailed: Bool) {
         struct Payload: Decodable {
             let id: UUID
             let trip_id: UUID
@@ -53,12 +61,13 @@ extension WandererAPI {
             let role: TripRole
             let accepted_at: String?
             let expires_at: String?
+            let traveler: String?
             let email_delivered: Bool?
         }
         let payload: Payload = try await send(
             "POST",
             "/v1/trips/\(tripID.uuidString)/invites",
-            body: ["email": .string(email), "role": .string(role)],
+            body: ["email": .string(email), "role": .string(role), "traveler": .optional(traveler)],
             idempotent: true
         )
         return (
@@ -68,7 +77,8 @@ extension WandererAPI {
                 email: payload.email,
                 role: payload.role,
                 acceptedAt: payload.accepted_at,
-                expiresAt: payload.expires_at
+                expiresAt: payload.expires_at,
+                traveler: payload.traveler
             ),
             payload.email_delivered ?? false
         )

@@ -1,8 +1,8 @@
-import { Check, Copy, ExternalLink, Link2, Mail, RefreshCw, Send, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
+import { Check, Copy, ExternalLink, Link2, Mail, RefreshCw, Send, Trash2, Ellipsis, UserPlus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSession } from "../auth/session";
 import { Avatar } from "../components/Avatar";
-import { ConfirmDialog } from "../components/Dialog";
+import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { API_URL, ApiRequestError, shareUrl } from "../lib/api";
 import { fmtDate } from "../lib/dates";
@@ -26,14 +26,14 @@ function removalDetails(target: Removal) {
       const label = member.email && member.email !== name ? `${name} (${member.email})` : name;
       return {
         title: "Remove this member?",
-        message: `${label} will lose access to this trip. Past expenses stay on the trip. The public link will still work.`,
+        message: `${label} will lose access to this trip. The public link will still work.`,
         confirmLabel: "Remove member",
       };
     }
     case "traveler":
       return {
         title: "Remove this traveler?",
-        message: `${target.name} will leave the traveler list. Existing tickets and payments will stay as they are.`,
+        message: `${target.name} will leave the traveler list.`,
         confirmLabel: "Remove traveler",
       };
     case "invite":
@@ -43,6 +43,38 @@ function removalDetails(target: Removal) {
         confirmLabel: "Withdraw invite",
       };
   }
+}
+
+function taggedEntries(store: TripStore, target: Removal | null) {
+  if (!store.bundle || !target || target.kind === "invite") return [];
+  const id = target.kind === "member" ? target.member.user_id : null;
+  const matches = (value?: string | null) =>
+    target.kind === "traveler" && value?.trim().toLowerCase() === target.name.toLowerCase();
+  const { expenses, expense_splits, settlements, members, trip } = store.bundle;
+  const label = target.kind === "member" ? target.member.display_name?.trim().toLowerCase() : null;
+  const unique = label && !members.some(m => m.user_id !== id && memberName(m).toLowerCase() === label)
+    && !trip.travelers?.some(n => n.toLowerCase() === label);
+  const rows: string[] = [];
+  for (const e of expenses) {
+    const roles = [];
+    if ((id ? e.paid_by === id : matches(e.external_payer)) ||
+      e.payers?.some(p => id ? p.user_id === id : matches(p.external_payer))) roles.push("Payer");
+    if (e.passenger_id ? e.passenger_id === id : matches(e.passenger) ||
+      (unique && e.passenger?.trim().toLowerCase() === label)) roles.push("Passenger");
+    if (id && (e.split_with.includes(id) || expense_splits.some(s => s.expense_id === e.id && s.user_id === id))) roles.push("Split");
+    if (roles.length) rows.push(`${e.title} · ${roles.join(", ")} · ${e.currency} ${e.amount.toFixed(2)}`);
+  }
+  for (const s of settlements) {
+    if (id && [s.from_user, s.to_user].includes(id)) rows.push(`Settlement · ${s.settled_at.slice(0, 10)} · ${s.currency} ${s.amount.toFixed(2)}`);
+  }
+  return rows;
+}
+
+function EntryList({ rows }: { rows: string[] }) {
+  return <div className="quiet-note">
+    <strong>Tagged entries · {rows.length}</strong>
+    {rows.map((row, i) => <div key={i}>{row}</div>)}
+  </div>;
 }
 
 export function ShareView({ store }: { store: TripStore }) {
@@ -64,6 +96,11 @@ export function ShareView({ store }: { store: TripStore }) {
   const [regenerateOpen, setRegenerateOpen] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<Removal | null>(null);
+  const [destination, setDestination] = useState("keep");
+  const [linkedTraveler, setLinkedTraveler] = useState("");
+  const replacement = destination.startsWith("name:") ? destination.slice(5) : undefined;
+  const preview = byName ? name.trim() : linkedTraveler;
+  const entries = taggedEntries(store, pendingRemove);
   const [removing, setRemoving] = useState(false);
 
   const [refreshCount, setRefreshCount] = useState(0);
@@ -143,6 +180,9 @@ export function ShareView({ store }: { store: TripStore }) {
     setInviteError(null);
     if (byName) {
       const trimmed = name.trim();
+      if (members.some(m => memberName(m).toLowerCase() === trimmed.toLowerCase())) {
+        return setInviteError("That name is already on an account here. Use a different name or initial for another traveler.");
+      }
       if (!trimmed) return setInviteError("Enter a traveler’s name.");
       setInviting(true);
       try {
@@ -170,7 +210,8 @@ export function ShareView({ store }: { store: TripStore }) {
     }
     setInviting(true);
     try {
-      const created = await session.api.invite(store.tripId, clean, role);
+      const created = await session.api.invite(store.tripId, clean, role, linkedTraveler || undefined);
+      setLinkedTraveler("");
       setInvites((current) => [created, ...current.filter((item) => item.id !== created.id)]);
       setEmail("");
       toast(created.email_delivered ? `Invite sent to ${clean}` : "Invite saved. Email wasn’t sent. Copy the invite link below to share it.", created.email_delivered ? "success" : "info");
@@ -185,6 +226,14 @@ export function ShareView({ store }: { store: TripStore }) {
     if (!pendingRemove || busy || !store.canWrite) return;
     setRemoving(true);
     try {
+      if (destination !== "keep" && pendingRemove.kind !== "invite") {
+        const source = pendingRemove.kind === "member" ? { member: pendingRemove.member.user_id } : { traveler: pendingRemove.name };
+        await session.api.transferEntries(tripId, source, destination === "orphan" || replacement ? null : destination, replacement);
+        setLinkedTraveler("");
+        setRefreshCount(n => n + 1);
+        toast("Trip updated", "success");
+        return;
+      }
       switch (pendingRemove.kind) {
         case "invite": {
           const { invite } = pendingRemove;
@@ -202,6 +251,8 @@ export function ShareView({ store }: { store: TripStore }) {
         }
         case "traveler":
           await store.updateTrip({ travelers: guests.filter(item => item !== pendingRemove.name) });
+          setLinkedTraveler("");
+          setRefreshCount(n => n + 1);
           toast("Traveler removed", "success");
           break;
       }
@@ -211,6 +262,7 @@ export function ShareView({ store }: { store: TripStore }) {
         setRefreshCount(count => count + 1);
       }
     } finally {
+      setDestination("keep");
       setPendingRemove(null);
       setRemoving(false);
     }
@@ -245,6 +297,14 @@ export function ShareView({ store }: { store: TripStore }) {
               <p className="quiet-note">{byName
                 ? "Save a name for tickets and payments. This won’t send an email or give them access to the trip."
                 : "They can join by signing in with this email, even if they don’t have an account yet."}</p>
+              {!byName && guests.length > 0 && <label className="field">
+                <span className="field__label">Link on acceptance</span>
+                <select value={linkedTraveler} disabled={busy} onChange={event => setLinkedTraveler(event.target.value)}>
+                  <option value="">New member</option>
+                  {guests.map(g => <option key={g} value={g}>{g}</option>)}
+                </select>
+              </label>}
+              {preview && <EntryList rows={taggedEntries(store, { kind: "traveler", name: preview })} />}
               <form className={byName ? "invite-form invite-form--name" : "invite-form"} onSubmit={addPerson}>
                 {byName ? (
                   <label className="field">
@@ -283,16 +343,16 @@ export function ShareView({ store }: { store: TripStore }) {
             <div className="member-list">
               {members.map(member => {
                 const isYou = member.user_id === store.currentUserId;
-                const name = isYou ? "You" : memberName(member);
+                const name = memberName(member);
                 const removable = owner && !isYou && member.role !== "owner" && member.user_id !== trip?.owner_id;
                 return (
-                  <PersonRow key={member.user_id} name={name} avatarName={memberName(member)} detail={member.email !== name ? member.email : null}
+                  <PersonRow key={member.user_id} name={name} avatarName={memberName(member)} detail={[isYou && !isGuest && "Your account", member.email !== name && member.email].filter(Boolean).join(" · ")}
                     role={member.role} disabled={busy}
                     onRemove={removable ? () => setPendingRemove({ kind: "member", member }) : undefined} />
                 );
               })}
               {guests.map(name => (
-                <PersonRow key={`name-${name}`} name={name} role="traveler" detail="Name only" disabled={busy}
+                <PersonRow key={`name-${name}`} name={name} role="traveler" detail={canInvite ? "Placeholder · Use … to link" : "Placeholder"} disabled={busy}
                   onRemove={store.canWrite ? () => setPendingRemove({ kind: "traveler", name }) : undefined} />
               ))}
             </div>
@@ -314,7 +374,7 @@ export function ShareView({ store }: { store: TripStore }) {
                     <div className="pending-row" key={invite.id}>
                       <span className="pending-row__avatar"><Mail size={15} /></span>
                       <span className="pending-row__copy">
-                        <strong>{invite.email}</strong>
+                        <strong>{invite.traveler && `${invite.traveler} · `}{invite.email}</strong>
                         <small>{invite.role === "viewer" ? "Can view" : "Can edit"} · Expires {invite.expires_at ? fmtDate(invite.expires_at.slice(0, 10)) : "later"}</small>
                       </span>
                       {inviteLink && (
@@ -397,14 +457,33 @@ export function ShareView({ store }: { store: TripStore }) {
         busy={regenerating}
       />
       {pendingRemove && (
-        <ConfirmDialog
-          open
-          onClose={() => { if (!removing) setPendingRemove(null); }}
-          onConfirm={removePerson}
-          {...removalDetails(pendingRemove)}
-          destructive
-          busy={removing}
-        />
+        <Dialog open title={pendingRemove.kind === "traveler" ? "Manage traveler" : removalDetails(pendingRemove).title}
+          onClose={() => { if (!removing) { setPendingRemove(null); setDestination("keep"); } }}
+          footer={<button type="button" className="button button--danger" disabled={busy} onClick={removePerson}>
+            {replacement ? "Transfer and remove" : pendingRemove.kind === "traveler" && !["keep", "orphan"].includes(destination)
+              ? "Link account" : removalDetails(pendingRemove).confirmLabel}
+          </button>}>
+          <p className="dialog__message">{removalDetails(pendingRemove).message}</p>
+          {pendingRemove.kind !== "invite" && <>
+            {pendingRemove.kind === "traveler" && pending.some(i => i.traveler === pendingRemove.name) &&
+              <p>The invitation stays active unless you withdraw it.</p>}
+            <EntryList rows={entries} />
+            {!isGuest && <label className="field">
+              <span className="field__label">What happens to these entries?</span>
+              <select value={destination} disabled={busy} onChange={event => setDestination(event.target.value)}>
+                <option value="keep">Keep history unchanged</option>
+                {entries.length > 0 && <option value="orphan">Leave unassigned</option>}
+                {pendingRemove.kind === "traveler" && entries.length > 0 && guests.filter(g => g !== pendingRemove.name)
+                  .map(g => <option key={g} value={`name:${g}`}>Transfer to {g} · Placeholder</option>)}
+                {members.filter(m => pendingRemove.kind !== "member" || m.user_id !== pendingRemove.member.user_id)
+                  .map(m => <option key={m.user_id} value={m.user_id}>
+                    {pendingRemove.kind === "traveler" ? "Link to" : "Transfer to"} {memberName(m)} {m.user_id === store.currentUserId ? "(your account)" : m.email}
+                  </option>)}
+              </select>
+              <span className="field__hint">Unassigned payments stay in trip totals.</span>
+            </label>}
+          </>}
+        </Dialog>
       )}
     </div>
   );
@@ -430,8 +509,8 @@ function PersonRow({ name, avatarName, detail, role, onRemove, disabled }: {
       <span className={`member-role member-role--${role}`}>{roleLabels[role]}</span>
       {onRemove && (
         <button type="button" className="icon-button icon-button--quiet is-danger" disabled={disabled}
-          onClick={onRemove} aria-label={`Remove ${name} from trip`} title="Remove from trip">
-          <UserMinus size={17} />
+          onClick={onRemove} aria-label={`Manage ${name}`} title="Manage traveler">
+          <Ellipsis size={17} />
         </button>
       )}
     </div>
