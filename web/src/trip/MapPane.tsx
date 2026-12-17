@@ -2,7 +2,7 @@ import L from "leaflet";
 import { Expand, List } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtDate } from "../lib/dates";
-import { mapScope } from "../lib/route";
+import { hasCoordinates, mapScope } from "../lib/route";
 import { useTheme } from "../lib/theme";
 import { flightPaths } from "../lib/flightPaths";
 import { LocationList, mapLocations, saveMapPin, type MapLocation } from "./MapLocations";
@@ -25,6 +25,7 @@ interface MapPaneProps {
   bookings: Reservation[];
   zone: string;
   places: Place[];
+  suggestions?: Place[];
   days: TripDay[];
   focusDayId: string | null;
   onFocusDay: (dayId: string | null) => void;
@@ -36,6 +37,7 @@ export function MapPane({
   bookings,
   zone,
   places: rawPlaces,
+  suggestions,
   days,
   focusDayId,
   onFocusDay,
@@ -43,6 +45,11 @@ export function MapPane({
   onSelectPlace,
 }: MapPaneProps) {
   const theme = useTheme();
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const candidates = useMemo(() => (suggestions ?? []).filter(
+    (p): p is Place & { lat: number; lng: number } => p.status !== "dismissed" && hasCoordinates(p)
+  ), [suggestions]);
+  const pins = useMemo(() => showSuggestions ? candidates : [], [showSuggestions, candidates]);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
@@ -86,6 +93,7 @@ export function MapPane({
     // Recalculate bounds against the current pane size after layout changes.
     map.invalidateSize({ pan: false });
     const points = filtered.map((place) => L.latLng(place.lat, longitude(place.lng)));
+    for (const p of pins) points.push(L.latLng(p.lat, longitude(p.lng)));
     for (const row of bookingPins) {
       if (row.point) points.push(L.latLng(row.point.lat, longitude(row.point.lng)));
     }
@@ -106,7 +114,7 @@ export function MapPane({
       maxZoom: 15,
       animate: false,
     });
-  }, [filtered, routes, longitude, bookingPins]);
+  }, [filtered, routes, longitude, bookingPins, pins]);
   fitRef.current = fit;
 
   useEffect(() => {
@@ -199,6 +207,13 @@ export function MapPane({
     }
 
     const markers: L.Marker[] = [];
+    for (const p of pins) {
+      const label = document.createElement("span");
+      label.textContent = `Suggestion · ${p.name}`;
+      const icon = L.divIcon({ className: "suggestion-pin", html: "✧", iconSize: [26, 26] });
+      markers.push(L.marker([p.lat, longitude(p.lng)], { icon, title: label.textContent })
+        .bindPopup(label).addTo(layer));
+    }
     for (const row of bookingPins) {
       if (!row.point) continue;
       const text = document.createElement("span");
@@ -295,7 +310,7 @@ export function MapPane({
     restart();
     motion.addEventListener("change", restart);
     return () => { map.off("zoomend", spread); cancelAnimationFrame(frame); motion.removeEventListener("change", restart); };
-  }, [days, filtered, fit, rows, routes, longitude, bookingPins]);
+  }, [days, filtered, fit, rows, routes, longitude, bookingPins, pins]);
 
   useEffect(() => {
     const layer = layerRef.current;
@@ -357,6 +372,10 @@ export function MapPane({
         </button>
       </div>
 
+      {candidates.length > 0 && <label className="suggestion-toggle">
+        <input type="checkbox" checked={showSuggestions} onChange={e => setShowSuggestions(e.target.checked)} />
+        Show suggestions
+      </label>}
       <div className="map-pane__canvas">
         <div
           ref={containerRef}

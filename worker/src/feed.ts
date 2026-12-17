@@ -303,7 +303,7 @@ export async function agendaFor(env: FeedEnv, userId: string, url: URL): Promise
   const stops = await env.DB.prepare(
     `SELECT p.id, p.trip_id, t.title AS trip_title, t.timezone, p.name, p.address, p.start_time, 0 AS private
        FROM places p JOIN trips t ON t.id = p.trip_id
-      WHERE ${MEMBER}${tripClause} AND p.start_time >= ?3 AND p.start_time <= ?4
+      WHERE p.status = 'planned' AND ${MEMBER}${tripClause} AND p.start_time >= ?3 AND p.start_time <= ?4
      UNION ALL
      SELECT p.id, p.trip_id, t.title, t.timezone, p.name, p.address, p.start_time, 1
        FROM private_places p JOIN trips t ON t.id = p.trip_id

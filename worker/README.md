@@ -278,3 +278,17 @@ is safe to run twice. UUIDs are lowercased because Swift sends uppercase and
 D1 compares text exactly. Provide `identities.ndjson` (`{clerk_sub,
 profile_id, email}`) to map old users to Clerk subjects; unmapped profiles
 still import, they just cannot sign in yet.
+
+## Trip suggestions
+
+Migration `0013_place_suggestions.sql` adds status, tags and provenance to
+shared places. Under `/v1/trips/:tripId`, `GET /places` defaults to planned
+stops and Ideas. Filter with `status=planned|suggested|maybe|dismissed|all`,
+`category`, `list`, `tags=coffee,chess` and `tags_mode=any|all`. The bundle
+returns non-planned rows in `suggestions`. `GET /tags` gives totals and counts
+by status. Members can read, owners and editors can write.
+
+POST or PATCH accepts `status`, `source`, `recommended_by` and `tags` (up to
+20 strings of 1–64 characters, trimmed, lowercased and deduplicated). PATCH
+replaces the tag set. Only planned places may have a day. Dismiss or restore
+by changing status. Promote with `status: "planned"` and a day ID or null for Ideas.

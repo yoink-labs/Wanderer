@@ -5,7 +5,8 @@ import { addGuest, tripGuests, transferEntries, claimInvites, revokeMembership, 
 
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
-import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
+import { placeColumns, placeFilter, placeSpec, withTags } from "./placeSuggestions";
+import { RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { publishCover, type CoverLoader } from "./covers";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
 import {
@@ -303,6 +304,8 @@ export interface SideTarget {
   id: string;
   tripId: string;
   members: () => Promise<Set<string>>;
+  /** Reuse validated links across a bulk create. */
+  links?: Set<string>;
 }
 
 /** Expense and settlement participants only. Never use for access checks. */
@@ -381,9 +384,10 @@ function listQuery(spec: ResourceSpec, url: URL): { sql: string; binds: unknown[
   const order = url.searchParams.get("order") ?? spec.orderBy;
   const safeOrder = /^[a-z_]+$/.test(order) ? order : spec.orderBy;
   const dir = (url.searchParams.get("dir") ?? spec.orderDir ?? "asc").toLowerCase() === "desc" ? "DESC" : "ASC";
+  const filter = spec === placeSpec ? placeFilter(url.searchParams) : { sql: "", binds: [] };
   return {
-    sql: `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE trip_id = ? ORDER BY ${safeOrder} ${dir} LIMIT ? OFFSET ?`,
-    binds: [limit, offset],
+    sql: `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE trip_id = ?${filter.sql} ORDER BY ${safeOrder} ${dir}${spec === placeSpec ? ", id" : ""} LIMIT ? OFFSET ?`,
+    binds: [...filter.binds, limit, offset],
   };
 }
 
@@ -418,13 +422,14 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
       if (payload.length === 0) throw new ApiError(400, "invalid_body", "Send at least one record.");
       const groups: D1PreparedStatement[][] = [];
       const members = memberLoader(env, params.tripId);
+      const links = new Set<string>();
       for (const item of payload) {
         if (!isRecord(item)) throw new ApiError(400, "invalid_body", "Each record must be an object.");
         const row: Record<string, unknown> = { id: crypto.randomUUID(), ...pickWritable(spec, item) };
         row.trip_id = params.tripId;
         if (spec.createdBy) row[spec.createdBy] = user.id;
         const side = spec.sideStatements
-          ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members }, item, "create", row)
+          ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members, links }, item, "create", row)
           : [];
         if (spec.columns) side.push(readRow(env, String(row.id), params.tripId));
         groups.push([insertStatement(env, spec.table, row), ...side]);
@@ -477,7 +482,8 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
     pattern: `${base}/:id`,
     handler: async ({ env, user, params }) => {
       await requireTrip(env, user.id, params.tripId, "write");
-      const result = await env.DB.prepare(`DELETE FROM ${spec.table} WHERE id = ? AND trip_id = ?`)
+      const guard = spec === placeSpec ? " AND status = 'planned'" : "";
+      const result = await env.DB.prepare(`DELETE FROM ${spec.table} WHERE id = ? AND trip_id = ?${guard}`)
         .bind(params.id, params.tripId)
         .run();
       if (!result.meta.changes) throw new ApiError(404, "not_found", "That record was not found.");
@@ -630,7 +636,7 @@ on("POST", "/v1/me/avatar", async ({ env, request, user }) => {
 
 on("GET", "/v1/trips", async ({ env, user }) => {
   const rows = await env.DB.prepare(
-    `SELECT t.*, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id) AS place_count
+    `SELECT t.*, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id AND p.status = 'planned') AS place_count
        FROM trips t
       WHERE t.owner_id = ?
          OR EXISTS (SELECT 1 FROM trip_members m WHERE m.trip_id = t.id AND m.user_id = ?)
@@ -745,7 +751,7 @@ async function createDays(env: Env, tripId: string, start: string, count: number
 on("GET", "/v1/trips/:tripId", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");
   const row = await env.DB.prepare(
-    `SELECT t.*, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id) AS place_count
+    `SELECT t.*, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id AND p.status = 'planned') AS place_count
        FROM trips t WHERE t.id = ?`,
   )
     .bind(params.tripId)
@@ -971,7 +977,7 @@ async function reorderPlaces(env: Env, request: Request, tripId: string, userId:
     if (!found) throw new ApiError(400, "invalid_link", '"day_id" is not part of this trip.');
   }
   const table = userId ? "private_places" : "places";
-  const owner = userId ? " AND user_id = ?" : "";
+  const owner = userId ? " AND user_id = ?" : " AND status = 'planned'";
   const results = await env.DB.batch(
     (body.ids as string[]).map((id, position) =>
       env.DB.prepare(`UPDATE ${table} SET position = ?, day_id = ? WHERE id = ? AND trip_id = ?${owner}`)
@@ -991,36 +997,17 @@ on("POST", "/v1/trips/:tripId/personal/places/reorder", async ({ env, request, u
   return reorderPlaces(env, request, params.tripId, user.id);
 });
 
-registerTripResource(routes, "places", {
-  table: "places",
-  choices: { category: PLACE_CATEGORIES },
-  writable: [
-    "day_id",
-    "name",
-    "address",
-    "lat",
-    "lng",
-    "category",
-    "notes",
-    "website",
-    "phone",
-    "price_level",
-    "rating",
-    "photo_url",
-    "description",
-    "opening_hours",
-    "photo_credit",
-    "photo_source_url",
-    "start_time",
-    "end_time",
-    "position",
-    "visited_at",
-    "list_id",
-  ],
-  required: ["name"],
-  orderBy: "position",
-  createdBy: "created_by",
+on("GET", "/v1/trips/:tripId/tags", async ({ env, user, params }) => {
+  await requireTrip(env, user.id, params.tripId, "read");
+  const rows = await env.DB.prepare(`SELECT tag, COUNT(*) AS total,
+    SUM(status = 'planned') AS planned, SUM(status = 'suggested') AS suggested,
+    SUM(status = 'maybe') AS maybe, SUM(status = 'dismissed') AS dismissed
+    FROM place_tags t JOIN places p ON p.id = t.place_id AND p.trip_id = t.trip_id
+    WHERE t.trip_id = ? GROUP BY tag ORDER BY tag`).bind(params.tripId).all();
+  return json(rows.results);
 });
+
+registerTripResource(routes, "places", placeSpec);
 
 registerTripResource(routes, "lists", {
   table: "trip_lists",
@@ -1185,7 +1172,8 @@ function overrideTransform(row: PersonalOverrideRow): Record<string, unknown> {
 function personalStatements(env: Env, tripId: string, userId: string): D1PreparedStatement[] {
   return [
     env.DB.prepare(
-      "SELECT item_type, item_id, hidden, data, updated_at FROM personal_overrides WHERE trip_id = ? AND user_id = ?",
+      `SELECT item_type, item_id, hidden, data, updated_at FROM personal_overrides WHERE trip_id = ? AND user_id = ?
+       AND (item_type != 'place' OR item_id IN (SELECT id FROM places WHERE trip_id = personal_overrides.trip_id AND status = 'planned'))`,
     ).bind(tripId, userId),
     env.DB.prepare(
       "SELECT * FROM private_places WHERE trip_id = ? AND user_id = ? ORDER BY day_id, position, name",
@@ -1225,6 +1213,8 @@ on("PUT", "/v1/trips/:tripId/personal/overrides/:itemType/:itemId", async ({ env
   const body = await readJson<Record<string, unknown>>(request);
   const hidden = body.hidden === true;
   const data = cleanOverrideData(itemType, body.data ?? {});
+  if (itemType === "place" && !await env.DB.prepare("SELECT id FROM places WHERE trip_id = ? AND id = ? AND status = 'planned'")
+    .bind(params.tripId, params.itemId).first()) throw new ApiError(404, "not_found", "Planned place not found.");
   if (!hidden && Object.keys(data).length === 0) {
     // An empty override is the same as no override.
     await env.DB.prepare(
@@ -1469,11 +1459,11 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
   const [access, ...results] = await env.DB.batch<Record<string, unknown>>([
     accessStatement(env, user.id, tripId),
     env.DB.prepare(
-      `SELECT t.*, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id) AS place_count
+      `SELECT t.*, (SELECT COUNT(*) FROM places p WHERE p.trip_id = t.id AND p.status = 'planned') AS place_count
          FROM trips t WHERE t.id = ?`,
     ).bind(tripId),
     env.DB.prepare("SELECT * FROM trip_days WHERE trip_id = ? ORDER BY day_index").bind(tripId),
-    env.DB.prepare("SELECT * FROM places WHERE trip_id = ? ORDER BY position").bind(tripId),
+    env.DB.prepare(`SELECT ${placeColumns} FROM places WHERE trip_id = ? ORDER BY position`).bind(tripId),
     env.DB.prepare("SELECT * FROM trip_lists WHERE trip_id = ? ORDER BY position").bind(tripId),
     env.DB.prepare(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE trip_id = ? ORDER BY start_at`).bind(tripId),
     env.DB.prepare(`SELECT ${expenseSpec.columns} FROM expenses WHERE trip_id = ? ORDER BY spent_at DESC`).bind(tripId),
@@ -1488,12 +1478,14 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
   checkAccess(accessFrom(access.results[0] as { owner_id: string; role: string | null } | undefined, user.id, tripId), "read");
   const [trips, days, places, lists, reservations, expenses, splits, settlements, checklist, members, attachments, guests, ...personalRows] = results;
   const personal = personalFrom(personalRows);
+  const tagged = places.results.map(withTags);
   const trip = trips.results[0];
   if (!trip) throw new ApiError(404, "not_found", "That trip was not found.");
   return json({
     trip: tripView(trip),
     days: days.results ?? [],
-    places: places.results ?? [],
+    places: tagged.filter(p => p.status === "planned"),
+    suggestions: tagged.filter(p => p.status !== "planned"),
     lists: lists.results ?? [],
     reservations: (reservations.results ?? []).map(reservationSpec.transform!),
     expenses: (expenses.results ?? []).map(expenseSpec.transform!),

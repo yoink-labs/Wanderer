@@ -17,6 +17,7 @@ export interface Bundle {
   trip: Row;
   days: Row[];
   places: Row[];
+  suggestions: Row[];
   lists: Row[];
   reservations: Row[];
   expenses: Row[];
@@ -125,6 +126,10 @@ export function placeView(b: Bundle, p: Row): Row {
   return defined({
     id: p.id,
     name: p.name,
+    status: p.status ?? "planned",
+    tags: p.tags ?? [],
+    source: p.source ?? null,
+    recommended_by: p.recommended_by ?? null,
     day: dayNumber(b, p.day_id),
     day_id: p.day_id ?? null,
     position: p.position,

@@ -118,7 +118,7 @@ describe("tools", () => {
       for (const key of t.inputSchema.required) {
         if (key === "trip") continue;
         const spec = (t.inputSchema.properties as Record<string, { type: string; pattern?: string }>)[key];
-        args[key] = spec.type === "number" ? 1 : spec.type === "array" ? (key === "items" ? [{ title: "x" }] : key === "files" ? [{ attachment_id: "x" }] : ["x"])
+        args[key] = spec.type === "number" ? 1 : spec.type === "array" ? (key === "suggestions" ? [{ name: "x" }] : key === "items" ? [{ title: "x" }] : key === "files" ? [{ attachment_id: "x" }] : ["x"])
           : spec.type === "object" ? (key === "file" ? { attachment_id: "x" } : { notes: "x" }) : key === "date" ? "2026-11-12" : key === "number" ? "BA123" : key === "email" ? "a@example.test" : "x";
       }
       const response = await tool(outsider, t.name, args);
@@ -744,4 +744,39 @@ it("tracks guest debt and settlements without creating accounts or sharing guest
   })).status).toBe(400);
   await env.DB.prepare("DELETE FROM trips WHERE id = ?").bind(trip).run();
   expect(await env.DB.prepare("SELECT 1 FROM profiles WHERE id = ?").bind(guest.user_id).first()).toBeNull();
+});
+
+it("previews, deduplicates and plans suggestions via the tool catalog", async () => {
+  const wnd = await login("suggestion_tools");
+  const trip = (await createTrip("suggestion_tools")).id;
+  const place = "Courtyard";
+  await run(wnd, "lists_create", { trip, title: "Games" });
+  await env.DB.prepare("INSERT INTO place_search_cache(query,payload,expires_at) VALUES (?,?,?)")
+    .bind("courtyard, lisbon, portugal", JSON.stringify([{ display_name: "Courtyard, Lisbon", lat: "38.72", lon: "-9.15" }]), Date.now() + 60000).run();
+  const batch = { trip, list: "Games", lookup: true, suggestions: [{ name: place, tags: [" Chess "] }, { name: "COURTYARD" }] };
+  const preview = await run(wnd, "suggestions_add", { ...batch, dry_run: true });
+  expect(preview.requests).toHaveLength(1);
+  expect(preview.requests[0].body).toMatchObject([{ status: "suggested", tags: ["chess"] }]);
+  expect(await run(wnd, "places_list", { trip, status: "all" })).toEqual([]);
+  expect(await run(wnd, "suggestions_add", batch)).toMatchObject({ added: 1, skipped: ["COURTYARD"] });
+  expect(await run(wnd, "places_list", { trip })).toEqual([]);
+  expect(await run(wnd, "lists_list", { trip })).toMatchObject([{ stops: 0, suggestions: 1 }]);
+  expect(await run(wnd, "places_list", { trip, status: "suggested", list: "Games" }))
+    .toMatchObject([{ name: place, lat: 38.72, lng: -9.15, address: "Courtyard, Lisbon" }]);
+  expect((await run(wnd, "trips_export", { trip, format: "json" })).content).not.toContain(place);
+  await run(wnd, "places_update", { trip, place, add_tags: ["coffee"], remove_tags: ["Chess"] });
+  expect(await run(wnd, "tags_list", { trip, status: "suggested" })).toEqual([{ tag: "coffee", count: 1 }]);
+  await run(wnd, "suggestions_dismiss", { trip, place });
+  expect(await run(wnd, "suggestions_add", batch)).toMatchObject({ added: 0 });
+  await run(wnd, "suggestions_dismiss", { trip, place, restore: true });
+  expect(await run(wnd, "places_list", { trip, status: "suggested", tags: ["coffee"] })).toHaveLength(1);
+  await run(wnd, "suggestions_promote", { trip, place });
+  expect(await run(wnd, "places_list", { trip, unscheduled: true })).toMatchObject([{ name: place, status: "planned", day_id: null }]);
+  expect(await run(wnd, "lists_list", { trip })).toMatchObject([{ stops: 1, suggestions: 0 }]);
+  await run(wnd, "places_add", { trip, name: "Lunch", day: "1" });
+  await run(wnd, "places_add", { trip, name: "Bakery", status: "suggested" });
+  await run(wnd, "suggestions_promote", { trip, place: "Bakery", day: "1", time: "15:00" });
+  expect(await run(wnd, "places_list", { trip, day: "1" })).toMatchObject([
+    { name: "Lunch", position: 0 }, { name: "Bakery", position: 1, time_local: "2026-11-12T15:00" },
+  ]);
 });

@@ -109,7 +109,14 @@ struct PlaceRecord: Codable, Identifiable, Hashable {
     var listId: UUID?
     var createdBy: UUID?
 
+    var status: String?
+    var tags: [String]?
+    var source: String?
+    var recommendedBy: String?
+
     enum CodingKeys: String, CodingKey {
+        case status, tags, source
+        case recommendedBy = "recommended_by"
         case id
         case tripId = "trip_id"
         case dayId = "day_id"

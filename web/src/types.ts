@@ -47,7 +47,16 @@ export interface TripDay {
   notes: string | null;
 }
 
-export interface Place {
+export type PlaceStatus = "planned" | "suggested" | "maybe" | "dismissed";
+
+interface Recommendation {
+  status?: PlaceStatus;
+  tags?: string[];
+  source?: string | null;
+  recommended_by?: string | null;
+}
+
+export interface Place extends Recommendation {
   id: string;
   trip_id: string;
   day_id: string | null;
@@ -284,6 +293,7 @@ export interface Bundle {
   trip: Trip;
   days: TripDay[];
   places: Place[];
+  suggestions: Place[];
   lists: TripList[];
   reservations: Reservation[];
   expenses: Expense[];
@@ -389,7 +399,7 @@ export interface NewTripInput extends TripReferences {
   timezone: string;
 }
 
-export interface PlaceInput {
+export interface PlaceInput extends Recommendation {
   day_id?: string | null;
   list_id?: string | null;
   name: string;

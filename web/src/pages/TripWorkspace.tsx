@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CalendarDays,
+  Sparkles,
   CloudOff,
   Download,
   Eye,
@@ -48,6 +49,7 @@ import { ChecklistView } from "../trip/ChecklistView";
 import { FilesView } from "../trip/FilesView";
 import { OverviewPane } from "../trip/OverviewPane";
 import { PlaceDetail } from "../trip/PlaceDetail";
+import { SuggestionsView } from "../trip/SuggestionsView";
 import { ItineraryPane } from "../trip/ItineraryPane";
 import { dayUrl } from "../lib/tripLinks";
 import { hasCoordinates } from "../lib/route";
@@ -68,6 +70,7 @@ const WIDE_PLANNER = "(min-width: 1000px)";
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "plan", label: "Itinerary", icon: CalendarDays },
+  { id: "suggestions", label: "Suggestions", icon: Sparkles },
   { id: "bookings", label: "Bookings", icon: Ticket },
   { id: "budget", label: "Budget", icon: Wallet },
   { id: "checklist", label: "Checklist", icon: ListChecks },
@@ -228,7 +231,7 @@ export default function TripWorkspace() {
   const tabs = TABS.filter(
     (tab) => tab.id !== "files" || store.filesAvailable || tool === "files",
   );
-  const planner = tool === "overview" || tool === "plan";
+  const planner = tool === "overview" || tool === "plan" || tool === "suggestions";
   const canMap = planner;
   const hasRoute = store.places.some(p => p.category !== "note" || hasCoordinates(p)) || store.reservations.length > 0;
   const showMap =
@@ -515,6 +518,7 @@ export default function TripWorkspace() {
               onOpenOnlyYou={() => setOnlyYouOpen(true)}
             />
           )}
+          {tool === "suggestions" && <SuggestionsView store={store} />}
           {tool === "bookings" && (
             <BookingsView
               store={store}
@@ -535,6 +539,7 @@ export default function TripWorkspace() {
                 bookings={store.reservations}
                 zone={trip.timezone}
                 places={store.places}
+                suggestions={store.bundle?.suggestions}
                 days={days}
                 focusDayId={tool === "plan" ? selectedDayId : null}
                 onFocusDay={selectDay}

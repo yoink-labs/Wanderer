@@ -357,3 +357,56 @@ describe("idempotency", () => {
     expect((await json(mine)).id).not.toBe((await json(theirs)).id);
   });
 });
+
+describe("trip suggestions", () => {
+  it("keeps recommendations separate through filtering, dismissal, restoration and promotion", async () => {
+    const owner = token("suggestion_owner");
+    const { id } = await createTrip("suggestion_owner");
+    const base = `/v1/trips/${id}`;
+    const get = async (path: string) => json(await call("GET", base + path, { token: owner }));
+    const post = (body: unknown) => call("POST", base + "/places", { token: owner, body });
+    const [day] = await get("/days");
+    const response = await post([
+      { name: "Idea" },
+      { name: "Cafe", category: "food", status: "suggested", tags: [" Coffee ", "COFFEE", "chess"], source: "Guide", recommended_by: "Alex" },
+      { name: "Park", category: "activity", status: "maybe", tags: ["chess"] },
+    ]);
+    expect(response.status).toBe(201);
+    const [idea, cafe] = await json(response);
+    expect(idea).toMatchObject({ status: "planned", tags: [] });
+    expect(cafe.tags.sort()).toEqual(["chess", "coffee"]);
+    expect(await get("/places")).toEqual([idea]);
+    await addMember(id, await seedProfile("suggestion_viewer"), "viewer");
+    const viewer = token("suggestion_viewer");
+    expect((await call("GET", base + "/tags", { token: viewer })).status).toBe(200);
+    expect((await call("PATCH", base + "/places/" + cafe.id, { token: viewer, body: { tags: [] } })).status).toBe(403);
+    expect((await call("PUT", base + "/personal/overrides/place/" + cafe.id, { token: viewer, body: { hidden: true } })).status).toBe(404);
+    expect(await json(await call("POST", base + "/places/reorder", {
+      token: owner, body: { day_id: day.id, ids: [cafe.id] },
+    }))).toMatchObject({ moved: 0 });
+    const bundle = await get("/bundle");
+    expect(bundle.places).toEqual([idea]);
+    expect(bundle.suggestions).toHaveLength(2);
+    expect(bundle.trip.place_count).toBe(1);
+    expect(await json(await call("GET", "/v1/trips", { token: owner }))).toContainEqual(expect.objectContaining({ id, place_count: 1 }));
+    expect(await get("/places?status=all&tags=coffee,CHESS")).toHaveLength(2);
+    expect(await get("/places?status=all&tags=coffee,chess&tags_mode=all")).toEqual([cafe]);
+    expect(await get("/places?status=all&category=food&tags=chess")).toEqual([cafe]);
+    expect(await get("/tags")).toContainEqual({ tag: "chess", total: 2, planned: 0, suggested: 1, maybe: 1, dismissed: 0 });
+    const patch = (body: unknown) => call("PATCH", base + "/places/" + cafe.id, { token: owner, body });
+    expect((await patch({ day_id: day.id })).status).toBe(400);
+    for (const fields of [{ status: "new" }, { status: "maybe", day_id: day.id }, { tags: [1] }, { tags: ["  "] },
+      { tags: Array(21).fill("x") }, { tags: ["x".repeat(65)] }, { unknown: true }]) {
+      expect((await post([{ name: "Rollback" }, { name: "Invalid", ...fields }])).status).toBe(400);
+    }
+    expect(await get("/places")).toEqual([idea]);
+    expect(await json(await patch({ status: "dismissed" }))).toMatchObject({ status: "dismissed" });
+    expect((await call("DELETE", base + "/places/" + cafe.id, { token: owner })).status).toBe(404);
+    expect(await get("/places?status=dismissed")).toMatchObject([{ id: cafe.id, tags: cafe.tags }]);
+    expect(await json(await patch({ status: "suggested", tags: ["Tea"] }))).toMatchObject({ tags: ["tea"] });
+    expect(await json(await patch({ status: "planned", day_id: day.id }))).toMatchObject({ day_id: day.id, tags: ["tea"] });
+    expect((await get("/bundle")).trip.place_count).toBe(2);
+    expect((await patch({ status: "maybe" })).status).toBe(400);
+    expect(await json(await patch({ tags: [] }))).toMatchObject({ tags: [] });
+  });
+});

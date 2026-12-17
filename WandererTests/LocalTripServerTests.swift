@@ -26,6 +26,21 @@ final class LocalTripServerTests: XCTestCase {
         XCTAssertEqual(all.map(\.name), ["Kinkaku-ji"])
     }
 
+    func testSuggestionsStaySeparateUntilSavedToIdeas() async throws {
+        let place = try await api.addPlace(tripID: tripID, body: [
+            "name": .string("Cafe"), "status": .string("suggested"),
+            "tags": .array([.string(" Tea "), .string("tea")])
+        ])
+        let planned = try await api.places(tripID: tripID)
+        XCTAssertTrue(planned.isEmpty)
+        let all = try await api.allPlaces(tripID: tripID)
+        XCTAssertEqual(all.first?.tags, ["tea"])
+        _ = try await api.updatePlace(tripID: tripID, placeID: place.id, body: ["status": .string("planned")])
+        let ideas = try await api.places(tripID: tripID)
+        XCTAssertEqual(ideas.map(\.id), [place.id])
+        XCTAssertNil(ideas.first?.dayId)
+    }
+
     func testUppercaseIdsStillMatch() async throws {
         let place = try await api.addPlace(tripID: tripID, body: ["name": .string("A")])
         // The client sends uppercase UUIDs in paths; rows are stored lowercased.

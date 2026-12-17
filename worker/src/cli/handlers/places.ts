@@ -1,4 +1,5 @@
 /** Stops (shared and private), place search, and copying guides into a trip. */
+import { normalizeTags } from "../../placeSuggestions";
 import { ApiError } from "../../http";
 import { toLocal } from "../../time";
 import { pick } from "../resolve";
@@ -35,7 +36,21 @@ function placeTime(b: Bundle, value: string | undefined, dayId: string | null | 
 
 function placeBody(b: Bundle, a: Row, existing?: Row): Row {
   const dayId = a.day !== undefined ? (a.day === "none" ? null : day(b, a.day).id) : existing?.day_id;
+  if ((existing?._private || a.private) && [a.status, a.tags, a.add_tags, a.remove_tags, a.source, a.recommended_by].some(x => x !== undefined)) {
+    throw new ApiError(400, "private_place", "Suggestion fields require a shared place.");
+  }
+  if (dayId && (a.status ?? existing?.status ?? "planned") !== "planned") {
+    throw new ApiError(400, "invalid_day", "Only planned places can have a day.");
+  }
+  let tags: string[] | undefined;
+  if (a.tags || a.add_tags || a.remove_tags) {
+    const set = new Set(normalizeTags(a.tags ?? existing?.tags ?? []));
+    for (const tag of normalizeTags(a.add_tags ?? [])) set.add(tag);
+    for (const tag of normalizeTags(a.remove_tags ?? [])) set.delete(tag);
+    tags = normalizeTags([...set]);
+  }
   return defined({
+    status: a.status, tags, source: clear(a.source), recommended_by: clear(a.recommended_by),
     name: a.name,
     day_id: a.day !== undefined ? dayId : undefined,
     start_time: placeTime(b, a.time, dayId, "time"),
@@ -49,6 +64,22 @@ function placeBody(b: Bundle, a: Row, existing?: Row): Row {
     phone: clear(a.phone),
     list_id: a.list !== undefined ? (a.list === "none" ? null : listRef(b, a.list).id) : undefined,
   });
+}
+
+async function lookup(ctx: Parameters<Handler>[0], trip: string, name: string, retry = true): Promise<Row | undefined> {
+  try {
+    const [match] = await placeHandlers.places_search(ctx, { trip, query: name }) as Row[];
+    return match;
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (retry && error.code === "search_busy") {
+      // The shared search endpoint leases one uncached query every 1.1 seconds.
+      await new Promise(resolve => setTimeout(resolve, 1150));
+      return lookup(ctx, trip, name, false);
+    }
+    if (["search_busy", "search_unavailable", "invalid_query"].includes(error.code)) return undefined;
+    throw error;
+  }
 }
 
 export const placeHandlers: Record<string, Handler> = {
@@ -65,7 +96,11 @@ export const placeHandlers: Record<string, Handler> = {
   },
   async places_list(ctx, a) {
     const b = await ctx.bundle();
-    let rows = allPlaces(b);
+    const status = a.status ?? "planned";
+    let rows = [...allPlaces(b), ...b.suggestions].filter(p => status === "all" || (p.status ?? "planned") === status);
+    if (a.category) rows = rows.filter(p => p.category === a.category);
+    const tags = normalizeTags(a.tags ?? []);
+    if (tags.length) rows = rows.filter(p => tags[a.tags_mode === "all" ? "every" : "some"](tag => p.tags?.includes(tag)));
     if (a.day) rows = rows.filter((p) => p.day_id === day(b, a.day).id);
     if (a.list) rows = rows.filter((p) => p.list_id === listRef(b, a.list).id);
     if (a.unscheduled) rows = rows.filter((p) => !p.day_id);
@@ -86,8 +121,53 @@ export const placeHandlers: Record<string, Handler> = {
   },
   async places_update(ctx, a) {
     const b = await ctx.bundle();
-    const p = placeRef(b, a.place);
+    const p = pick([...allPlaces(b), ...b.suggestions], a.place, { what: "place", names: r => [r.name] });
     return ctx.write("PATCH", placePath(ctx, b, p), placeBody(b, a, p));
+  },
+  async suggestions_add(ctx, a) {
+    const b = await ctx.bundle();
+    const names = new Set([...allPlaces(b), ...b.suggestions].map(p => p.name.trim().toLowerCase()));
+    const skipped: string[] = [];
+    const unresolved: string[] = [];
+    const rows: Row[] = [];
+    for (const item of a.suggestions) {
+      const name = item.name.trim();
+      if (!name) throw new ApiError(400, "invalid_name", "A suggestion needs a name.");
+      if (names.has(name.toLowerCase())) { skipped.push(name); continue; }
+      names.add(name.toLowerCase());
+      const body = placeBody(b, { list: a.list, ...item, name, status: "suggested" });
+      if (a.lookup && (!body.address || body.lat == null || body.lng == null)) {
+        const match = await lookup(ctx, a.trip, name);
+        if (match) {
+          body.address ??= match.address;
+          body.lat ??= match.lat;
+          body.lng ??= match.lng;
+        } else unresolved.push(name);
+      }
+      rows.push({ ...body, position: b.suggestions.length + rows.length });
+    }
+    const added = rows.length ? await ctx.write("POST", `${ctx.base(b)}/places`, rows) : [];
+    return { added: rows.length, skipped, unresolved, suggestions: ctx.dry ? rows : added };
+  },
+  async suggestions_promote(ctx, a) {
+    const b = await ctx.bundle();
+    const p = pick(b.suggestions, a.place, { what: "suggestion", names: r => [r.name] });
+    const day_id = a.day ? day(b, a.day).id : null;
+    const position = b.places.filter(x => x.day_id === day_id).reduce((max, x) => Math.max(max, x.position), -1) + 1;
+    return ctx.write("PATCH", placePath(ctx, b, p), defined({
+      status: "planned", day_id, position, start_time: placeTime(b, a.time, day_id, "time"),
+    }));
+  },
+  async suggestions_dismiss(ctx, a) {
+    const b = await ctx.bundle();
+    const p = pick(b.suggestions, a.place, { what: "suggestion", names: r => [r.name] });
+    return ctx.write("PATCH", placePath(ctx, b, p), { status: a.restore ? "suggested" : "dismissed" });
+  },
+  async tags_list(ctx, a) {
+    const b = await ctx.bundle();
+    const rows = await ctx.get<Row[]>(`${ctx.base(b)}/tags`);
+    const key = !a.status || a.status === "all" ? "total" : a.status;
+    return rows.map(row => ({ tag: row.tag, count: row[key] })).filter(row => row.count);
   },
   async places_move(ctx, a) {
     const b = await ctx.bundle();

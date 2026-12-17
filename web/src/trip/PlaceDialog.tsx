@@ -1,3 +1,4 @@
+import { normalizeTags } from "../lib/suggestions";
 import {
   ArrowLeft,
   Check,
@@ -22,6 +23,7 @@ interface PlaceDialogProps {
   place?: Place | null;
   defaultDayId?: string | null;
   defaultListId?: string | null;
+  suggestion?: boolean;
   saveAsPersonal?: boolean;
 }
 
@@ -88,6 +90,7 @@ export function PlaceDialog({
   place = null,
   defaultDayId = null,
   defaultListId = null,
+  suggestion = false,
   saveAsPersonal = false,
 }: PlaceDialogProps) {
   const { toast } = useToast();
@@ -111,8 +114,11 @@ export function PlaceDialog({
   const id = useId();
   const isEdit = Boolean(place);
   const isPrivate = Boolean(place?._private);
-  const canBePersonal = !store.isGuest;
-  const modeLabel = saveAsPersonal
+  const [tags, setTags] = useState("");
+  const [source, setSource] = useState("");
+  const [by, setBy] = useState("");
+  const canBePersonal = !store.isGuest && !suggestion;
+  const modeLabel = suggestion ? "Add suggestion" : saveAsPersonal
     ? "Save my version"
     : isPrivate
       ? "Save private place"
@@ -233,7 +239,10 @@ export function PlaceDialog({
     }
     setSaving(true);
     try {
-      if (isEdit && place) {
+      if (suggestion) {
+        await store.addSuggestions([{ ...payload, tags: normalizeTags(tags.split(",")), source: source.trim() || null, recommended_by: by.trim() || null }]);
+        toast("Suggestion added", "success");
+      } else if (isEdit && place) {
         await store.updatePlace(
           place,
           {
@@ -272,7 +281,7 @@ export function PlaceDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title={
+      title={suggestion ? "Add a suggestion" :
         isEdit
           ? saveAsPersonal
             ? "Your version of this stop"
@@ -489,6 +498,15 @@ export function PlaceDialog({
             </div>
           </fieldset>
 
+          {suggestion ? <>
+            <label className="field">Tags, separated by commas
+              <input value={tags} placeholder="Coffee, chess" onChange={e => setTags(e.target.value)} />
+            </label>
+            <div className="field-row">
+              <label className="field">Source<input value={source} onChange={e => setSource(e.target.value)} /></label>
+              <label className="field">Recommended by<input value={by} onChange={e => setBy(e.target.value)} /></label>
+            </div>
+          </> : (
           <div className="field-row">
             <label className="field">
               <span className="field__label">Day</span>
@@ -539,6 +557,7 @@ export function PlaceDialog({
             </div>
           </div>
 
+          )}
           <label className="field">
             <span className="field__label">Saved list</span>
             <select

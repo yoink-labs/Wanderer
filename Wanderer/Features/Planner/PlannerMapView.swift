@@ -20,6 +20,7 @@ struct PlannerMapView: View {
     let focusedPlaceID: UUID?
     var flights: [FlightPath] = []
     var wholeTrip = false
+    var suggestions: [PlaceRecord] = []
     var bookingPins: [TripMapLocation] = []
     @State private var selectedBooking: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,6 +92,18 @@ struct PlannerMapView: View {
                         .padding(6).background(WandererTheme.route, in: Circle())
                         .accessibilityLabel("Flight from \(flight.origin) to \(flight.destination)")
                 }.annotationTitles(.hidden)
+            }
+
+            ForEach(suggestions) { place in
+                if let coordinate = place.mapCoordinate {
+                    Annotation(place.name, coordinate: coordinate) {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(WandererTheme.ink)
+                            .padding(5)
+                            .background(.thinMaterial, in: Circle())
+                            .accessibilityLabel("Suggestion: \(place.name)")
+                    }
+                }
             }
 
             ForEach(locatedOthers) { place in

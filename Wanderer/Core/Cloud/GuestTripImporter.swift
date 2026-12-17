@@ -50,11 +50,15 @@ enum GuestTripImporter {
         }
 
         var placeMap: [UUID: UUID] = [:]
-        for place in try await local.places(tripID: localTripID) {
+        for place in try await local.allPlaces(tripID: localTripID) {
             let created = try await cloud.addPlace(tripID: tripID, body: [
                 "day_id": .optional(place.dayId.flatMap { dayMap[$0] }),
                 "list_id": .optional(place.listId.flatMap { listMap[$0] }),
                 "name": .string(place.name),
+                "status": .string(place.status ?? "planned"),
+                "tags": .array((place.tags ?? []).map(JSONValue.string)),
+                "source": .optional(place.source),
+                "recommended_by": .optional(place.recommendedBy),
                 "address": .optional(place.address),
                 "lat": .optional(place.lat),
                 "lng": .optional(place.lng),
@@ -70,7 +74,7 @@ enum GuestTripImporter {
                 _ = try await cloud.setPlaceVisited(tripID: tripID, placeID: created.id, visitedAt: visitedAt)
             }
             placeMap[place.id] = created.id
-            summary.places += 1
+            if (place.status ?? "planned") == "planned" { summary.places += 1 }
         }
 
         var reservationMap: [UUID: UUID] = [:]

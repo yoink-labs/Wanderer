@@ -277,6 +277,19 @@ struct WandererAPI: Sendable {
         try await send("GET", "/v1/trips/\(tripID.uuidString)/places")
     }
 
+    func allPlaces(tripID: UUID) async throws -> [PlaceRecord] {
+        var result: [PlaceRecord] = []
+        while true {
+            let page: [PlaceRecord] = try await send("GET", "/v1/trips/\(tripID.uuidString)/places", query: [
+                URLQueryItem(name: "status", value: "all"),
+                URLQueryItem(name: "limit", value: "500"),
+                URLQueryItem(name: "offset", value: String(result.count))
+            ])
+            result += page
+            if page.count < 500 { return result }
+        }
+    }
+
     func addPlace(tripID: UUID, body: [String: JSONValue]) async throws -> PlaceRecord {
         try await send("POST", "/v1/trips/\(tripID.uuidString)/places", body: body)
     }

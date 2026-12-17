@@ -196,6 +196,10 @@ export interface TripStore extends TripFiles {
   deleteTrip: () => Promise<void>;
   updateDayNotes: (dayId: string, notes: string) => Promise<void>;
   addList: (title:string)=>Promise<void>;
+  addSuggestions: (inputs: PlaceInput[]) => Promise<void>;
+  promote: (place: Place, dayId: string | null) => Promise<void>;
+  setStatus: (place: Place, status: "suggested" | "maybe" | "dismissed") => Promise<void>;
+  setTags: (place: Place, tags: string[]) => Promise<void>;
   addPlace: (input: PlaceInput, personal?: boolean) => Promise<void>;
   updatePlace: (place: Place, patch: Partial<PlaceInput>, mode?: "shared" | "personal" | "override") => Promise<void>;
   deletePlace: (place: Place, mode?: "shared" | "personal") => Promise<void>;
@@ -576,7 +580,7 @@ export function useTripStore(tripId: string): TripStore {
       ensureWritable();
       if (isGuest) {
         guestMutate((local) => {
-          const target = local.places.find((item) => item.id === place.id);
+          const target = [...local.places, ...local.suggestions].find((item) => item.id === place.id);
           if (target) Object.assign(target, patch);
         });
         return;
@@ -940,6 +944,26 @@ export function useTripStore(tripId: string): TripStore {
     deleteTrip,
     updateDayNotes,
     addList,
+    async addSuggestions(inputs) {
+      ensureWritable();
+      if (isGuest) {
+        guestMutate(local => {
+          for (const input of inputs) {
+            local.suggestions.push(makeGuestPlace(tripId, { ...input, status: "suggested", day_id: null }, local.suggestions.length));
+          }
+        });
+      } else {
+        await session.api.addSuggestions(tripId, inputs);
+        await afterMutation();
+      }
+    },
+    promote(place, dayId) {
+      const siblings = bundle?.places.filter(p => p.day_id === dayId) ?? [];
+      const position = siblings.reduce((max, p) => Math.max(max, p.position), -1) + 1;
+      return updatePlace(place, { status: "planned", day_id: dayId, position });
+    },
+    setStatus: (place, status) => updatePlace(place, { status }),
+    setTags: (place, tags) => updatePlace(place, { tags }),
     addPlace,
     updatePlace,
     deletePlace,

@@ -152,7 +152,7 @@ export const tripHandlers: Record<string, Handler> = {
   // Lists
   async lists_list(ctx) {
     const b = await ctx.bundle();
-    return b.lists.map((l) => ({ id: l.id, title: l.title, stops: allPlaces(b).filter((p) => p.list_id === l.id).length }));
+    return b.lists.map((l) => ({ id: l.id, title: l.title, suggestions: b.suggestions.filter(p => p.list_id === l.id).length, stops: allPlaces(b).filter((p) => p.list_id === l.id).length }));
   },
   async lists_create(ctx, a) {
     const b = await ctx.bundle();

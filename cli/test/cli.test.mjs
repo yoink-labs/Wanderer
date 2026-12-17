@@ -50,6 +50,10 @@ async function fakeServer(t, answer) {
 }
 
 test('flags: repeatable lists, numbers, JSON, negation and stdin JSON', async () => {
+  const suggestions = [{ name: 'Cafe', category: 'food', tags: ['coffee', 'chess'] }];
+  assert.deepEqual((await parseToolArgs(tool('suggestions_add'), ['--suggestions', JSON.stringify(suggestions), '--dry_run'])).args,
+    { suggestions, dry_run: true });
+  assert.deepEqual((await parseToolArgs(tool('places_update'), ['--tags', '[]'])).args, { tags: [] });
   const expenses = tool('expenses_add');
   const { args } = await parseToolArgs(expenses, ['--title', 'Dinner', '--amount', '84.20', '--with', 'maya', '--with', 'alex', '--values', '2,1', '--split', 'shares', '--file', 'a.jpg', '--file', 'b.pdf']);
   assert.deepEqual(args, { title: 'Dinner', amount: 84.2, with: ['maya', 'alex'], values: [2, 1], split: 'shares', files: [{ path: 'a.jpg' }, { path: 'b.pdf' }] });

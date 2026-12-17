@@ -11,7 +11,7 @@ const icsTime = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, ""
 export function exportTrip(b: Bundle, format: string) {
   const slug = String(b.trip.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trip";
   if (format === "json") {
-    return { filename: `${slug}.json`, mime_type: "application/json", content: JSON.stringify(b, null, 2) + "\n" };
+    return { filename: `${slug}.json`, mime_type: "application/json", content: JSON.stringify({ ...b, suggestions: undefined }, null, 2) + "\n" };
   }
   if (format === "ics") {
     const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Yoink Labs//Wanderer//EN", "CALSCALE:GREGORIAN"];
