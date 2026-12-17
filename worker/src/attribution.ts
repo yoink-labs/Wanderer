@@ -22,6 +22,12 @@ function conflict(message: string): never {
   throw new ApiError(409, "people_changed", message);
 }
 
+export function requireUniqueTraveler(names: string[], traveler: string) {
+  if (!names.includes(traveler) || names.some(n => n !== traveler && n.toLowerCase() === traveler.toLowerCase())) {
+    conflict("Refresh the trip and make sure each traveler has a distinct name before linking.");
+  }
+}
+
 export async function attributionChanges(
   env: Env, tripId: string, source: Source, destination: string | null,
   authorization: { actor: string; replacement?: string } | { token: string; email: string; now: string },
@@ -33,11 +39,12 @@ export async function attributionChanges(
     .bind(tripId).first<{ travelers: string; entries: string }>();
   if (!state) throw new ApiError(404, "trip_not_found", "Trip not found.");
   const names: string[] = JSON.parse(state.travelers);
-  if (traveler && !names.includes(traveler)) conflict("Refresh the traveler list and try again.");
+  if (traveler) requireUniqueTraveler(names, traveler);
   const replacement = "actor" in authorization ? authorization.replacement : undefined;
   if (replacement !== undefined && (!traveler || destination || replacement === traveler || !names.includes(replacement))) {
     conflict("Choose another placeholder on this trip.");
   }
+  if (replacement) requireUniqueTraveler(names, replacement);
   const target = destination ? await db.prepare(
     `SELECT coalesce(nullif(trim(display_name),''),email,'Traveler') AS name FROM profiles WHERE id=?`,
   ).bind(destination).first<{ name: string }>() : null;
@@ -105,12 +112,19 @@ export async function attributionChanges(
       const merged = new Map<string, Payer>();
       for (let p of e.payers) {
         if (member ? p.user_id === member : matches(p.external_payer)) {
-          p = member || destination ? { user_id: id, amount: p.amount } : { external_payer: replacement ?? "Unassigned", amount: p.amount };
+          const { amount, payment_method } = p;
+          p = member || destination ? { user_id: id, amount, payment_method }
+            : { external_payer: replacement ?? "Unassigned", amount, payment_method };
         }
         const key = p.user_id ?? "outside:" + p.external_payer?.toLowerCase();
         const prior = merged.get(key);
-        if (prior) prior.amount = Math.round((prior.amount + p.amount) * 100) / 100;
-        else merged.set(key, p);
+        if (prior) {
+          if (prior.payment_method && p.payment_method && prior.payment_method !== p.payment_method) {
+            conflict("The same payer would have two payment methods. Review those payments before transferring.");
+          }
+          prior.payment_method ??= p.payment_method;
+          prior.amount = Math.round((prior.amount + p.amount) * 100) / 100;
+        } else merged.set(key, p);
       }
       e.payers = [...merged.values()];
     }
@@ -120,7 +134,7 @@ export async function attributionChanges(
     const collision = split && (e.split_with.includes(id) || e.splits.some(s => s.user_id === id));
     const exact = (collision || added > 0) && (e.splits.length > 0 || e.split_with.length > 0);
     if (exact) {
-      const shares = e.splits.length ? e.splits : equalShares(before, e.split_with);
+      const shares = e.splits.some(s => s.amount > 0) ? e.splits : equalShares(before, e.split_with);
       const cents = new Map<string, number>();
       for (const s of shares) {
         const user = s.user_id === member ? id : s.user_id;

@@ -197,8 +197,10 @@ describe("trip attribution", () => {
     const friend = await seedProfile("link_friend", "jo@example.com");
     await env.DB.prepare(`INSERT INTO expenses (id,trip_id,title,amount,spent_at,passenger,payers,split_with)
       VALUES (?,?, 'Flight', 100,'2026-01-01','Jo',?,?)`).bind(crypto.randomUUID(),trip.id,
-      JSON.stringify([{ user_id: trip.owner_id, amount: 60 },{ external_payer: "Jo", amount: 40 }]),
+      JSON.stringify([{ user_id: trip.owner_id, amount: 60 },{ external_payer: "Jo", payment_method: "Visa", amount: 40 }]),
       JSON.stringify([trip.owner_id])).run();
+    await env.DB.prepare(`INSERT INTO expense_splits (id,trip_id,expense_id,user_id,amount)
+      SELECT ?,trip_id,id,?,0 FROM expenses WHERE trip_id=?`).bind(crypto.randomUUID(), trip.owner_id, trip.id).run();
     const invite = await call("POST", root + "/invites", { ...owner, body: { email: "jo@example.com", traveler: "Jo" } });
     expect(invite.status).toBe(201);
     expect((await call("POST", root + "/invites", { ...owner, body: { email: "other@example.com", traveler: "Jo" } })).status).toBe(409);
@@ -207,7 +209,7 @@ describe("trip attribution", () => {
     const bundle = await json<any>(await call("GET", root + "/bundle", owner));
     expect(bundle.trip.travelers).toEqual(["Pat"]);
     expect(bundle.expenses[0].passenger).toBe("link_friend");
-    expect(bundle.expenses[0].payers[1]).toEqual({ user_id: friend, amount: 40 });
+    expect(bundle.expenses[0].payers[1]).toEqual({ user_id: friend, payment_method: "Visa", amount: 40 });
     expect(bundle.expense_splits.map((s:any) => s.amount).sort()).toEqual([40,60]);
   });
 
@@ -247,6 +249,16 @@ describe("trip attribution", () => {
     expect(bundle.members).toHaveLength(1);
     expect(bundle.settlements[0]).toMatchObject({ amount: 15, to_user: trip.owner_id });
     expect(bundle.settlements[0].from_user).toMatch(/^00000000-....-8/);
+  });
+
+  it("does not give either of two case variants the other traveler’s payments", async () => {
+    const trip = await createTrip("ambiguous_owner");
+    const root = `/v1/trips/${trip.id}`;
+    const owner = { token: token("ambiguous_owner") };
+    await env.DB.prepare("UPDATE trips SET travelers=? WHERE id=?").bind('["Jo","JO"]', trip.id).run();
+    const body = { traveler: "Jo", destination: trip.owner_id };
+    expect((await call("POST", root + "/attribution", { ...owner, body })).status).toBe(409);
+    expect((await call("POST", root + "/invites", { ...owner, body: { email: "jo@example.org", traveler: "Jo" } })).status).toBe(409);
   });
 
   it("moves a placeholder to another name without giving either person access", async () => {

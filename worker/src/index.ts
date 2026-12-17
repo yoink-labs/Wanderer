@@ -1,8 +1,8 @@
 import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
-import { addGuest, tripGuests, claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
-import { attributionChanges, checkAttributionError } from "./attribution";
+import { addGuest, tripGuests, transferEntries, claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
+
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
@@ -1551,19 +1551,7 @@ on("POST", "/v1/trips/:tripId/attribution", async ({ env, user, request, params 
   const { tripId } = params;
   const { ownerId } = await requireTrip(env, user.id, tripId, "write");
   const body = await readJson<Record<string, unknown>>(request);
-  const member = typeof body.member === "string" && normalizeId(body.member);
-  const traveler = typeof body.traveler === "string" && body.traveler.trim();
-  if (!!member === !!traveler || !(body.destination === null || (typeof body.destination === "string" && body.destination))) {
-    throw new ApiError(400, "invalid_transfer", "Choose one person and a destination.");
-  }
-  const destination = body.destination && normalizeId(body.destination);
-  if (member && (user.id !== ownerId || member === ownerId)) {
-    throw new ApiError(403, "owner_only", "Only the owner can remove another member.");
-  }
-  const changes = await attributionChanges(env, tripId, member ? { member } : { traveler: String(traveler) },
-    destination, { actor: user.id, replacement: typeof body.replacement === "string" ? body.replacement : undefined });
-  if (member) await revokeMembership(env, tripId, member, changes);
-  else await env.DB.batch(changes).catch(checkAttributionError);
+  await transferEntries(env, tripId, user.id, ownerId, body);
   return json({ deleted: true });
 });
 

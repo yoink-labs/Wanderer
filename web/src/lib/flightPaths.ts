@@ -1,3 +1,4 @@
+import { airportCode, bookingAirportCodes } from "../../../worker/shared/bookingZones";
 import airports from "../../../worker/shared/airportCoordinates.json";
 import type { Reservation, TripDay } from "../types";
 import { reservationDateKey } from "./bookingDates";
@@ -5,13 +6,6 @@ import { reservationDateKey } from "./bookingDates";
 // Public-domain IATA coordinates from https://ourairports.com/data/
 const coordinates: Record<string, number[]> = airports;
 type Point = [number, number];
-
-function airport(value: string | null, fallback?: string) {
-  const text = value?.trim() ?? "";
-  const code = /^[a-z]{3}$/i.test(text) ? text.toUpperCase()
-    : text.match(/\(([A-Z]{3})\)/)?.[1] ?? text.match(/^([A-Z]{3})\b/)?.[1];
-  return code ?? fallback;
-}
 
 // Interpolate unit vectors along the shorter great-circle arc. Keep adjacent
 // longitudes continuous when a flight crosses the international date line.
@@ -38,8 +32,7 @@ function arc(from: number[], to: number[]) {
 export function flightPaths(bookings: Reservation[], days: TripDay[], zone: string) {
   return bookings.flatMap(r => {
     if (r.type !== "flight") return [];
-    const match = r.title.match(/\b([A-Z]{3})\s*(?:→|->|–|-|to)\s*([A-Z]{3})\b/);
-    const from = airport(r.start_location, match?.[1]), to = airport(r.end_location, match?.[2]);
+    const { from, to } = bookingAirportCodes(r);
     if (!from || !to || !coordinates[from] || !coordinates[to] || from === to) return [];
     const date = reservationDateKey(r, zone);
     const day = days.find(d => d.date === date)?.id ?? "unscheduled";
@@ -49,7 +42,7 @@ export function flightPaths(bookings: Reservation[], days: TripDay[], zone: stri
 }
 
 export function airportPoint(label: string) {
-  const code = airport(label);
+  const code = airportCode(label);
   if (!code || !coordinates[code]) return;
   const [lat, lng] = coordinates[code];
   return { lat, lng };

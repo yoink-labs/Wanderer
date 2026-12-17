@@ -1,5 +1,5 @@
-import { ApiError, optionalText } from "./http";
-import { attributionChanges, checkAttributionError } from "./attribution";
+import { ApiError, normalizeId, optionalText } from "./http";
+import { attributionChanges, checkAttributionError, requireUniqueTraveler } from "./attribution";
 import type { Env } from "./index";
 
 export function tripGuests(env: Env, tripId: string) {
@@ -27,6 +27,22 @@ export function tripMembers(env: Env, tripId: string) {
   ).bind(tripId);
 }
 
+export async function transferEntries(env: Env, tripId: string, actor: string, ownerId: string, body: Record<string, unknown>) {
+  const member = typeof body.member === "string" && normalizeId(body.member);
+  const traveler = typeof body.traveler === "string" && body.traveler.trim();
+  if (!!member === !!traveler || !(body.destination === null || (typeof body.destination === "string" && body.destination))) {
+    throw new ApiError(400, "invalid_transfer", "Choose one person and a destination.");
+  }
+  const destination = body.destination && normalizeId(body.destination);
+  if (member && (actor !== ownerId || member === ownerId)) {
+    throw new ApiError(403, "owner_only", "Only the owner can remove another member.");
+  }
+  const changes = await attributionChanges(env, tripId, member ? { member } : { traveler: String(traveler) },
+    destination, { actor: actor, replacement: typeof body.replacement === "string" ? body.replacement : undefined });
+  if (member) await revokeMembership(env, tripId, member, changes);
+  else await env.DB.batch(changes).catch(checkAttributionError);
+}
+
 export async function revokeMembership(env: Env, tripId: string, id: string, changes: D1PreparedStatement[] = []) {
   // Revoke any outstanding invitation in the same transaction. Keep the
   // account and all historical expenses, splits and payments intact.
@@ -44,7 +60,11 @@ export async function revokeMembership(env: Env, tripId: string, id: string, cha
 
 // An owner can revoke the inviting editor while their request is in flight.
 // Check both people at the time of the write, before sending anything.
-export function saveInvite(env: Env, tripId: string, inviterId: string, email: string, role: string, token: string, traveler: string | null = null) {
+export async function saveInvite(env: Env, tripId: string, inviterId: string, email: string, role: string, token: string, traveler: string | null = null) {
+  if (traveler) {
+    const names = await env.DB.prepare("SELECT travelers FROM trips WHERE id=?").bind(tripId).first<string>("travelers");
+    requireUniqueTraveler(JSON.parse(names ?? "[]"), traveler);
+  }
   const inviteId = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
   return env.DB.prepare(
