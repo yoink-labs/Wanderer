@@ -24,6 +24,7 @@ export interface Bundle {
   settlements: Row[];
   checklist: Row[];
   members: Row[];
+  guests: Row[];
   personal: { overrides: Row[]; private_places: Row[]; private_reservations: Row[] };
   attachments: Row[];
 }
@@ -102,7 +103,7 @@ export const expenseRef = (b: Bundle, ref: string) =>
   pick(b.expenses, ref, { what: "expense", names: (r) => [r.title], label: (r) => `${r.title} ${r.amount} ${r.currency}` });
 export const listRef = (b: Bundle, ref: string) => pick(b.lists, ref, { what: "list", names: (r) => [r.title] });
 export const fileRef = (b: Bundle, ref: string) => pick(b.attachments, ref, { what: "file", names: (r) => [r.name] });
-export const memberRef = (ctx: Ctx, b: Bundle, ref: string) => String(pickMember(b.members, ref, ctx.user.id).user_id);
+export const memberRef = (ctx: Ctx, b: Bundle, ref: string) => String(pickMember([...b.members, ...b.guests], ref, ctx.user.id).user_id);
 
 export const placePath = (ctx: Ctx, b: Bundle, p: Row) => `${ctx.base(b)}/${p._private ? "personal/places" : "places"}/${p.id}`;
 export const reservationPath = (ctx: Ctx, b: Bundle, r: Row) => `${ctx.base(b)}/${r._private ? "personal/reservations" : "reservations"}/${r.id}`;
@@ -110,7 +111,7 @@ export const reservationPath = (ctx: Ctx, b: Bundle, r: Row) => `${ctx.base(b)}/
 export function memberName(b: Bundle, id: string | null | undefined, me?: string): string | null {
   if (!id) return null;
   if (id === me) return "you";
-  const member = b.members.find((m) => m.user_id === id);
+  const member = b.members.find((m) => m.user_id === id) ?? b.guests.find(g => g.user_id === id);
   return member?.display_name ?? member?.email ?? "former member";
 }
 

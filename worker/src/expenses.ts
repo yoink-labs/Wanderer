@@ -1,6 +1,6 @@
 import { covered, memberAmount, type Payer } from "../shared/tripCosts";
 import { EXPENSE_COLUMNS, extraLinks, linkedRow, linkIds } from "./paymentLinks";
-import { partialPayers, validatePayers } from "./payers";
+import { partialPayers, paymentLabel, validatePayers } from "./payers";
 import { EXPENSE_CATEGORIES, SPLIT_MODES } from "../../cli/lib/catalog.mjs";
 import { ApiError, isRecord, normalizeId, optionalText } from "./http";
 import type { Env, ResourceSpec, SideTarget } from "./index";
@@ -45,10 +45,9 @@ export const expenseSpec: ResourceSpec = {
   createdBy: "created_by",
   prepare: (values, mode) => {
     for (const key of paymentText) {
-      if (values[key] !== undefined) values[key] = optionalText(values[key], key, 100)?.trim() || null;
-    }
-    if (typeof values.card_label === "string" && /(?:\d[ -]*){12}/.test(values.card_label)) {
-      throw new ApiError(400, "invalid_card", "Use a card nickname or last four digits only.");
+      if (values[key] !== undefined) values[key] = key === "card_label"
+        ? paymentLabel(values[key], key) ?? null
+        : optionalText(values[key], key, 100)?.trim() || null;
     }
     for (const key of ["credit_applied", "credit_issued"]) {
       if (!optionalNumber(values[key])) throw new ApiError(400, "invalid_credit", "Credit amounts must be zero or more.");
@@ -117,7 +116,7 @@ async function preparePayment(env: Env, target: SideTarget, body: Row, values: R
     if (body.payers !== undefined && (values.paid_by || values.external_payer || body.external_payer_amount != null)) {
       throw new ApiError(400, "invalid_payer", "Use payers on its own for multiple payments.");
     }
-    payers = body.payers !== undefined ? validatePayers(body.payers, total)
+    payers = body.payers !== undefined ? validatePayers(body.payers, total, previous.payers)
       : partialPayers(total, values.paid_by ?? stored?.paid_by, values.external_payer ?? stored?.external_payer,
           body.external_payer_amount, previous.payers, values.created_by);
     const members = await target.members();

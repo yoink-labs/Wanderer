@@ -159,6 +159,11 @@ describe("expenses and splits", () => {
       await call("GET", `/v1/trips/${trip.id}/settlements`, { token: token("settle_mate") }),
     );
     expect(rows).toHaveLength(1);
+    const owner = token("owner_settle");
+    expect((await call("DELETE", `/v1/trips/${trip.id}/members/${b.id}`, { token: owner })).ok).toBe(true);
+    expect((await call("POST", `/v1/trips/${trip.id}/settlements`, {
+      token: owner, body: { from_user: a.id, to_user: b.id, amount: 15, currency: "EUR", settled_at: "2026-11-15" },
+    })).status).toBe(201);
   });
 });
 

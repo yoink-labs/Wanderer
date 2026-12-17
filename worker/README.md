@@ -133,18 +133,25 @@ cannot break the cron's query.
 
 ## Shared booking costs
 
-Apply migrations through `0010_shared_payments.sql` before deploying the API.
+Apply migrations through `0011_expense_guests.sql` before deploying the API.
 Old expenses keep their amounts, payer and links. An expense can link to
 multiple shared bookings via `reservation_ids`, and a receipt to multiple
 expenses via `expense_ids`. Links must belong to the same trip. Lists replace
 all links of that type on the edited record. Singular fields return the first
 link and still accept a single replacement. Omit links to keep them unchanged.
 
+Trip editors can POST `{"name":"Mom"}` to `/v1/trips/:tripId/guests`.
+The bundle returns these participants in `guests`. Use their trip-specific
+`user_id` for payments, splits and settlements. Guests have no identity,
+membership or access. Editing `travelers` does not change balances.
+
 Send `payers` with up to 50 distinct contributions, each containing an
-`amount` and either a member's `user_id` or an `external_payer` name. Amounts
+`amount` and either a member or guest `user_id` or an `external_payer` name.
+Each entry accepts an optional `payment_method` label (up to 100 characters).
+Omit it to preserve the same payer's label or send `""` to clear it. Amounts
 must be positive, have at most two decimal places and sum to the expense.
 Alternatively supply `paid_by`, `external_payer` and `external_payer_amount`.
-Only the member contributions enter `splits`. Full outside coverage or
+Only member and guest contributions enter `splits`. Full outside coverage or
 reimbursement clears group splits. The expense counts once in the budget.
 
 `category: "flights"` and `subcategory: "flights"` both store transport with

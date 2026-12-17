@@ -1,7 +1,7 @@
 import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
-import { claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
+import { addGuest, tripGuests, claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
@@ -304,12 +304,14 @@ export interface SideTarget {
   members: () => Promise<Set<string>>;
 }
 
-/** The trip's owner and members, loaded on first use and shared by every record in one request. */
+/** Expense and settlement participants only. Never use for access checks. */
 function memberLoader(env: Env, tripId: string): () => Promise<Set<string>> {
   let loaded: Promise<Set<string>> | null = null;
   return () => {
-    loaded ??= env.DB.prepare("SELECT user_id FROM trip_members WHERE trip_id = ? UNION SELECT owner_id FROM trips WHERE id = ?")
-      .bind(tripId, tripId)
+    loaded ??= env.DB.prepare(`SELECT user_id FROM trip_members WHERE trip_id = ?1
+      UNION SELECT owner_id FROM trips WHERE id = ?1
+      UNION SELECT id FROM profiles WHERE guest_trip_id = ?1`)
+      .bind(tripId)
       .all<{ user_id: string }>()
       .then((rows) => new Set((rows.results ?? []).map((row) => row.user_id)));
     return loaded;
@@ -1076,6 +1078,25 @@ registerTripResource(routes, "settlements", {
   table: "settlements",
   writable: ["from_user", "to_user", "amount", "currency", "settled_at", "note"],
   required: ["from_user", "to_user", "amount"],
+  sideStatements: async (env, target, _body, _mode, values) => {
+    for (const key of ["from_user", "to_user"]) {
+      const id = values[key];
+      if (id === undefined) continue;
+      if (typeof id !== "string") throw new ApiError(400, "invalid_settlement", "Expected a participant ID.");
+      if ((await target.members()).has(id)) continue;
+      // Members can leave with an outstanding balance. Keep their history settleable.
+      const participant = await env.DB.prepare(
+        `SELECT 1 FROM expense_splits WHERE trip_id = ?1 AND user_id = ?2
+         UNION ALL SELECT 1 FROM settlements WHERE trip_id = ?1 AND (from_user = ?2 OR to_user = ?2)
+         UNION ALL SELECT 1 FROM expenses WHERE trip_id = ?1 AND (
+           paid_by = ?2 OR EXISTS (SELECT 1 FROM json_each(split_with) WHERE value = ?2)
+           OR EXISTS (SELECT 1 FROM json_each(payers) WHERE json_extract(value, '$.user_id') = ?2))
+         LIMIT 1`,
+      ).bind(target.tripId, id).first();
+      if (!participant) throw new ApiError(400, "invalid_settlement", "Choose members or guests on this trip.");
+    }
+    return [];
+  },
   orderBy: "settled_at",
   orderDir: "desc",
   createdBy: "created_by",
@@ -1460,11 +1481,12 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     env.DB.prepare("SELECT * FROM checklist_items WHERE trip_id = ? ORDER BY position").bind(tripId),
     tripMembers(env, tripId),
     env.DB.prepare(`SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE trip_id = ? ORDER BY created_at DESC`).bind(tripId),
+    tripGuests(env, tripId),
     ...personalStatements(env, tripId, user.id),
   ]);
   checkAccess(accessFrom(access.results[0] as { owner_id: string; role: string | null } | undefined, user.id, tripId), "read");
-  const [trips, days, places, lists, reservations, expenses, splits, settlements, checklist, members, attachments] = results;
-  const personal = personalFrom(results.slice(11));
+  const [trips, days, places, lists, reservations, expenses, splits, settlements, checklist, members, attachments, guests, ...personalRows] = results;
+  const personal = personalFrom(personalRows);
   const trip = trips.results[0];
   if (!trip) throw new ApiError(404, "not_found", "That trip was not found.");
   return json({
@@ -1481,12 +1503,20 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
       is_checked: row.is_checked === 1 || row.is_checked === true,
     })),
     members: members.results ?? [],
+    guests: guests.results ?? [],
     personal,
     attachments: (attachments.results ?? []).map(row => linkedRow(row, "expense_id")),
   });
 });
 
 // --- members ---------------------------------------------------------------
+
+on("POST", "/v1/trips/:tripId/guests", async ({ env, user, params, request }) => {
+  await requireTrip(env, user.id, params.tripId, "write");
+  const body = await readJson<Record<string, unknown>>(request);
+  const guest = await addGuest(env, params.tripId, body?.name);
+  return json({ ...guest, role: "guest" }, 201);
+});
 
 on("GET", "/v1/trips/:tripId/members", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");

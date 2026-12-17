@@ -144,7 +144,7 @@ Run `wanderer --help` for the full list and `wanderer COMMAND --help` for flags.
 | Money | `expenses list/show/add/update/remove`, `balances`, `settle up`, `settlements list`, `budget show/set`, `spend summary` |
 | Files | `files list/add/update/get/remove`, `receipts add/list` |
 | Checklist, notes | `checklist list/add/check/remove`, `notes show/set` |
-| People | `members list`, `invites list/create/revoke`, `share link` |
+| People | `members list`, `guests add`, `invites list/create/revoke`, `share link` |
 | Only you | `personal list/hide/override/restore` |
 | Guides, history | `guides search/show/copy`, `visited list/add/remove` |
 | Feed | `updates`, `updates --watch [--notify]`, `agenda` |
@@ -222,6 +222,32 @@ equally, so Maya owes you $26.70. If everyone already paid their own share,
 use `--split as_paid` without `--with` or `--values` to record the expense
 without creating a debt. Use `spend summary --by payer` for payments
 and `--by person` for shares.
+
+Add `payment_method` to any contribution to show how that person paid.
+Only use labels safe to share with the trip. When editing the list, omitting
+the field keeps the same payer's method. Send `""` to clear it.
+
+```sh
+wanderer expenses add --title Airfare --amount 306.60 --with me \
+  --payers '[{"payer":"me","amount":56.60,"payment_method":"Paycheck deduction"},{"external_payer":"Work","amount":250,"payment_method":"Corporate card"}]'
+```
+
+### Guests and balances
+
+`travelers` is a list of names. Add each person whose balance you want to
+track once per trip. Guests receive no invitation or access. New expenses
+default to splitting among all members and guests. Use `--with` to select
+a subset. Existing expenses keep their original splits.
+
+```sh
+wanderer guests add --name Mom
+wanderer members list
+wanderer expenses add --title Taxi --amount 40 --payer Mom --with Mom --with me
+wanderer balances
+wanderer settle up --from me --to Mom --amount 20
+```
+
+### Booking and receipt links
 
 - `--subcategory flights` sets `transport` with subcategory `flights`.
   `--category flights` is shorthand. Use `--subcategory none` to clear it.

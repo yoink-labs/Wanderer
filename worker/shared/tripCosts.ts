@@ -1,6 +1,6 @@
 /** The amount on an exchange is the new cash charge. Credits are history,
  * not additional spending. A booking estimate is replaced by its payments. */
-export type Payer = { user_id?: string; external_payer?: string; amount: number };
+export type Payer = { user_id?: string; external_payer?: string; payment_method?: string; amount: number };
 
 type Payment = {
   payers?: Payer[] | null;

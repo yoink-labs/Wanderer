@@ -31,7 +31,11 @@ function paymentDay(value: string | undefined, zone: string) {
 }
 
 function payerLabel(ctx: Ctx, b: Bundle, e: Row) {
-  return payersFor(e).map(p => p.external_payer || memberName(b, p.user_id, ctx.user.id) || "Unknown").join(" + ");
+  const parts = payersFor(e);
+  return parts.map(p => {
+    const name = p.external_payer || memberName(b, p.user_id, ctx.user.id) || "Unknown";
+    return parts.length > 1 ? `${name} (${p.amount.toFixed(2)} ${e.currency ?? b.trip.currency})` : name;
+  }).join(" + ");
 }
 
 function payerFields(ctx: Ctx, b: Bundle, a: Row, amount: number, e?: Row): Row {
@@ -39,8 +43,10 @@ function payerFields(ctx: Ctx, b: Bundle, a: Row, amount: number, e?: Row): Row 
     if (a.payer || a.external_payer || a.external_payer_amount !== undefined) {
       throw new ApiError(400, "invalid_payer", "Use payers on its own for multiple payments.");
     }
-    return { payers: validatePayers(a.payers.map((p: Row) => p.payer
-      ? { user_id: memberRef(ctx, b, p.payer), amount: p.amount } : p), amount) };
+    const payers = a.payers.map((p: Row) => p.payer
+      ? { user_id: memberRef(ctx, b, p.payer), payment_method: p.payment_method, amount: p.amount } : p);
+    validatePayers(payers, amount);
+    return { payers }; // Forward explicit clears to REST.
   }
   const payer = a.payer ? memberRef(ctx, b, a.payer) : undefined;
   if (a.external_payer_amount !== undefined) {
@@ -90,7 +96,7 @@ function expenseBody(ctx: Ctx, b: Bundle, a: Row, e?: Row): Row {
   const mode = a.split ?? e?.split_mode ?? "equal";
   const previous = e && !covered(e) ? participantsFor(e, b.expense_splits) : [];
   const ids = a.with ? [...new Set((a.with as string[]).map(ref => memberRef(ctx, b, ref)))]
-    : previous.length ? previous : e && covered(e) ? participantsFor(next) : b.members.map(m => String(m.user_id));
+    : previous.length ? previous : e && covered(e) ? participantsFor(next) : [...b.members, ...b.guests].map(m => String(m.user_id));
   let values = a.values as number[] | undefined;
   if (e && !values && mode !== "equal" && !a.with && mode === e.split_mode) {
     if (mode === "exact" && due !== memberAmount(e)) throw new ApiError(400, "invalid_split", "Send values with the new exact amounts.");
@@ -198,6 +204,8 @@ export const moneyHandlers: Record<string, Handler> = {
     const fx = await rates(base, currencies);
     const costs = tripCosts(b.expenses, b.reservations, ctx.user.id, base, fx ?? {});
     const groups = new Map<string, number>();
+    const labels = new Map<string, string>();
+    const usedLabels = new Set<string>();
     for (const e of b.expenses) {
       const value = inTripCurrency(Number(e.amount), String(e.currency || base).toUpperCase(), base, fx ?? {});
       if (value === null) continue;
@@ -207,8 +215,16 @@ export const moneyHandlers: Record<string, Handler> = {
         const parts = payersFor(e);
         const contributions = shares.length ? [...shares, ...parts.filter(p => p.external_payer)] : parts;
         for (const part of contributions) {
-          const key = ("external_payer" in part && part.external_payer) || memberName(b, part.user_id, ctx.user.id) || "Unknown";
-          add(key, e.amount ? value * part.amount / e.amount : 0);
+          const outside = "external_payer" in part && part.external_payer;
+          const id = outside ? "outside/" + outside.toLowerCase() : "member/" + part.user_id;
+          if (!labels.has(id)) {
+            const name = outside || memberName(b, part.user_id, ctx.user.id) || "Unknown";
+            let label = name;
+            for (let n = 2; usedLabels.has(label); n++) label = `${name} (${n})`;
+            usedLabels.add(label);
+            labels.set(id, label);
+          }
+          add(labels.get(id)!, e.amount ? value * part.amount / e.amount : 0);
         }
       } else add(a.by === "day" ? paymentDay(e.spent_at, tz(b)) : e.category, value);
     }
