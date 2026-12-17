@@ -13,19 +13,8 @@ extension TripDetailStore {
     }
 
     var memberBalances: [MemberBalance] {
-        let expenseModels = expenses.map { expense -> SplitMathExpense in
-            let splits = expenseSplits.filter { $0.expenseId == expense.id }
-            let splitMap: [UUID: Double]
-            if splits.isEmpty {
-                let participants = Set(expense.splitWith.isEmpty
-                    ? [expense.paidBy].compactMap { $0 }
-                    : expense.splitWith)
-                let share = expense.amount / Double(max(1, participants.count))
-                splitMap = Dictionary(uniqueKeysWithValues: participants.map { ($0, share) })
-            } else {
-                splitMap = Dictionary(uniqueKeysWithValues: splits.map { ($0.userId, $0.amount) })
-            }
-            return SplitMathExpense(payer: expense.paidBy, amount: expense.amount, splits: splitMap)
+        let expenseModels = expenses.compactMap { expense in
+            SplitMathExpense(expense: expense, splits: expenseSplits.filter { $0.expenseId == expense.id })
         }
 
         let settlementModels = settlements.map {

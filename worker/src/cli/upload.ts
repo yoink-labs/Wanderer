@@ -6,6 +6,7 @@
  */
 import { INLINE_FILE_BYTES } from "../../../cli/lib/catalog.mjs";
 import { MIME_TYPES, asciiHeader, encodeNote, mimeFor } from "../../../cli/lib/mime.mjs";
+import { expenseIds } from "../../shared/tripCosts";
 import { coverImage } from "../covers";
 import { ApiError, readBodyBytes } from "../http";
 import { enforceRateLimit } from "../rateLimit";
@@ -131,6 +132,7 @@ interface FileLinks {
   kind?: string;
   reservation_id?: string | null;
   expense_id?: string | null;
+  expense_ids?: string[];
   place_id?: string | null;
   note?: string;
   name?: string;
@@ -140,11 +142,15 @@ interface FileLinks {
 export async function uploadFile(ctx: Ctx, b: Bundle, file: Row, links: FileLinks): Promise<Row> {
   const sources = ["path", "content_base64", "url", "attachment_id"].filter((key) => file[key] !== undefined);
   if (sources.length !== 1) throw new ApiError(400, "invalid_file", "Give a file exactly one of path, content_base64, url or attachment_id.");
-  const linkBody = defined({ kind: links.kind, reservation_id: links.reservation_id, expense_id: links.expense_id, place_id: links.place_id, note: links.note });
+  const linkBody = defined({ ...links, name: undefined });
 
   if (file.attachment_id) {
     const existing = fileRef(b, String(file.attachment_id));
     if (!Object.keys(linkBody).length) return existing;
+    if (expenseIds(links).length) {
+      delete linkBody.expense_id;
+      linkBody.expense_ids = [...new Set([...expenseIds(existing), ...expenseIds(links)])];
+    }
     return ctx.write("PATCH", `${ctx.base(b)}/attachments/${existing.id}`, linkBody);
   }
   if (file.path) {
@@ -177,6 +183,7 @@ export async function uploadFile(ctx: Ctx, b: Bundle, file: Row, links: FileLink
     "x-kind": links.kind,
     "x-reservation-id": links.reservation_id ?? undefined,
     "x-expense-id": links.expense_id ?? undefined,
+    "x-expense-ids": links.expense_ids?.join(",") || undefined,
     "x-place-id": links.place_id ?? undefined,
     "x-note": links.note ? encodeNote(links.note) : undefined,
   }) as Record<string, string>;

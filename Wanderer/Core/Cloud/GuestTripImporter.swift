@@ -82,7 +82,7 @@ enum GuestTripImporter {
 
         var expenseMap: [UUID: UUID] = [:]
         for expense in try await local.expenses(tripID: localTripID) {
-            expenseMap[expense.id] = try await cloud.addExpense(tripID: tripID, body: [
+            var body: [String: JSONValue] = [
                 "title": .string(expense.title),
                 "amount": .number(expense.amount),
                 "currency": .string(expense.currency),
@@ -94,7 +94,23 @@ enum GuestTripImporter {
                 "notes": .optional(expense.notes),
                 "place_id": .optional(expense.placeId.flatMap { placeMap[$0] }),
                 "splits": .array([])
-            ]).id
+            ]
+            if let payments = expense.payers {
+                body["paid_by"] = .null
+                body["payers"] = .array(payments.map { payment in
+                    var mapped = payment
+                    if mapped.userId != nil { mapped.userId = payer }
+                    return mapped.payment
+                })
+            } else if let outside = expense.externalPayer {
+                body["paid_by"] = .null
+                body["external_payer"] = .string(outside)
+            }
+            if let ids = expense.reservationIds {
+                body["reservation_ids"] = .array(ids.compactMap { reservationMap[$0] }.map { .optional($0) })
+            }
+            if let subcategory = expense.subcategory { body["subcategory"] = .string(subcategory) }
+            expenseMap[expense.id] = try await cloud.addExpense(tripID: tripID, body: body).id
             summary.expenses += 1
         }
 
@@ -108,15 +124,19 @@ enum GuestTripImporter {
         // Files: read the stored bytes on the device and upload them.
         for file in (try? await local.attachments(tripID: localTripID)) ?? [] {
             guard let data = await localStore.fileData(storagePath: file.storagePath) else { continue }
-            _ = try await cloud.uploadAttachment(
+            let ids = file.linkedExpenseIds.compactMap { expenseMap[$0] }
+            let uploaded = try await cloud.uploadAttachment(
                 tripID: tripID,
                 data: data,
                 fileName: file.name,
                 mimeType: file.mimeType ?? "application/octet-stream",
                 reservationID: file.reservationId.flatMap { reservationMap[$0] },
-                expenseID: file.expenseId.flatMap { expenseMap[$0] },
+                expenseID: ids.first,
                 kind: file.kindRaw == nil ? nil : file.kind
             )
+            if ids.count > 1 {
+                _ = try await cloud.updateAttachment(tripID: tripID, attachmentID: uploaded.id, body: AttachmentRecord.expenseLinks(ids))
+            }
             summary.files += 1
         }
         return summary

@@ -38,7 +38,7 @@ final class AttachmentsStore: ObservableObject {
     // MARK: - Reading
 
     func files(forExpense id: UUID) -> [AttachmentRecord] {
-        attachments.filter { $0.expenseId == id }
+        attachments.filter { $0.linkedExpenseIds.contains(id) }
     }
 
     func files(forReservation id: UUID) -> [AttachmentRecord] {
@@ -167,11 +167,14 @@ final class AttachmentsStore: ObservableObject {
     }
 
     func unlink(expenseID: UUID) {
-        guard attachments.contains(where: { $0.expenseId == expenseID }) else { return }
+        guard attachments.contains(where: { $0.linkedExpenseIds.contains(expenseID) }) else { return }
         mutations += 1
         attachments = attachments.map { file in
             var file = file
-            if file.expenseId == expenseID { file.expenseId = nil }
+            if file.linkedExpenseIds.contains(expenseID) {
+                file.expenseIds = file.linkedExpenseIds.filter { $0 != expenseID }
+                file.expenseId = file.expenseIds?.first
+            }
             return file
         }
     }

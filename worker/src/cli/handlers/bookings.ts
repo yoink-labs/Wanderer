@@ -9,6 +9,7 @@ import {
   clear,
   defined,
   destructive,
+  expenseRef,
   fileView,
   meta,
   reservationPath,
@@ -27,12 +28,17 @@ function reservationBody(b: Bundle, a: Row, existing?: Row): Row {
   const patch = defined({ ...a.metadata, ...defined({
     departure_timezone: a.departure_timezone, arrival_timezone: a.arrival_timezone, important_note: clear(a.important_note),
   }) });
-  const metadata = { ...(existing ? meta(existing) : {}), ...patch };
+  const metadata = Object.fromEntries(Object.entries({ ...(existing ? meta(existing) : {}), ...patch })
+    .filter(([, value]) => value !== null));
+  if ((a.private || existing?._private) && a.expense_ids) {
+    throw new ApiError(400, "invalid_link", "Only shared bookings can link to expenses.");
+  }
   const { departure, arrival } = bookingZones({
     type: a.type ?? existing?.type, title: a.title ?? existing?.title,
     start_location: a.from ?? existing?.start_location, end_location: a.to ?? existing?.end_location, metadata,
   }, tz(b));
   return defined({
+    expense_ids: a.expense_ids?.map((ref: string) => expenseRef(b, ref).id),
     type: a.type,
     title: a.title,
     provider: clear(a.provider),

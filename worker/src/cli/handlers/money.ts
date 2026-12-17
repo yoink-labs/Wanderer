@@ -1,5 +1,7 @@
 /** Expenses and their splits, balances, settling up, budget and spending summaries. */
-import { inTripCurrency, participantsFor, tripCosts } from "../../../shared/tripCosts";
+import { asPaid, covered, expenseIds, inTripCurrency, memberAmount, participantsFor, payersFor, tripCosts } from "../../../shared/tripCosts";
+import { partialPayers, validatePayers } from "../../payers";
+import type { Ctx } from "../operations";
 import { ApiError } from "../../http";
 import { localDate } from "../../time";
 import { buildSplits, nets, rates, round, sharesFor, simplify } from "../money";
@@ -28,32 +30,91 @@ function paymentDay(value: string | undefined, zone: string) {
   return Number.isFinite(instant) ? localDate(instant, zone) : "undated";
 }
 
-function paymentFields(b: Bundle, a: Row) {
-  if (a.payer && a.external_payer) throw new ApiError(400, "invalid_payer", "Choose one payer.");
-  if (a.external_payer !== undefined && !a.external_payer.trim()) throw new ApiError(400, "invalid_payer", "Name the external payer.");
-  return defined({
-    external_payer: a.external_payer, card_label: clear(a.card_label), reimbursement: a.reimbursement,
+function payerLabel(ctx: Ctx, b: Bundle, e: Row) {
+  return payersFor(e).map(p => p.external_payer || memberName(b, p.user_id, ctx.user.id) || "Unknown").join(" + ");
+}
+
+function payerFields(ctx: Ctx, b: Bundle, a: Row, amount: number, e?: Row): Row {
+  if (a.payers) {
+    if (a.payer || a.external_payer || a.external_payer_amount !== undefined) {
+      throw new ApiError(400, "invalid_payer", "Use payers on its own for multiple payments.");
+    }
+    return { payers: validatePayers(a.payers.map((p: Row) => p.payer
+      ? { user_id: memberRef(ctx, b, p.payer), amount: p.amount } : p), amount) };
+  }
+  const payer = a.payer ? memberRef(ctx, b, a.payer) : undefined;
+  if (a.external_payer_amount !== undefined) {
+    return { payers: partialPayers(
+      amount, payer ?? e?.paid_by, a.external_payer ?? e?.external_payer, a.external_payer_amount, e?.payers, ctx.user.id,
+    ) };
+  }
+  if (a.external_payer) {
+    if (payer || !a.external_payer.trim()) throw new ApiError(400, "invalid_payer", "Use payers for multiple payments.");
+    return { external_payer: a.external_payer.trim(), paid_by: null };
+  }
+  if (payer || !e) return { paid_by: payer ?? ctx.user.id, external_payer: null };
+  if (e.payers && amount !== e.amount) throw new ApiError(400, "invalid_payer", "Update the payments with the new amount.");
+  return {};
+}
+
+function expenseBody(ctx: Ctx, b: Bundle, a: Row, e?: Row): Row {
+  if (a.reservation && a.reservation_ids) throw new ApiError(400, "invalid_link", "Choose reservation or reservation_ids.");
+  const amount = round(Number(a.amount ?? e?.amount));
+  const payment = payerFields(ctx, b, a, amount, e);
+  const body: Row = defined({
+    ...payment,
+    title: a.title, amount: a.amount === undefined ? undefined : amount,
+    currency: a.currency?.toUpperCase() ?? (e ? undefined : b.trip.currency),
+    category: a.category ?? (e || a.subcategory === "flights" ? undefined : "other"),
+    subcategory: a.subcategory === "none" ? null : a.subcategory,
+    card_label: clear(a.card_label), reimbursement: a.reimbursement,
     passenger: clear(a.passenger), ticket_number: clear(a.ticket_number), exchanged_ticket_number: clear(a.exchanged_ticket_number),
     credit_reference: clear(a.credit_reference), credit_applied: a.credit_applied, credit_issued: a.credit_issued,
     reservation_id: a.reservation === undefined ? undefined : a.reservation === "none" ? null : sharedReservationRef(b, a.reservation).id,
+    reservation_ids: a.reservation_ids?.map((ref: string) => sharedReservationRef(b, ref).id),
+    notes: clear(a.notes), spent_at: a.date ? when(a.date, b, "date") : e ? undefined : new Date().toISOString(),
+    place_id: a.place === undefined ? undefined : a.place === "none" ? null : sharedPlaceRef(b, a.place).id,
   });
+  const changedPayers = Object.keys(payment).length > 0;
+  const next = { ...(changedPayers ? payment : e), amount, reimbursement: a.reimbursement ?? e?.reimbursement };
+  if (covered(next)) {
+    if (a.split || a.with || a.values) throw new ApiError(400, "invalid_split", "Covered payments cannot be split.");
+    return body; // REST clears any prior group debt atomically
+  }
+  if (e && !changedPayers && a.amount === undefined && !a.split && !a.with && !a.values && a.reimbursement === undefined) return body;
+  if (a.split === "as_paid" || (e && !a.split && !a.with && !a.values && asPaid(e, b.expense_splits))) {
+    if (a.with || a.values) throw new ApiError(400, "invalid_split", "As paid uses the contributions directly. Omit with and values.");
+    return { ...body, split_mode: "equal", split_with: [], splits: [] };
+  }
+  const due = memberAmount(next);
+  const mode = a.split ?? e?.split_mode ?? "equal";
+  const previous = e && !covered(e) ? participantsFor(e) : [];
+  const ids = a.with ? [...new Set((a.with as string[]).map(ref => memberRef(ctx, b, ref)))]
+    : previous.length ? previous : e && covered(e) ? participantsFor(next) : b.members.map(m => String(m.user_id));
+  let values = a.values as number[] | undefined;
+  if (e && !values && mode !== "equal" && !a.with && mode === e.split_mode) {
+    if (mode === "exact" && due !== memberAmount(e)) throw new ApiError(400, "invalid_split", "Send values with the new exact amounts.");
+    const stored = b.expense_splits.filter(s => s.expense_id === e.id);
+    values = ids.map(id => Number(stored.find(s => s.user_id === id)?.[mode === "exact" ? "amount" : "weight"] ?? 0));
+  }
+  return { ...body, split_mode: mode, split_with: ids, splits: buildSplits(due, mode, ids, values) };
 }
 
 export const moneyHandlers: Record<string, Handler> = {
   async expenses_list(ctx, a) {
     const b = await ctx.bundle();
-    if (a.payer && a.external_payer) throw new ApiError(400, "invalid_payer", "Choose one payer.");
     const payer = a.payer ? memberRef(ctx, b, a.payer) : undefined;
     return b.expenses
-      .filter((e) => (!a.category || e.category === a.category) && (!payer || e.paid_by === payer)
-        && (!a.external_payer || e.external_payer?.toLowerCase() === a.external_payer.trim().toLowerCase()))
+      .filter((e) => (!a.category || e.category === a.category) && (!payer || payersFor(e).some(p => p.user_id === payer))
+        && (!a.external_payer || payersFor(e).some(p => p.external_payer?.toLowerCase() === a.external_payer.trim().toLowerCase())))
       .map((e) => defined({
         id: e.id, title: e.title, amount: e.amount, currency: e.currency, category: e.category, spent_at: e.spent_at,
-        payer: e.external_payer || memberName(b, e.paid_by, ctx.user.id), split: e.external_payer ? undefined : e.split_mode,
+        payer: payerLabel(ctx, b, e), split: covered(e) ? undefined : asPaid(e, b.expense_splits) ? "as_paid" : e.split_mode,
+        payers: e.payers ?? undefined, subcategory: e.subcategory ?? undefined, reservation_ids: e.reservation_ids,
         reservation_id: e.reservation_id ?? undefined, passenger: e.passenger ?? undefined, ticket_number: e.ticket_number ?? undefined,
         reimbursement: e.reimbursement !== "none" ? e.reimbursement : undefined,
         with: (Array.isArray(e.split_with) ? e.split_with : []).map((id: string) => memberName(b, id, ctx.user.id)),
-        receipts: b.attachments.filter((f) => f.expense_id === e.id).length || undefined,
+        receipts: b.attachments.filter((f) => expenseIds(f).includes(e.id)).length || undefined,
         place: e.place_id ? b.places.find((p) => p.id === e.place_id)?.name : undefined,
       }));
   },
@@ -62,70 +123,32 @@ export const moneyHandlers: Record<string, Handler> = {
     const e = expenseRef(b, a.expense);
     return {
       ...e,
-      payer: e.external_payer || memberName(b, e.paid_by, ctx.user.id),
+      payer: payerLabel(ctx, b, e),
       shares: sharesFor(e, b.expense_splits).map((s) => ({ ...s, name: memberName(b, s.user_id, ctx.user.id) })),
-      receipts: b.attachments.filter((f) => f.expense_id === e.id).map((f) => fileView(b, f)),
+      receipts: b.attachments.filter((f) => expenseIds(f).includes(e.id)).map((f) => fileView(b, f)),
     };
   },
   async expenses_add(ctx, a) {
     const b = await ctx.bundle();
-    const covered = a.external_payer || (a.reimbursement && a.reimbursement !== "none");
-    if (covered && (a.split || a.with || a.values)) throw new ApiError(400, "invalid_split", "Covered payments cannot be split.");
-    const paidBy = a.external_payer ? null : a.payer ? memberRef(ctx, b, a.payer) : ctx.user.id;
-    const ids = covered ? (paidBy ? [paidBy] : []) : a.with ? [...new Set((a.with as string[]).map((ref) => memberRef(ctx, b, ref)))] : b.members.map((m) => String(m.user_id));
-    const mode = a.split ?? "equal";
-    const amount = round(Number(a.amount));
-    const splits = paidBy ? buildSplits(amount, mode, ids, a.values) : [];
-    const body = defined({
-      ...paymentFields(b, a),
-      title: a.title, amount, currency: (a.currency ?? b.trip.currency).toUpperCase(), category: a.category ?? "other", paid_by: paidBy,
-      split_with: ids, split_mode: mode, spent_at: a.date ? when(a.date, b, "date") : new Date().toISOString(), notes: clear(a.notes),
-      place_id: a.place ? sharedPlaceRef(b, a.place).id : undefined,
-      splits,
-    });
+    const body = expenseBody(ctx, b, a);
     const row = await ctx.write("POST", `${ctx.base(b)}/expenses`, body);
     const receipts = await uploadAll(ctx, b, a.files, { kind: "receipt", expense_id: row.id === "(dry-run)" ? undefined : row.id });
-    return defined({ ...row, splits: undefined, category: a.category ?? row.category, payer: a.external_payer || memberName(b, paidBy, ctx.user.id), shares: covered ? [] : splits.map((s) => ({ ...s, name: memberName(b, s.user_id, ctx.user.id) })), receipts: receipts.length ? receipts.map((f) => ({ id: f.id, name: f.name })) : undefined });
+    return defined({
+      ...row, splits: undefined, category: row.subcategory || row.category, payer: payerLabel(ctx, b, row),
+      shares: (body.splits ?? []).map((s: Row) => ({ ...s, name: memberName(b, s.user_id, ctx.user.id) })),
+      receipts: receipts.length ? receipts.map(f => ({ id: f.id, name: f.name })) : undefined,
+    });
   },
   async expenses_update(ctx, a) {
     const b = await ctx.bundle();
     const e = expenseRef(b, a.expense);
-    const body: Row = defined({
-      ...paymentFields(b, a),
-      title: a.title, currency: a.currency?.toUpperCase(), category: a.category, notes: clear(a.notes),
-      paid_by: a.payer ? memberRef(ctx, b, a.payer) : undefined,
-      spent_at: a.date ? when(a.date, b, "date") : undefined,
-      place_id: a.place === undefined ? undefined : a.place === "none" ? null : sharedPlaceRef(b, a.place).id,
-    });
-    const external = a.external_payer || (!a.payer && e.external_payer);
-    const covered = external || (a.reimbursement ?? e.reimbursement ?? "none") !== "none";
-    if (covered && (a.split || a.with || a.values)) throw new ApiError(400, "invalid_split", "Covered payments cannot be split.");
-    if (covered) {
-      const amount = round(Number(a.amount ?? e.amount));
-      const payer = body.paid_by ?? e.paid_by;
-      const ids = external || !payer ? [] : [payer];
-      Object.assign(body, { amount, split_mode: "equal", split_with: ids, splits: ids.length ? buildSplits(amount, "equal", ids) : [] });
-    } else if (a.amount !== undefined || a.split || a.with || a.values || (a.payer && e.external_payer)) {
-      const amount = round(Number(a.amount ?? e.amount));
-      const mode = a.split ?? e.split_mode ?? "equal";
-      const participants = participantsFor({ ...e, ...body });
-      const ids = a.with ? [...new Set((a.with as string[]).map((ref) => memberRef(ctx, b, ref)))]
-        : participants.length ? participants : b.members.map(m => m.user_id);
-      let values = a.values as number[] | undefined;
-      if (!values && mode !== "equal" && !a.with && mode === e.split_mode) {
-        const stored = b.expense_splits.filter((s) => s.expense_id === e.id);
-        if (mode === "exact" && a.amount !== undefined) throw new ApiError(400, "invalid_split", "Send values with the new exact amounts.");
-        values = ids.map((id: string) => Number(stored.find((s) => s.user_id === id)?.[mode === "exact" ? "amount" : "weight"] ?? 0));
-      }
-      Object.assign(body, { amount, split_mode: mode, split_with: ids, splits: buildSplits(amount, mode, ids, mode === "equal" ? undefined : values) });
-    }
-    const row = await ctx.write("PATCH", `${ctx.base(b)}/expenses/${e.id}`, body);
+    const row = await ctx.write("PATCH", `${ctx.base(b)}/expenses/${e.id}`, expenseBody(ctx, b, a, e));
     return { ...row, category: row.subcategory || row.category };
   },
   async expenses_remove(ctx, a) {
     const b = await ctx.bundle();
     const e = expenseRef(b, a.expense);
-    return destructive(ctx, `Delete the expense "${e.title}" (${e.amount} ${e.currency})`, { id: e.id, title: e.title, amount: e.amount, currency: e.currency, payer: e.external_payer || memberName(b, e.paid_by, ctx.user.id), spent_at: e.spent_at },
+    return destructive(ctx, `Delete the expense "${e.title}" (${e.amount} ${e.currency})`, { id: e.id, title: e.title, amount: e.amount, currency: e.currency, payer: payerLabel(ctx, b, e), spent_at: e.spent_at },
       () => ctx.write("DELETE", `${ctx.base(b)}/expenses/${e.id}`));
   },
   async balances(ctx) {
@@ -178,13 +201,16 @@ export const moneyHandlers: Record<string, Handler> = {
     for (const e of b.expenses) {
       const value = inTripCurrency(Number(e.amount), String(e.currency || base).toUpperCase(), base, fx ?? {});
       if (value === null) continue;
-      const shares = a.by === "person" ? sharesFor(e, b.expense_splits).map((s) => ({ key: memberName(b, s.user_id, ctx.user.id) ?? "?", part: Number(e.amount) ? s.amount / Number(e.amount) : 0 })) : null;
-      if (shares?.length) for (const s of shares) groups.set(s.key, (groups.get(s.key) ?? 0) + value * s.part);
-      else {
-        const key = a.by === "payer" || a.by === "person" ? e.external_payer || memberName(b, e.paid_by, ctx.user.id) || "Unknown"
-          : a.by === "day" ? paymentDay(e.spent_at, tz(b)) : e.category;
-        groups.set(key, (groups.get(key) ?? 0) + value);
-      }
+      const add = (key: string, amount: number) => groups.set(key, (groups.get(key) ?? 0) + amount);
+      if (a.by === "person" || a.by === "payer") {
+        const shares = a.by === "person" ? sharesFor(e, b.expense_splits) : [];
+        const parts = payersFor(e);
+        const contributions = shares.length ? [...shares, ...parts.filter(p => p.external_payer)] : parts;
+        for (const part of contributions) {
+          const key = ("external_payer" in part && part.external_payer) || memberName(b, part.user_id, ctx.user.id) || "Unknown";
+          add(key, e.amount ? value * part.amount / e.amount : 0);
+        }
+      } else add(a.by === "day" ? paymentDay(e.spent_at, tz(b)) : e.category, value);
     }
     return {
       currency: base,

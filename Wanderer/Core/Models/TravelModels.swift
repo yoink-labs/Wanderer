@@ -332,6 +332,25 @@ enum ExpenseCategory: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct ExpensePayer: Codable, Hashable {
+    var userId: UUID?
+    var externalPayer: String?
+    var amount: Double
+
+    var payment: JSONValue {
+        var fields: [String: JSONValue] = ["amount": .number(amount)]
+        if let userId { fields["user_id"] = .optional(userId) }
+        else { fields["external_payer"] = .optional(externalPayer) }
+        return .object(fields)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
+        case externalPayer = "external_payer"
+        case amount
+    }
+}
+
 struct ExpenseRecord: Codable, Identifiable, Hashable {
     let id: UUID
     let tripId: UUID
@@ -340,6 +359,11 @@ struct ExpenseRecord: Codable, Identifiable, Hashable {
     var currency: String
     var category: ExpenseCategory
     var paidBy: UUID?
+    var payers: [ExpensePayer]?
+    var externalPayer: String?
+    var reimbursement: String?
+    var subcategory: String?
+    var reservationIds: [UUID]?
     var splitWith: [UUID]
     var splitMode: ExpenseSplitMode
     var spentAt: String
@@ -354,6 +378,9 @@ struct ExpenseRecord: Codable, Identifiable, Hashable {
         case currency
         case category
         case paidBy = "paid_by"
+        case payers, reimbursement, subcategory
+        case externalPayer = "external_payer"
+        case reservationIds = "reservation_ids"
         case splitWith = "split_with"
         case splitMode = "split_mode"
         case spentAt = "spent_at"

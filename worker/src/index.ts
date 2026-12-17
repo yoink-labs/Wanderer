@@ -2,7 +2,8 @@ import { searchPlaces } from "./placeSearch";
 import { AuthError, verifyClerkJwt, type ClerkClaims } from "./auth";
 
 import { claimInvites, revokeMembership, saveInvite, tripMembers, verifiedEmail } from "./sharing";
-import { expenseSpec, splitWithList } from "./expenses";
+import { expenseSpec } from "./expenses";
+import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
 import { PLACE_CATEGORIES, RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { publishCover, type CoverLoader } from "./covers";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
@@ -266,6 +267,8 @@ async function requireTrip(
 
 export interface ResourceSpec {
   table: string;
+  /** Include computed links on reads and after the last side statement. */
+  columns?: string;
   /** Columns a client may write. Everything else is server-owned. */
   writable: string[];
   /** Columns limited to fixed values (mirrors the table's CHECK constraints). */
@@ -278,7 +281,6 @@ export interface ResourceSpec {
   transform?: (row: Record<string, unknown>) => Record<string, unknown>;
   /** Coerce a validated client body before binding (booleans, arrays). */
   prepare?: (values: Record<string, unknown>, mode: "create" | "update") => void;
-  validate?: (env: Env, target: SideTarget, values: Record<string, unknown>) => Promise<void>;
   /** Body fields that are not columns. They go to `sideStatements`, and a PATCH may carry only them. */
   sideFields?: string[];
   /**
@@ -291,6 +293,7 @@ export interface ResourceSpec {
     target: SideTarget,
     body: Record<string, unknown>,
     mode: "create" | "update",
+    values: Record<string, unknown>,
   ) => Promise<D1PreparedStatement[]>;
 }
 
@@ -376,7 +379,7 @@ function listQuery(spec: ResourceSpec, url: URL): { sql: string; binds: unknown[
   const safeOrder = /^[a-z_]+$/.test(order) ? order : spec.orderBy;
   const dir = (url.searchParams.get("dir") ?? spec.orderDir ?? "asc").toLowerCase() === "desc" ? "DESC" : "ASC";
   return {
-    sql: `SELECT * FROM ${spec.table} WHERE trip_id = ? ORDER BY ${safeOrder} ${dir} LIMIT ? OFFSET ?`,
+    sql: `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE trip_id = ? ORDER BY ${safeOrder} ${dir} LIMIT ? OFFSET ?`,
     binds: [limit, offset],
   };
 }
@@ -384,6 +387,9 @@ function listQuery(spec: ResourceSpec, url: URL): { sql: string; binds: unknown[
 function registerTripResource(routes: Route[], name: string, spec: ResourceSpec): void {
   const base = `/v1/trips/:tripId/${name}`;
   const shape = (row: Record<string, unknown>) => (spec.transform ? spec.transform(row) : row);
+  const readRow = (env: Env, id: string, tripId: string) => env.DB.prepare(
+    `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE id = ? AND trip_id = ?`,
+  ).bind(id, tripId);
   const hasSide = (body: Record<string, unknown>) => (spec.sideFields ?? []).some((field) => body[field] !== undefined);
   routes.push({
     method: "GET",
@@ -414,17 +420,17 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
         const row: Record<string, unknown> = { id: crypto.randomUUID(), ...pickWritable(spec, item) };
         row.trip_id = params.tripId;
         if (spec.createdBy) row[spec.createdBy] = user.id;
-        await spec.validate?.(env, { id: String(row.id), tripId: params.tripId, members }, row);
         const side = spec.sideStatements
-          ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members }, item, "create")
+          ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members }, item, "create", row)
           : [];
+        if (spec.columns) side.push(readRow(env, String(row.id), params.tripId));
         groups.push([insertStatement(env, spec.table, row), ...side]);
       }
       const results = await env.DB.batch<Record<string, unknown>>(groups.flat());
       const created: Record<string, unknown>[] = [];
       let index = 0;
       for (const group of groups) {
-        const row = results[index].results[0];
+        const row = results[spec.columns ? index + group.length - 1 : index].results[0];
         if (!row) throw new ApiError(500, "insert_failed", "Could not save that record.");
         created.push(shape(row));
         index += group.length;
@@ -441,25 +447,23 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
       const body = await readJson<Record<string, unknown>>(request);
       if (!isRecord(body)) throw new ApiError(400, "invalid_body", "Send an object.");
       const values = pickWritable(spec, body, "update");
-      const keys = Object.keys(values);
-      const side = hasSide(body);
-      if (keys.length === 0 && !side) throw new ApiError(400, "empty_update", "Nothing to update.");
+      if (!Object.keys(values).length && !hasSide(body)) throw new ApiError(400, "empty_update", "Nothing to update.");
       // Side fields are validated before anything is written.
       const target = { id: params.id, tripId: params.tripId, members: memberLoader(env, params.tripId) };
-      await spec.validate?.(env, target, values);
       const sideStatements = spec.sideStatements
-        ? await spec.sideStatements(env, target, body, "update")
+        ? await spec.sideStatements(env, target, body, "update", values)
         : [];
-      const main = keys.length === 0
-        ? env.DB.prepare(`SELECT * FROM ${spec.table} WHERE id = ? AND trip_id = ?`).bind(params.id, params.tripId)
-        : env.DB.prepare(
-            `UPDATE ${spec.table}
-                SET ${keys.map((key) => `${key} = ?`).join(", ")}
-              WHERE id = ? AND trip_id = ?
-          RETURNING *`,
-          ).bind(...keys.map((key) => values[key] ?? null), params.id, params.tripId);
-      const [result] = await env.DB.batch<Record<string, unknown>>([main, ...sideStatements]);
-      const row = result.results[0];
+      const keys = Object.keys(values);
+      const statements = [...sideStatements];
+      if (keys.length) {
+        statements.unshift(env.DB.prepare(
+          `UPDATE ${spec.table} SET ${keys.map((key) => `${key} = ?`).join(", ")}
+            WHERE id = ? AND trip_id = ? RETURNING *`,
+        ).bind(...keys.map((key) => values[key] ?? null), params.id, params.tripId));
+      }
+      if (spec.columns || !keys.length) statements.push(readRow(env, params.id, params.tripId));
+      const results = await env.DB.batch<Record<string, unknown>>(statements);
+      const row = results[results.length - 1].results[0];
       if (!row) throw new ApiError(404, "not_found", "That record was not found.");
       return json(shape(row));
     },
@@ -1024,6 +1028,9 @@ registerTripResource(routes, "lists", {
 
 const reservationSpec: ResourceSpec = {
   table: "reservations",
+  columns: RESERVATION_COLUMNS,
+  sideFields: ["expense_ids"],
+  sideStatements: (env, target, body) => bookingPayments(env.DB, target, body.expense_ids),
   choices: { type: RESERVATION_TYPES },
   writable: [
     "type",
@@ -1049,7 +1056,7 @@ const reservationSpec: ResourceSpec = {
       throw new ApiError(400, "invalid_cost", "The booking cost must be zero or more.");
     }
   },
-  transform: (row) => ({ ...row, metadata: parseMetadata(row.metadata) }),
+  transform: (row) => ({ ...row, metadata: parseMetadata(row.metadata), expense_ids: JSON.parse(String(row.expense_ids ?? "[]")) }),
 };
 registerTripResource(routes, "reservations", reservationSpec);
 
@@ -1446,8 +1453,8 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     env.DB.prepare("SELECT * FROM trip_days WHERE trip_id = ? ORDER BY day_index").bind(tripId),
     env.DB.prepare("SELECT * FROM places WHERE trip_id = ? ORDER BY position").bind(tripId),
     env.DB.prepare("SELECT * FROM trip_lists WHERE trip_id = ? ORDER BY position").bind(tripId),
-    env.DB.prepare("SELECT * FROM reservations WHERE trip_id = ? ORDER BY start_at").bind(tripId),
-    env.DB.prepare("SELECT * FROM expenses WHERE trip_id = ? ORDER BY spent_at DESC").bind(tripId),
+    env.DB.prepare(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE trip_id = ? ORDER BY start_at`).bind(tripId),
+    env.DB.prepare(`SELECT ${expenseSpec.columns} FROM expenses WHERE trip_id = ? ORDER BY spent_at DESC`).bind(tripId),
     env.DB.prepare("SELECT * FROM expense_splits WHERE trip_id = ?").bind(tripId),
     env.DB.prepare("SELECT * FROM settlements WHERE trip_id = ? ORDER BY settled_at DESC").bind(tripId),
     env.DB.prepare("SELECT * FROM checklist_items WHERE trip_id = ? ORDER BY position").bind(tripId),
@@ -1465,14 +1472,8 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     days: days.results ?? [],
     places: places.results ?? [],
     lists: lists.results ?? [],
-    reservations: (reservations.results ?? []).map((row) => ({
-      ...row,
-      metadata: typeof row.metadata === "string" ? parseMetadata(row.metadata) : row.metadata,
-    })),
-    expenses: (expenses.results ?? []).map((row) => ({
-      ...row,
-      split_with: splitWithList(row.split_with),
-    })),
+    reservations: (reservations.results ?? []).map(reservationSpec.transform!),
+    expenses: (expenses.results ?? []).map(expenseSpec.transform!),
     expense_splits: splits.results ?? [],
     settlements: settlements.results ?? [],
     checklist: (checklist.results ?? []).map((row) => ({
@@ -1481,7 +1482,7 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     })),
     members: members.results ?? [],
     personal,
-    attachments: attachments.results ?? [],
+    attachments: (attachments.results ?? []).map(row => linkedRow(row, "expense_id")),
   });
 });
 
@@ -1610,15 +1611,18 @@ on("GET", "/v1/trips/:tripId/attachments", async ({ env, url, user, params }) =>
   for (const field of ["reservation_id", "expense_id", "place_id", "kind"]) {
     const value = url.searchParams.get(field);
     if (!value) continue;
-    filters.push(`${field} = ?`);
+    if (field === "expense_id") {
+      filters.push("(expense_id = ? OR id IN (SELECT attachment_id FROM attachment_expenses WHERE expense_id = ?))");
+      binds.push(normalizeId(value));
+    } else filters.push(`${field} = ?`);
     binds.push(field === "kind" ? value : normalizeId(value));
   }
   const rows = await env.DB.prepare(
     `SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE trip_id = ?${filters.map((f) => ` AND ${f}`).join("")} ORDER BY created_at DESC`,
   )
     .bind(...binds)
-    .all();
-  return json(rows.results ?? []);
+    .all<Record<string, unknown>>();
+  return json(rows.results.map(row => linkedRow(row, "expense_id")));
 });
 
 on("POST", "/v1/trips/:tripId/attachments", async ({ env, request, user, params }) => {
@@ -1626,10 +1630,11 @@ on("POST", "/v1/trips/:tripId/attachments", async ({ env, request, user, params 
   const fileName = headerText(request, "x-file-name") ?? "";
   if (!fileName) throw new ApiError(400, "missing_file_name", "A file name is required.");
   const contentType = request.headers.get("content-type") ?? "application/octet-stream";
-  const links = await attachmentLinks(env, params.tripId, {
+  const { values, expenseIds } = await attachmentLinks(env, params.tripId, {
     reservation_id: headerText(request, "x-reservation-id"),
     place_id: headerText(request, "x-place-id"),
     expense_id: headerText(request, "x-expense-id"),
+    expense_ids: headerText(request, "x-expense-ids")?.split(","),
     kind: headerText(request, "x-kind"),
     note: decodeNote(headerText(request, "x-note")),
   });
@@ -1637,25 +1642,35 @@ on("POST", "/v1/trips/:tripId/attachments", async ({ env, request, user, params 
   const bytes = await readBytes(request, UPLOAD_LIMIT_BYTES);
   const key = `trips/${params.tripId}/${crypto.randomUUID()}-${storageName(fileName)}`;
   await env.MEDIA.put(key, bytes, { httpMetadata: { contentType } });
-  const row = await insertRow(env, "attachments", {
+  const id = crypto.randomUUID();
+  const insert = insertStatement(env, "attachments", {
+    id,
     trip_id: params.tripId,
     name: fileName,
     storage_path: key,
     mime_type: contentType,
     size_bytes: bytes.byteLength,
     created_by: user.id,
-    ...links,
+    ...values,
   });
-  return json(row, 201);
+  try {
+    const [result] = await env.DB.batch<Record<string, unknown>>([
+      insert, ...(expenseIds && expenseIds.length > 1 ? extraLinks(env.DB, { id, tripId: params.tripId }, "attachments", expenseIds) : []),
+    ]);
+    return json({ ...result.results[0], expense_ids: expenseIds ?? [] }, 201);
+  } catch (error) {
+    await env.MEDIA.delete(key);
+    throw error;
+  }
 });
 
 on("PATCH", "/v1/trips/:tripId/attachments/:id", async ({ env, request, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "write");
   const body = await readJson<Record<string, unknown>>(request);
-  const allowed = ["reservation_id", "place_id", "expense_id", "kind", "note", "name"];
+  const allowed = ["reservation_id", "place_id", "expense_id", "expense_ids", "kind", "note", "name"];
   const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
   if (unknown.length) throw new ApiError(400, "unknown_fields", `Unknown field(s): ${unknown.join(", ")}`);
-  const values = await attachmentLinks(env, params.tripId, body);
+  const { values, expenseIds } = await attachmentLinks(env, params.tripId, body);
   if (body.name !== undefined) {
     if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 180) {
       throw new ApiError(400, "invalid_name", "A file name is 1–180 characters.");
@@ -1664,13 +1679,15 @@ on("PATCH", "/v1/trips/:tripId/attachments/:id", async ({ env, request, user, pa
   }
   const keys = Object.keys(values);
   if (keys.length === 0) throw new ApiError(400, "empty_update", "Nothing to update.");
-  const row = await env.DB.prepare(
-    `UPDATE attachments SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE id = ? AND trip_id = ? RETURNING ${ATTACHMENT_COLUMNS}`,
-  )
-    .bind(...keys.map((key) => values[key]), params.id, params.tripId)
-    .first();
+  const results = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare(`UPDATE attachments SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE id = ? AND trip_id = ?`)
+      .bind(...keys.map((key) => values[key]), params.id, params.tripId),
+    ...(expenseIds ? extraLinks(env.DB, { id: params.id, tripId: params.tripId }, "attachments", expenseIds) : []),
+    env.DB.prepare(`SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE id = ? AND trip_id = ?`).bind(params.id, params.tripId),
+  ]);
+  const row = results[results.length - 1].results[0];
   if (!row) throw new ApiError(404, "not_found", "That file was not found.");
-  return json(row);
+  return json(linkedRow(row, "expense_id"));
 });
 
 on("GET", "/v1/trips/:tripId/attachments/:id/url", async ({ env, request, user, params }) => {
@@ -1945,7 +1962,7 @@ async function verifyMediaSignature(env: Env, key: string, expires: number, sign
   return different === 0;
 }
 
-async function serveMedia(env: Env, url: URL): Promise<Response> {
+async function serveMedia(env: Env, url: URL, request: Request): Promise<Response> {
   const key = decodeSegment(url.pathname.replace(/^\/media\//, ""));
   if (!key || key.includes("..")) throw new ApiError(404, "not_found", "Not found.");
 
@@ -1959,7 +1976,10 @@ async function serveMedia(env: Env, url: URL): Promise<Response> {
     if (!valid) throw new ApiError(403, "bad_signature", "That link is not valid.");
   }
 
-  const object = await env.MEDIA.get(key);
+  // PDF.js can request the cross-reference table and first page before a
+  // large file finishes streaming. All byte requests use the same signed URL.
+  const partial = /^bytes=(\d+)-(\d*)$/i.exec(request.headers.get("range") ?? "");
+  const object = await env.MEDIA.get(key, partial ? { range: request.headers } : undefined);
   if (!object) throw new ApiError(404, "not_found", "Not found.");
   const headers: Record<string, string> = {
     "cache-control": key.startsWith("public/") ? "public, max-age=31536000, immutable" : "private, max-age=3600",
@@ -1976,6 +1996,19 @@ async function serveMedia(env: Env, url: URL): Promise<Response> {
     headers["content-disposition"] = `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
     headers["content-security-policy"] = "sandbox";
   }
+  headers["accept-ranges"] = "bytes";
+  if (partial && (Number(partial[1]) >= object.size || (partial[2] && Number(partial[2]) < Number(partial[1])))) {
+    await object.body.cancel();
+    return new Response(null, { status: 416, headers: { "content-range": `bytes */${object.size}`, "accept-ranges": "bytes" } });
+  }
+  if (partial && object.range && "offset" in object.range) {
+    const offset = object.range.offset ?? 0;
+    const length = object.range.length ?? object.size - offset;
+    headers["content-range"] = `bytes ${offset}-${offset + length - 1}/${object.size}`;
+    headers["content-length"] = String(length);
+    return new Response(object.body, { headers, status: 206 });
+  }
+  headers["content-length"] = String(object.size);
   return new Response(object.body, { headers });
 }
 
@@ -2109,7 +2142,7 @@ function withCors(response: Response, request: Request, env: Env): Response {
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("vary", "origin");
-  headers.set("access-control-expose-headers", "idempotent-replay");
+  headers.set("access-control-expose-headers", "idempotent-replay, accept-ranges, content-range, content-encoding");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -2131,7 +2164,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         "access-control-allow-origin": origin,
         "access-control-allow-methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
         "access-control-allow-headers":
-          "authorization, content-type, idempotency-key, x-file-name, x-reservation-id, x-place-id, x-expense-id, x-kind, x-note, mcp-protocol-version, mcp-session-id",
+          "authorization, content-type, idempotency-key, x-file-name, x-reservation-id, x-place-id, x-expense-id, x-expense-ids, x-kind, x-note, range, mcp-protocol-version, mcp-session-id",
         "access-control-max-age": "86400",
         vary: "origin",
       },
@@ -2145,7 +2178,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       }
 
       if (request.method === "GET" && url.pathname.startsWith("/media/")) {
-        return await serveMedia(env, url);
+        return await serveMedia(env, url, request);
       }
 
       // Device login: the help page, start and poll need no session.

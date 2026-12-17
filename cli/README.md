@@ -196,6 +196,44 @@ reimbursement reduces out-of-pocket spend when set to `reimbursed`.
 Trip members can read all payment details. Use only a card nickname or last
 four. `travelers` replaces the list of names and grants no access.
 
+### Shared expenses and return tickets
+
+```sh
+wanderer expenses add --title Fare --amount 306.60 --subcategory flights \
+  --reservation_ids '["Outbound","Return"]' \
+  --payers '[{"payer":"me","amount":80},{"payer":"Maya","amount":26.60},{"external_payer":"Club","amount":200}]' \
+  --with me --with Maya
+wanderer reservations update --reservation Return --expense_ids '["Fare","Bag"]'
+wanderer reservations update --reservation Return --metadata '{"seat":null}'
+wanderer receipts add --expense_ids '["Fare","Bag"]' --file receipt.pdf
+wanderer receipts add --expense Upgrade --file '{"attachment_id":"RECEIPT_ID"}'
+```
+
+`payers` records who paid. Use a trip member reference in `payer` or a name
+in `external_payer` for each contribution. Enter each payer once, with a
+positive amount in the expense currency. The amounts must add up to the
+total. Send the full list again when changing that total. For one member
+and one outside payer, `--payer me --external_payer Club --external_payer_amount 200`
+assigns the remainder to the member and returns the same `payers` format.
+
+`with`, `split` and `values` control who owes the member-funded portion.
+In the example the fare counts once at $306.60. The members share $106.60
+equally, so Maya owes you $26.70. If everyone already paid their own share,
+use `--split as_paid` without `--with` or `--values` to record the expense
+without creating a debt. Use `spend summary --by payer` for payments
+and `--by person` for shares.
+
+- `--subcategory flights` sets `transport` with subcategory `flights`.
+  `--category flights` is shorthand. Use `--subcategory none` to clear it.
+- `reservation_ids` replaces the shared bookings for one expense. On
+  `reservations_update`, `expense_ids` replaces just that booking's expenses.
+  Linking a fare to both legs replaces both estimates.
+- Booking metadata updates merge top-level keys. A JSON `null` removes the
+  key and leaves the other keys alone.
+- `receipts_add` accepts `expense` or `expense_ids`. Reusing an attachment
+  adds links. `files_update --expense_ids` replaces its expense links.
+  Pass `[]` to a link list on update to clear those links.
+
 ## Google receipts
 
 With the Google Workspace CLI (`gws`) installed and signed in locally with

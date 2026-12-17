@@ -1,4 +1,4 @@
-import { tripCosts } from "../../../worker/shared/tripCosts";
+import { expenseIds, payersFor, reservationIds, tripCosts } from "../../../worker/shared/tripCosts";
 import { CheckCircle2, CreditCard, Plus, ReceiptText, ChevronDown, Plane } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ConfirmDialog } from "../components/Dialog";
@@ -42,7 +42,7 @@ export function BudgetView({ store }: { store: TripStore }) {
   const debts = useMemo(() => simplifyDebts(nets), [nets]);
   const bookings = bundle?.reservations ?? [];
   const costs = tripCosts(expenses, bookings, currentUserId, currency);
-  const linked = new Set(expenses.map(e => e.reservation_id));
+  const linked = new Set(expenses.flatMap(reservationIds));
   const planned = bookings.filter(r => r.cost && !linked.has(r.id));
   const categories = categoryTotals(expenses.filter(e => e.currency === currency));
   const maxCategory = Math.max(1, ...categories.map((category) => category.amount));
@@ -137,7 +137,7 @@ export function BudgetView({ store }: { store: TripStore }) {
               <h2>Planned bookings</h2>
               <span className="count-note">{planned.length}</span>
             </div>
-            {expenses.some(e => !e.reservation_id) && (
+            {expenses.some(e => !reservationIds(e).length) && (
               <p className="quiet-note">Already paid? Open the expense below, choose Edit expense and select its booking to count it once.</p>
             )}
             <div className="expense-list">
@@ -167,8 +167,11 @@ export function BudgetView({ store }: { store: TripStore }) {
           ) : (
             <div className="expense-list">
               {[...expenses].sort((a, b) => b.spent_at.localeCompare(a.spent_at)).map((expense) => {
+                const payers = payersFor(expense).map(p => ({
+                  name: p.external_payer || (p.user_id ? memberName(p.user_id) : "Unknown payer"), amount: p.amount,
+                }));
                 const shares = sharesForExpense(expense, bundle?.expense_splits ?? []);
-                const receiptCount = store.filesAvailable ? store.files.filter((file) => file.expense_id === expense.id).length : 0;
+                const receiptCount = store.filesAvailable ? store.files.filter((file) => expenseIds(file).includes(expense.id)).length : 0;
                 return (
                   <div className="ledger-entry" key={expense.id}>
                   <div className="expense-row">
@@ -179,7 +182,7 @@ export function BudgetView({ store }: { store: TripStore }) {
                       onClick={() => setExpanded(expanded === expense.id ? null : expense.id)}>
                       <strong>{expense.title} <ChevronDown size={13} /></strong>
                       <small>
-                        {fmtDate(expense.spent_at.slice(0, 10), { month: "short", day: "numeric" })} · {expense.external_payer || (expense.paid_by ? memberName(expense.paid_by) : "Unknown payer")}
+                        {fmtDate(expense.spent_at.slice(0, 10), { month: "short", day: "numeric" })} · {payers.map(p => p.name).join(" + ")}
                         {expense.reimbursement === "pending" ? " · Pending" : expense.reimbursement === "reimbursed" ? " · Reimbursed" : ""}
                       </small>
                     </button>
@@ -199,13 +202,14 @@ export function BudgetView({ store }: { store: TripStore }) {
                   </div>
                   {expanded === expense.id && (
                     <div className="payment-details">
-                      <p>{[categoryLabels[expense.category], bundle?.reservations.find(r => r.id === expense.reservation_id)?.title,
+                      <p>{[categoryLabels[expense.category], ...bookings.filter(r => reservationIds(expense).includes(r.id)).map(r => r.title),
                         expense.card_label, expense.passenger, expense.ticket_number && `Ticket ${expense.ticket_number}`].filter(Boolean).join(" · ")}</p>
                       <p>{[expense.exchanged_ticket_number && `Exchanged ${expense.exchanged_ticket_number}`,
                         expense.credit_reference && `eCredit ${expense.credit_reference}`,
                         expense.credit_applied ? `${money(expense.credit_applied, expense.currency)} applied` : "",
                         expense.credit_issued ? `${money(expense.credit_issued, expense.currency)} issued` : ""].filter(Boolean).join(" · ")}</p>
-                      {shares.length > 1 && <p>{shares.map(s => `${memberName(s.user_id)} ${money(s.amount, expense.currency)}`).join(" · ")}</p>}
+                      {payers.length > 1 && <p>Paid by {payers.map(p => `${p.name} ${money(p.amount, expense.currency)}`).join(" · ")}</p>}
+                      {shares.length > 1 && <p>Split between {shares.map(s => `${memberName(s.user_id)} ${money(s.amount, expense.currency)}`).join(" · ")}</p>}
                       {expense.notes && <p>{expense.notes}</p>}
                       {store.canWrite && <div className="payment-actions">
                         <button className="text-link" onClick={() => setForm({ expense })}>Edit expense</button>
@@ -292,7 +296,7 @@ export function BudgetView({ store }: { store: TripStore }) {
           store={store}
           title={`Receipts for ${receiptsFor.title}`}
           description={`${money(receiptsFor.amount, receiptsFor.currency || currency)} on ${fmtDate(receiptsFor.spent_at.slice(0, 10), { month: "short", day: "numeric" })}. Photos or PDFs of the bill.`}
-          files={store.files.filter((file) => file.expense_id === receiptsFor.id)}
+          files={store.files.filter((file) => expenseIds(file).includes(receiptsFor.id))}
           links={{ expense_id: receiptsFor.id, kind: "receipt" }}
           addLabel="Add receipt"
           emptyLabel="No receipt on this expense yet."

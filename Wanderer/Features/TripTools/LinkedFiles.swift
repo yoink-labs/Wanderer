@@ -127,6 +127,15 @@ struct LinkedFilesSheet: View {
         }
     }
 
+    private func unlinkBody(_ file: AttachmentRecord) -> [String: JSONValue]? {
+        let ids = file.linkedExpenseIds
+        guard ids.count + (file.reservationId == nil ? 0 : 1) + (file.placeId == nil ? 0 : 1) > 1 else { return nil }
+        switch target {
+        case .expense(let expense): return AttachmentRecord.expenseLinks(ids.filter { $0 != expense.id })
+        case .reservation: return ["reservation_id": .null]
+        }
+    }
+
     private var title: String {
         switch target {
         case .expense: return "Receipts"
@@ -235,12 +244,22 @@ struct LinkedFilesSheet: View {
                 titleVisibility: .visible,
                 presenting: pendingDelete
             ) { file in
-                Button("Remove", role: .destructive) {
-                    run("Couldn't remove that file") { try await files.delete(file) }
+                if let body = unlinkBody(file) {
+                    Button("Unlink") {
+                        run("Couldn't unlink that file") { try await files.update(file, body: body) }
+                    }
+                } else {
+                    Button("Remove", role: .destructive) {
+                        run("Couldn't remove that file") { try await files.delete(file) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { file in
-                Text("\(file.name) will be removed for everyone on this trip.")
+                if unlinkBody(file) != nil {
+                    Text("\(file.name) will stay on the trip and only be unlinked from \(subject).")
+                } else {
+                    Text("\(file.name) will be removed for everyone on this trip.")
+                }
             }
             .alert("Something went wrong", isPresented: Binding(
                 get: { errorText != nil },

@@ -1,3 +1,4 @@
+import { reservationIds } from "../../../worker/shared/tripCosts";
 import { AlertTriangle, CalendarDays, CreditCard, EyeOff, Paperclip, Pencil, Plane, Plus, RotateCcw, Ticket, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -241,7 +242,7 @@ function BookingTicket({
   const startTime = formatInZone(reservation.start_at, departureZone, clock);
   const important = reservation.metadata?.important_note;
   const [recording, setRecording] = useState(false);
-  const payments = store.bundle?.expenses.filter(e => e.reservation_id === reservation.id) ?? [];
+  const payments = store.bundle?.expenses.filter(e => reservationIds(e).includes(reservation.id)) ?? [];
   const bookingCurrency = reservation.currency || store.bundle?.trip.currency;
   const actual = payments.length && payments.every(e => e.currency === bookingCurrency)
     ? money(payments.reduce((sum, e) => sum + e.amount, 0), bookingCurrency)
@@ -370,7 +371,7 @@ function BookingTicket({
           <details className="ticket-details">
             <summary>Details</summary>
             {reservation.cost != null && <p>Planned {money(reservation.cost, bookingCurrency)}{actual && ` · Paid ${actual}`}</p>}
-            {payments.map(e => <p key={e.id}>{[e.passenger, e.ticket_number && `Ticket ${e.ticket_number}`, money(e.amount, e.currency)].filter(Boolean).join(" · ")}</p>)}
+            {payments.map(e => <p key={e.id}>{[e.title, e.passenger, e.ticket_number && `Ticket ${e.ticket_number}`, money(e.amount, e.currency), reservationIds(e).length > 1 && "Covers multiple bookings"].filter(Boolean).join(" · ")}</p>)}
             {reservation.notes && <p>{reservation.notes}</p>}
           </details>
         )}

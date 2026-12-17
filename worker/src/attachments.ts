@@ -3,10 +3,11 @@
  * note, and how upload headers and storage keys are read and made safe.
  */
 import { ATTACHMENT_KINDS } from "../../cli/lib/catalog.mjs";
+import { FILE_EXPENSES, linkIds } from "./paymentLinks";
 import { ApiError, normalizeId } from "./http";
 
 export const ATTACHMENT_COLUMNS =
-  "id, trip_id, reservation_id, place_id, expense_id, kind, note, name, storage_path, mime_type, size_bytes, created_by, created_at";
+  `id, trip_id, reservation_id, place_id, expense_id, kind, note, name, storage_path, mime_type, size_bytes, created_by, created_at, ${FILE_EXPENSES}`;
 
 const LINKS: Record<string, string> = {
   reservation_id: "reservations",
@@ -21,7 +22,7 @@ export async function attachmentLinks(
   env: { DB: D1Database },
   tripId: string,
   input: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
+) {
   const values: Record<string, unknown> = {};
   const checks: { field: string; table: string; id: string }[] = [];
   for (const [field, table] of Object.entries(LINKS)) {
@@ -58,7 +59,15 @@ export async function attachmentLinks(
     }
     values.note = typeof input.note === "string" && input.note.trim() ? input.note.trim() : null;
   }
-  return values;
+  let expenseIds: string[] | undefined;
+  if (input.expense_ids !== undefined) {
+    if (input.expense_id !== undefined) throw new ApiError(400, "invalid_link", "Use expense or expense_ids separately.");
+    expenseIds = await linkIds(env.DB, tripId, "expenses", input.expense_ids);
+    values.expense_id = expenseIds[0] ?? null;
+  } else if (input.expense_id !== undefined) {
+    expenseIds = values.expense_id ? [String(values.expense_id)] : [];
+  }
+  return { values, expenseIds };
 }
 
 /** A trimmed header value, or undefined when absent or blank. */

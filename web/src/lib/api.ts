@@ -333,7 +333,8 @@ export class WandererApi {
     };
     if (links.reservation_id) headers["x-reservation-id"] = links.reservation_id;
     if (links.place_id) headers["x-place-id"] = links.place_id;
-    if (links.expense_id) headers["x-expense-id"] = links.expense_id;
+    if (links.expense_ids?.length) headers["x-expense-ids"] = links.expense_ids.join(",");
+    else if (links.expense_id) headers["x-expense-id"] = links.expense_id;
     if (links.kind) headers["x-kind"] = links.kind;
     if (links.note) headers["x-note"] = encodeURIComponent(links.note);
     return this.request(`/v1/trips/${encodeURIComponent(tripId)}/attachments`, { method: "POST", body: file, headers });

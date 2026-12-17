@@ -585,9 +585,19 @@ struct ExpensesView: View {
     }
 
     private func rowSubtitle(for expense: ExpenseRecord) -> String {
-        var parts = [expense.category.title, dateLabel(for: expense)]
-        if expense.paidBy != nil {
+        var parts = [expense.subcategory == "flights" ? "Flights" : expense.category.title, dateLabel(for: expense)]
+        if let payers = expense.payers {
+            parts += payers.map { payer in
+                let label = payer.externalPayer ?? name(payer.userId)
+                return "\(label) \(TripToolsFormat.money(payer.amount, code: currencyCode(for: expense)))"
+            }
+        } else if let outside = expense.externalPayer {
+            parts.append("paid by \(outside)")
+        } else if expense.paidBy != nil {
             parts.append("paid by \(name(expense.paidBy))")
+        }
+        if let ids = expense.reservationIds {
+            parts += store.reservations.filter { ids.contains($0.id) }.map(\.title)
         }
         switch expense.splitMode {
         case .equal: break
@@ -836,6 +846,13 @@ enum SettleSuggestions {
 
 // MARK: - Add expense
 
+private struct PayerDraft: Identifiable {
+    let id = UUID()
+    var member: UUID?
+    var name = ""
+    var amount = ""
+}
+
 private struct AddExpenseSheet: View {
     @ObservedObject var store: TripDetailStore
     @Environment(\.dismiss) private var dismiss
@@ -848,7 +865,10 @@ private struct AddExpenseSheet: View {
     @State private var spentAt = Date()
     @State private var notes = ""
 
-    @State private var paidBy: UUID?
+    @State private var payers = [PayerDraft()]
+    @State private var asPaid = false
+    @State private var bookings: [UUID] = []
+    @State private var flights = false
     @State private var splitMode: ExpenseSplitMode = .equal
     @State private var selectedMembers: Set<UUID> = []
     @State private var splitInputs: [UUID: String] = [:]
@@ -865,6 +885,40 @@ private struct AddExpenseSheet: View {
         max(0, TripToolsParse.decimal(amountText) ?? 0)
     }
 
+    private var payments: [ExpensePayer] {
+        let amounts = payers.map { TripToolsParse.decimal($0.amount) ?? 0 }
+        let remainder = ((amount - amounts.dropFirst().reduce(0, +)) * 100).rounded() / 100
+        return payers.enumerated().map { index, row in
+            ExpensePayer(userId: row.member, externalPayer: row.member == nil ? row.name.tripToolsNilIfEmpty : nil,
+                         amount: index == 0 ? remainder : amounts[index])
+        }
+    }
+
+    private var memberTotal: Double {
+        max(0, (payments.filter { $0.userId != nil }.reduce(0) { $0 + $1.amount } * 100).rounded() / 100)
+    }
+
+    private var outsideOnly: Bool { payers.allSatisfy { $0.member == nil } }
+    private var noSplit: Bool { outsideOnly || (asPaid && payers.count > 1) }
+
+    private var paymentError: String? {
+        guard amount > 0 else { return nil }
+        guard amount.isFinite, amount <= 100_000_000, (amount * 100).rounded() / 100 == amount else {
+            return "Enter a total with up to two decimal places."
+        }
+        var seen = Set<String>()
+        for payment in payments {
+            guard payment.amount > 0, (payment.amount * 100).rounded() / 100 == payment.amount else {
+                return "Each payer needs a positive amount with up to two decimal places."
+            }
+            guard let key = payment.userId?.uuidString ?? payment.externalPayer?.lowercased(), key.count <= 100 else {
+                return "Enter a name of up to 100 characters for each outside payer."
+            }
+            guard seen.insert(key).inserted else { return "Combine payments from the same payer." }
+        }
+        return nil
+    }
+
     private var orderedParticipants: [UUID] {
         store.members.map(\.userId).filter { selectedMembers.contains($0) }
     }
@@ -878,7 +932,7 @@ private struct AddExpenseSheet: View {
     private var hasInvalidInput: Bool {
         orderedParticipants.contains { id in
             guard let value = inputValue(id) else { return true }
-            return value < 0
+            return value < 0 || !value.isFinite || (splitMode == .exact && (value * 100).rounded() / 100 != value)
         }
     }
 
@@ -888,7 +942,7 @@ private struct AddExpenseSheet: View {
 
     private var previewAmounts: [UUID: Double] {
         SplitMath.amounts(
-            total: amount,
+            total: memberTotal,
             mode: splitMode,
             participants: orderedParticipants,
             inputs: orderedParticipants.reduce(into: [UUID: Double]()) { $0[$1] = max(0, inputValue($1) ?? 0) }
@@ -896,7 +950,7 @@ private struct AddExpenseSheet: View {
     }
 
     private var equalShare: Double {
-        amount / Double(max(1, selectedMembers.count))
+        memberTotal / Double(max(1, selectedMembers.count))
     }
 
     private var resolvedCurrency: String {
@@ -930,21 +984,21 @@ private struct AddExpenseSheet: View {
         switch splitMode {
         case .equal:
             let people = count == 1 ? "1 person" : "\(count) people"
-            return amount > 0
+            return memberTotal > 0
                 ? ("\(money(equalShare)) each · \(people)", true)
                 : ("Split equally between \(people).", true)
 
         case .exact:
-            guard amount > 0 else {
+            guard memberTotal > 0 else {
                 return ("Enter the total first, then each person's part.", false)
             }
-            let difference = amount - splitTotal
-            if abs(difference) < 0.01 {
-                return ("Adds up to \(money(amount)).", true)
+            let difference = memberTotal - splitTotal
+            if abs(difference) < 0.005 {
+                return ("Adds up to \(money(memberTotal)).", true)
             }
             return difference > 0
-                ? ("\(money(difference)) left to assign of \(money(amount)).", false)
-                : ("\(money(-difference)) more than the \(money(amount)) total.", false)
+                ? ("\(money(difference)) left to assign of \(money(memberTotal)).", false)
+                : ("\(money(-difference)) more than the \(money(memberTotal)) total.", false)
 
         case .percent:
             let difference = 100 - splitTotal
@@ -960,8 +1014,8 @@ private struct AddExpenseSheet: View {
                 return ("Give at least one person a share.", false)
             }
             let shares = "\(Self.number(splitTotal)) \(splitTotal == 1 ? "share" : "shares")"
-            return amount > 0
-                ? ("\(shares) · \(money(amount / splitTotal)) per share", true)
+            return memberTotal > 0
+                ? ("\(shares) · \(money(memberTotal / splitTotal)) per share", true)
                 : ("\(shares) in total.", true)
         }
     }
@@ -970,14 +1024,16 @@ private struct AddExpenseSheet: View {
         !isSaving
             && !title.tripToolsTrimmed.isEmpty
             && amount > 0
-            && splitStatus.isValid
+            && paymentError == nil
+            && (noSplit || splitStatus.isValid)
     }
 
     private var saveHint: String? {
         if title.tripToolsTrimmed.isEmpty && amount <= 0 { return "Add a title and amount to save." }
         if title.tripToolsTrimmed.isEmpty { return "Add a title to save." }
         if amount <= 0 { return "Add an amount to save." }
-        if !splitStatus.isValid { return "Fix the split to save." }
+        if let paymentError { return paymentError }
+        if !noSplit && !splitStatus.isValid { return "Fix the split to save." }
         return nil
     }
 
@@ -1054,7 +1110,7 @@ private struct AddExpenseSheet: View {
         case .equal:
             for id in participants { splitInputs[id] = "" }
         case .exact:
-            for (id, part) in zip(participants, Self.evenParts(of: amount, count: participants.count)) {
+            for (id, part) in zip(participants, Self.evenParts(of: memberTotal, count: participants.count)) {
                 splitInputs[id] = String(format: "%.2f", part)
             }
         case .percent:
@@ -1069,7 +1125,7 @@ private struct AddExpenseSheet: View {
 
     private static func evenParts(of total: Double, count: Int) -> [Double] {
         guard count > 0 else { return [] }
-        let units = Int((total * 100).rounded())
+        guard let units = Int(exactly: (total * 100).rounded()) else { return [] }
         let base = units / count
         let remainder = units - base * count
         return (0..<count).map { Double(base + ($0 < remainder ? 1 : 0)) / 100 }
@@ -1117,9 +1173,17 @@ private struct AddExpenseSheet: View {
                                 }
                             }
                         }
+                        if category == .transport {
+                            Toggle("Flights", isOn: $flights)
+                        }
+                        if !sharedBookings.isEmpty {
+                            Divider().overlay(WandererTheme.line)
+                            bookingPicker
+                        }
                     }
 
-                    splitCard
+                    payerCard
+                    if !noSplit { splitCard }
 
                     TripToolFormCard {
                         DatePicker(selection: $spentAt, displayedComponents: .date) {
@@ -1192,12 +1256,12 @@ private struct AddExpenseSheet: View {
                 if selectedMembers.isEmpty {
                     selectedMembers = Set(store.members.map(\.userId))
                 }
-                if paidBy == nil {
-                    paidBy = store.currentUserId ?? store.members.first?.userId
+                if payers.count == 1, payers[0].member == nil, payers[0].name.isEmpty {
+                    payers[0].member = store.currentUserId ?? store.members.first?.userId
                 }
                 prepareSplitInputs(for: splitMode)
             }
-            .onChange(of: amountText) { _, _ in
+            .onChange(of: memberTotal) { _, _ in
                 if splitMode == .exact, inputsAutoFilled {
                     prepareSplitInputs(for: .exact)
                 }
@@ -1206,37 +1270,96 @@ private struct AddExpenseSheet: View {
         .tint(WandererTheme.controlTint)
     }
 
-    private var splitCard: some View {
-        TripToolFormCard {
-            HStack {
-                Text("Paid by")
-                    .font(.ligga(.subheadline, weight: .semibold))
-                    .foregroundStyle(WandererTheme.muted)
-                Spacer()
-                Menu {
-                    ForEach(store.members) { member in
-                        Button(memberName(member.userId)) {
-                            paidBy = member.userId
+    private var sharedBookings: [ReservationRecord] {
+        store.visibleReservations.filter { !store.isPrivate($0) }
+    }
+
+    private var bookingPicker: some View {
+        Menu {
+            ForEach(sharedBookings) { booking in
+                Button {
+                    if bookings.contains(booking.id) {
+                        bookings.removeAll { $0 == booking.id }
+                    } else if bookings.count < 100 {
+                        bookings.append(booking.id)
+                        if bookings.count == 1, booking.type == .flight {
+                            category = .transport
+                            flights = true
                         }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(paidBy.map(memberName) ?? "Choose")
-                            .font(.ligga(.subheadline, weight: .semibold))
-                            .foregroundStyle(WandererTheme.ink)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.ligga(.caption2, weight: .bold))
-                            .foregroundStyle(WandererTheme.muted)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    Label(booking.title, systemImage: bookings.contains(booking.id) ? "checkmark" : booking.type.icon)
                 }
-                .accessibilityLabel("Paid by \(paidBy.map(memberName) ?? "nobody yet")")
             }
+        } label: {
+            let names = sharedBookings.filter { bookings.contains($0.id) }.map(\.title)
+            Label(names.isEmpty ? "Link bookings" : names.joined(separator: " · "), systemImage: "ticket")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .menuActionDismissBehavior(.disabled)
+    }
 
-            Divider().overlay(WandererTheme.line)
+    private var payerCard: some View {
+        TripToolFormCard {
+            Text("Paid by")
+                .font(.ligga(.subheadline, weight: .semibold))
+                .foregroundStyle(WandererTheme.muted)
+            ForEach($payers) { $row in
+                let id = row.id
+                let first = id == payers.first?.id
+                HStack {
+                    Picker("Payer", selection: $row.member) {
+                        ForEach(store.members) { member in
+                            Text(memberName(member.userId)).tag(Optional(member.userId))
+                        }
+                        Text("Someone else…").tag(UUID?.none)
+                    }
+                    .labelsHidden()
+                    Spacer(minLength: 4)
+                    if payers.count > 1 {
+                        if first {
+                            VStack(alignment: .trailing) {
+                                Text("Remainder").font(.ligga(.caption)).foregroundStyle(WandererTheme.muted)
+                                Text(money(payments[0].amount)).monospacedDigit()
+                            }
+                        } else {
+                            TextField("0.00", text: $row.amount)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(minWidth: 68, maxWidth: 112, minHeight: 44)
+                                .accessibilityLabel("Amount paid in \(resolvedCurrency)")
+                        }
+                        Button {
+                            payers.removeAll { $0.id == id }
+                        } label: {
+                            Image(systemName: "minus.circle").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Remove payer")
+                    }
+                }
+                if row.member == nil {
+                    TextField("Name or organization", text: $row.name)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("Outside payer")
+                }
+            }
+            if payers.count > 1 && !outsideOnly && store.members.count > 1 {
+                Toggle("Each payer covers what they paid", isOn: $asPaid)
+            }
+            if payers.count < 50 {
+                Button {
+                    let next = store.members.first { member in !payers.contains { $0.member == member.userId } }
+                    payers.append(PayerDraft(member: next?.userId))
+                } label: {
+                    Label("Add payer", systemImage: "plus").frame(minHeight: 44)
+                }
+            }
+        }
+    }
 
-            Text("Split")
+    private var splitCard: some View {
+        TripToolFormCard {
+            Text(payers.count > 1 ? "Split \(money(memberTotal))" : "Split")
                 .font(.ligga(.subheadline, weight: .semibold))
                 .foregroundStyle(WandererTheme.muted)
 
@@ -1306,7 +1429,7 @@ private struct AddExpenseSheet: View {
             Spacer(minLength: 6)
 
             if splitMode == .equal {
-                Text(isSelected && amount > 0 ? money(equalShare) : "—")
+                Text(isSelected && memberTotal > 0 ? money(previewAmounts[id] ?? 0) : "—")
                     .font(.ligga(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(isSelected ? WandererTheme.ink : WandererTheme.muted)
@@ -1340,8 +1463,10 @@ private struct AddExpenseSheet: View {
         guard canSave, !trimmedTitle.isEmpty, amount > 0 else { return }
 
         let resolvedNotes = notes.tripToolsNilIfEmpty
-        let splitAmounts = previewAmounts
-        guard !splitAmounts.isEmpty else { return }
+        let splitAmounts = noSplit ? [:] : previewAmounts
+        guard noSplit || !splitAmounts.isEmpty else { return }
+        let weights = splitMode == .percent || splitMode == .shares
+            ? Dictionary(uniqueKeysWithValues: orderedParticipants.map { ($0, inputValue($0) ?? 0) }) : [:]
         isSaving = true
 
         let pendingReceipt = receipt
@@ -1351,9 +1476,13 @@ private struct AddExpenseSheet: View {
                 amount: amount,
                 currency: resolvedCurrency,
                 category: category,
-                paidBy: paidBy,
-                splitMode: splitMode,
+                paidBy: payers.first?.member,
+                payers: payments,
+                reservationIds: bookings,
+                flights: category == .transport && flights,
+                splitMode: noSplit ? .equal : splitMode,
                 splitAmounts: splitAmounts,
+                weights: weights,
                 spentAt: spentAt,
                 notes: resolvedNotes
             )

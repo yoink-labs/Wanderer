@@ -1251,8 +1251,12 @@ final class TripDetailStore: ObservableObject {
         currency: String,
         category: ExpenseCategory,
         paidBy: UUID?,
+        payers: [ExpensePayer] = [],
+        reservationIds: [UUID] = [],
+        flights: Bool = false,
         splitMode: ExpenseSplitMode,
         splitAmounts: [UUID: Double],
+        weights: [UUID: Double] = [:],
         spentAt: Date,
         notes: String?
     ) async -> ExpenseRecord? {
@@ -1262,10 +1266,11 @@ final class TripDetailStore: ObservableObject {
             let splitRows: [JSONValue] = splitAmounts.map { userId, share in
                 .object([
                     "user_id": .string(userId.uuidString),
-                    "amount": .number(share)
+                    "amount": .number(share),
+                    "weight": .optional(weights[userId])
                 ])
             }
-            let created = try await cloud.addExpense(tripID: trip.id, body: [
+            var body: [String: JSONValue] = [
                 "title": .string(title),
                 "amount": .number(amount),
                 "currency": .string(currency),
@@ -1276,7 +1281,17 @@ final class TripDetailStore: ObservableObject {
                 "spent_at": .string(Self.dayString(spentAt)),
                 "notes": .optional(notes),
                 "splits": .array(splitRows)
-            ])
+            ]
+            if payers.count > 1 {
+                body["paid_by"] = .null
+                body["payers"] = .array(payers.map(\.payment))
+            } else if let outside = payers.first?.externalPayer {
+                body["paid_by"] = .null
+                body["external_payer"] = .string(outside)
+            }
+            if !reservationIds.isEmpty { body["reservation_ids"] = .array(reservationIds.map { .optional($0) }) }
+            if flights { body["subcategory"] = .string("flights") }
+            let created = try await cloud.addExpense(tripID: trip.id, body: body)
             await reloadExpenses()
             await reloadSplits()
             return created

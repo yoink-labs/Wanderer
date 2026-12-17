@@ -918,26 +918,25 @@ body:has(.planner-workspace) .site-header {
   font-size: 12px;
   line-height: 1.5;
 }
+#expense-form { overflow-anchor: none; }
 .file-preview .dialog__header h2 { font-size: 18px; overflow-wrap: anywhere; }
 .file-preview .dialog__body { padding: 0 16px 16px; background: var(--paper); }
-.file-preview img, .file-preview canvas { display: block; max-width: 100%; height: auto; margin: 12px auto 0; }
+.file-preview img { display: block; max-width: 100%; height: auto; margin: 12px auto 0; }
 .file-preview pre { white-space: pre-wrap; font: inherit; overflow-wrap: anywhere; line-height: 1.6; }
-.pdf-pages {
-  display: flex;
-  position: sticky;
-  top: 0;
-  justify-content: center;
-  gap: 20px;
-  padding: 10px;
-  background: var(--paper);
-  font-size: 14px;
-}
+.pdf-preview .dialog__panel { height: min(90dvh, 1100px); max-height: 90dvh; }
+.pdf-preview .dialog__body { flex: 1; overscroll-behavior: contain; }
+.pdf-preview .dialog__body > p { margin: 24px auto; text-align: center; }
+.pdf-pages figure { margin: 0; }
+.pdf-pages figcaption { padding: 12px 0 8px; color: var(--ink-soft); text-align: center; font-size: 12px; }
+.pdf-sheet { background: white; box-shadow: 0 1px 5px #0d29451c; }
+.pdf-sheet canvas { display: block; width: 100%; height: 100%; }
+.pdf-sheet p { padding: 16px; color: #102a43; }
 @media (max-width: 540px) {
   .ticket__route { grid-template-columns: minmax(0,1fr) 32px minmax(0,1fr); gap: 6px; }
   .ticket__stub .ticket__code { font-size: 14px; }
   .payment-details { padding-left: 0; }
   .ledger-panel .expense-row__icon { display: none; }
-  .file-preview { width: calc(100vw - 12px); }
+  .file-preview { width: 100%; }
 }
 .booking-row__top a:hover { text-decoration: underline; }
 .ticket:focus, .ticket:target { outline: 2px solid var(--route); outline-offset: 2px; }
@@ -950,3 +949,25 @@ body:has(.planner-workspace) .site-header {
 button.expense-row__copy { border: 0; padding: 4px 0; background: transparent; cursor: pointer; }
 button.expense-row__copy svg { display: inline-block; vertical-align: middle; }
 button.expense-row__copy:hover strong { color: var(--sea); }
+
+.linked-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.linked-item svg { flex: none; }
+.payer-row { display: flex; align-items: start; gap: 8px; }
+.payer-row > .field { flex: 1; min-width: 0; }
+.field .payer-row > input { width: min(30%, 130px); }
+.payer-remainder { align-self: center; text-align: right; font-size: 12px; color: var(--muted); }
+.payer-remainder strong { display: block; color: var(--ink); font-size: 14px; }
+.add-payer { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }

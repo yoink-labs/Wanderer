@@ -41,7 +41,7 @@ JSON it always did.
 | POST | `/v1/trips/:tripId/days/:id/remove` | stops become unscheduled; later days and the end date move a day earlier (one D1 batch) |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/places` | bulk POST supported (one D1 batch) |
 | POST | `/v1/trips/:tripId/places/reorder`, `/v1/trips/:tripId/personal/places/reorder` | `{day_id, ids}`: puts the stops on that day in that order |
-| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/reservations` | `metadata` must be a JSON object (or JSON text of one), else 400 |
+| GET/POST/PATCH/DELETE | `/v1/trips/:tripId/reservations` | `metadata` replaces the object, omitting top-level keys set to null. `expense_ids` replaces just this booking's expense links. |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/expenses` | body may include `splits` `[{user_id, amount, weight?}]`, each checked (trip member, finite amount ≥ 0) before anything is written; on PATCH, `splits` replaces the split rows in the same batch as the update |
 | GET | `/v1/trips/:tripId/expense-splits` | |
 | GET/POST/PATCH/DELETE | `/v1/trips/:tripId/settlements` | |
@@ -51,8 +51,8 @@ JSON it always did.
 | GET/POST | `/v1/trips/:tripId/invites` | POST sends email via Resend when configured and rejects active members with 409. |
 | DELETE | `/v1/trips/:tripId/invites/:id` | Owners and editors can withdraw a pending invitation. An accepted or missing invitation returns 409. |
 | POST | `/v1/invites/:token/accept`, `/v1/invites/claim` | matched against the Clerk-verified sign-in email (`identities.email`); `PATCH /v1/me` ignores `email` |
-| GET/POST/DELETE | `/v1/trips/:tripId/attachments` | raw bytes, `x-file-name` header (printable ASCII); optional `x-reservation-id`, `x-place-id`, `x-expense-id`, `x-kind`, `x-note` (links must be in the trip; `x-note` is UTF-8 percent-encoded with `encodeURIComponent`, and a value that is not valid percent-encoding is kept as sent); GET filters `?reservation_id=&expense_id=&place_id=&kind=` |
-| PATCH | `/v1/trips/:tripId/attachments/:id` | `{reservation_id?, place_id?, expense_id?, kind?, note?, name?}`; `null` unlinks |
+| GET/POST/DELETE | `/v1/trips/:tripId/attachments` | Raw bytes, `x-file-name` header (printable ASCII). Optional `x-reservation-id`, `x-place-id`, `x-expense-id` or comma-separated `x-expense-ids`, `x-kind`, `x-note` (UTF-8 percent-encoded with `encodeURIComponent`, invalid encoding kept as sent). GET filters `?reservation_id=&expense_id=&place_id=&kind=` match any link. |
+| PATCH | `/v1/trips/:tripId/attachments/:id` | `{reservation_id?, place_id?, expense_id?, expense_ids?, kind?, note?, name?}`. Use `null` for a single link or `[]` for a list to unlink. |
 | POST | `/v1/trips/:tripId/reservations/import` | `{items, attachment_id?, dry_run?}` -> `{created, skipped:[{item, reason:"duplicate", existing_id}]}` |
 | GET | `/v1/trips/:tripId/attachments/:id/url` | signed, 1 hour |
 | GET | `/v1/guides`, `/v1/guides/:id`, `/v1/guides/:id/places` | public |
@@ -133,12 +133,23 @@ cannot break the cron's query.
 
 ## Shared booking costs
 
-Apply `0009_trip_costs.sql` before deploying the matching API. It adds trip
-references and travelers, payment and ticket fields, and an optional link
-to a shared booking. Old expenses keep their existing amounts and payer.
-A flight is stored as transport with a flights subcategory so existing iOS
-clients can still decode it. The website and CLI read the subcategory.
-See [the CLI examples](../cli/README.md) for the payment and credit rules.
+Apply migrations through `0010_shared_payments.sql` before deploying the API.
+Old expenses keep their amounts, payer and links. An expense can link to
+multiple shared bookings via `reservation_ids`, and a receipt to multiple
+expenses via `expense_ids`. Links must belong to the same trip. Lists replace
+all links of that type on the edited record. Singular fields return the first
+link and still accept a single replacement. Omit links to keep them unchanged.
+
+Send `payers` with up to 50 distinct contributions, each containing an
+`amount` and either a member's `user_id` or an `external_payer` name. Amounts
+must be positive, have at most two decimal places and sum to the expense.
+Alternatively supply `paid_by`, `external_payer` and `external_payer_amount`.
+Only the member contributions enter `splits`. Full outside coverage or
+reimbursement clears group splits. The expense counts once in the budget.
+
+`category: "flights"` and `subcategory: "flights"` both store transport with
+a flights subcategory. Use `subcategory: null` to clear it. See the
+[CLI examples](../cli/README.md#shared-expenses-and-return-tickets).
 
 ## Local development
 

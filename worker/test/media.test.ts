@@ -33,9 +33,18 @@ describe("attachments and media", () => {
     expect(download.status).toBe(200);
     expect(await download.text()).toBe("hello attachment");
 
+    const range = await call("GET", signedPath, { token: null, headers: { range: "bytes=3-7", origin: "http://localhost:5173" } });
+    expect(range.status).toBe(206);
+    expect(range.headers.get("content-range")).toBe("bytes 3-7/16");
+    expect(range.headers.get("access-control-expose-headers")).toContain("accept-ranges");
+    expect(await range.text()).toBe("lo at");
+    const outside = await call("GET", signedPath, { token: null, headers: { range: "bytes=16-" } });
+    expect(outside.status).toBe(416);
+    expect(outside.headers.get("content-range")).toBe("bytes */16");
+
     // The signature is bound to the exact key and expiry.
     const tampered = signedPath.replace(/sig=[0-9a-f]+/, "sig=deadbeef");
-    const rejected = await call("GET", tampered, { token: null });
+    const rejected = await call("GET", tampered, { token: null, headers: { range: "bytes=0-7" } });
     expect(rejected.status).toBe(403);
   });
 

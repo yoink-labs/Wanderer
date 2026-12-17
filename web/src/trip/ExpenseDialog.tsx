@@ -1,10 +1,12 @@
 import { Check, FileText, LoaderCircle, X } from "lucide-react";
 import { useState } from "react";
-import { participantsFor } from "../../../worker/shared/tripCosts";
+import { asPaid, memberAmount, participantsFor, payersFor, reservationIds } from "../../../worker/shared/tripCosts";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { categoryLabels, money, summaryName } from "../lib/format";
-import { equalShares, formerMemberName, roundMoney } from "../lib/money";
+import { PayerEditor, contributions, type PayerDraft } from "./PayerEditor";
+import { LinkPicker } from "./LinkPicker";
+import { equalShares, roundMoney } from "../lib/money";
 import { todayKey } from "../lib/dates";
 import type { Expense, ExpenseCategory, ExpenseInput, Reservation, SplitMode } from "../types";
 import { FilePickerButton, formatBytes, uploadAll } from "./Attachments";
@@ -35,19 +37,20 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
   const bundle = store.bundle!;
   const members = bundle.members;
   const active = new Set(members.map(member => member.user_id));
-  const formerPayer = expense?.paid_by && !active.has(expense.paid_by) ? expense.paid_by : null;
+  const formerPayer = expense && payersFor(expense).some(p => p.user_id && !active.has(p.user_id));
   const historical = !!expense && (!!formerPayer || expense.split_with?.some(id => !active.has(id))
     || bundle.expense_splits.some(row => row.expense_id === expense.id && !active.has(row.user_id)));
   const currentUserId = store.currentUserId ?? members[0]?.user_id;
-  const [reservationId, setReservationId] = useState(expense?.reservation_id ?? booking?.id ?? "");
+  const [bookings, setBookings] = useState(() => expense ? reservationIds(expense) : booking ? [booking.id] : []);
   const [currency, setCurrency] = useState(expense?.currency || booking?.currency || bundle.trip.currency);
   const [title, setTitle] = useState(expense?.title ?? booking?.title ?? "");
-  const hasPayment = (id?: string) => Boolean(id && bundle.expenses.some(e => e.reservation_id === id));
+  const hasPayment = (id?: string) => Boolean(id && bundle.expenses.some(e => reservationIds(e).includes(id)));
   const estimate = (r?: Reservation) => hasPayment(r?.id) ? "" : String(r?.cost ?? "");
   const [amount, setAmount] = useState(String(expense?.amount ?? estimate(booking)));
   const [category, setCategory] = useState<ExpenseCategory>(expense?.category ?? bookingCategory(booking));
-  const [paidBy, setPaidBy] = useState(expense?.external_payer ? "external" : expense?.paid_by ?? (expense ? "" : currentUserId));
-  const [sponsor, setSponsor] = useState(expense?.external_payer ?? "");
+  const [rows, setRows] = useState<PayerDraft[]>(() => expense ? payersFor(expense).map(p => ({
+    id: p.external_payer ? "external" : p.user_id ?? "", name: p.external_payer ?? "", amount: String(p.amount),
+  })) : [{ id: currentUserId ?? "", name: "", amount: "" }]);
   const [card, setCard] = useState(expense?.card_label ?? "");
   const [reimbursement, setReimbursement] = useState(expense?.reimbursement ?? "none");
   const [passenger, setPassenger] = useState(expense?.passenger ?? "");
@@ -56,8 +59,9 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
   const [reference, setReference] = useState(expense?.credit_reference ?? "");
   const [applied, setApplied] = useState(String(expense?.credit_applied ?? ""));
   const [issued, setIssued] = useState(String(expense?.credit_issued ?? ""));
-  const [splitMode, setSplitMode] = useState<SplitMode>(expense?.split_mode ?? "equal");
-  const [participants, setParticipants] = useState(expense?.paid_by ? participantsFor(expense) : members.map(m => m.user_id));
+  const [splitMode, setSplitMode] = useState<SplitMode | "as_paid">(() =>
+    expense && asPaid(expense, bundle.expense_splits) ? "as_paid" : expense?.split_mode ?? "equal");
+  const [participants, setParticipants] = useState(expense && participantsFor(expense).length ? participantsFor(expense) : members.map(m => m.user_id));
   const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
     Object.fromEntries(bundle.expense_splits.filter(s => s.expense_id === expense?.id).map(s => [s.user_id, String(s.amount)])));
   const [spentAt, setSpentAt] = useState(expense?.spent_at.slice(0, 10) ?? todayKey());
@@ -65,19 +69,19 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
   const [receipts, setReceipts] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const external = paidBy === "external";
-  const covered = external || reimbursement !== "none";
+  const covered = rows.every(row => row.id === "external") || reimbursement !== "none";
   const weighted = splitMode === "percent" || splitMode === "shares";
   const total = Number(amount);
-  const shares = equalShares(total || 0, participants);
+  const payments = contributions(rows, total || 0);
+  const due = memberAmount({ payers: payments });
+  const shares = equalShares(Math.max(0, due), participants);
 
-  function link(id: string) {
-    setReservationId(id);
-    const item = bundle.reservations.find(r => r.id === id);
-    if (!item || expense) return;
-    const previous = bundle.reservations.find(r => r.id === reservationId);
-    if (!title || title === previous?.title) setTitle(item.title);
-    if (!amount || amount === estimate(previous)) {
+  function link(ids: string[]) {
+    setBookings(ids);
+    const item = bundle.reservations.find(r => r.id === ids[0]);
+    if (!item || expense || bookings.length) return;
+    if (!title) setTitle(item.title);
+    if (!amount) {
       setCurrency(item.currency || bundle.trip.currency);
       setAmount(estimate(item));
     }
@@ -101,22 +105,35 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
       setError("Enter the cash paid. Zero is allowed for a credit.");
       return;
     }
-    if (!historical && (!paidBy || (external && !sponsor.trim()))) {
-      setError("Choose who paid.");
+    if (!historical && rows.length > 1 && roundMoney(total) !== total) {
+      setError("Use up to two decimal places for the total.");
+      return;
+    }
+    if (!historical && payments.some(p => !p.user_id && !p.external_payer)) {
+      setError("Choose or name each payer.");
+      return;
+    }
+    if (!historical && rows.length > 1 && payments.some(p => !Number.isFinite(p.amount) || p.amount <= 0)) {
+      setError("Each payer needs a positive amount. Check the remainder.");
+      return;
+    }
+    if (!historical && new Set(payments.map(p => p.user_id ?? p.external_payer?.toLowerCase())).size !== rows.length) {
+      setError("Combine payments from the same payer.");
       return;
     }
     if (/(?:\d[ -]*){12}/.test(card)) {
       setError("Use a card nickname or last four digits only.");
       return;
     }
-    const ids = covered ? (external || !paidBy ? [] : [paidBy]) : participants;
-    if (!historical && !external && !ids.length) {
+    const noSplit = covered || splitMode === "as_paid";
+    const ids = noSplit ? [] : participants;
+    if (!historical && !noSplit && !ids.length) {
       setError("Choose at least one person to split with.");
       return;
     }
     let splits: Array<{ user_id: string; amount: number }> | undefined;
     if (historical || (!covered && weighted)) {
-      if (total !== expense?.amount) {
+      if (!historical && expense && due !== memberAmount(expense)) {
         setError("Choose equal or exact shares before changing the amount.");
         return;
       }
@@ -124,12 +141,12 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
     } else if (!covered && splitMode === "exact") {
       splits = ids.map(user_id => ({ user_id, amount: roundMoney(Number(exactAmounts[user_id] || 0)) }));
       const sum = roundMoney(splits.reduce((value, split) => value + split.amount, 0));
-      if (splits.some(s => !Number.isFinite(s.amount) || s.amount < 0) || sum !== roundMoney(total)) {
-        setError(`Enter non-negative shares totaling ${money(total, currency)}.`);
+      if (splits.some(s => !Number.isFinite(s.amount) || s.amount < 0) || sum !== due) {
+        setError(`Enter non-negative shares totaling ${money(due, currency)}.`);
         return;
       }
     } else {
-      splits = equalShares(total, ids);
+      splits = equalShares(due, ids);
     }
     const tooLarge = receipts.find((file) => file.size > UPLOAD_LIMIT_BYTES);
     if (tooLarge) {
@@ -142,7 +159,7 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
         title: title.trim(),
         category,
         card_label: card.trim() || null,
-        reservation_id: reservationId || null,
+        reservation_ids: bookings,
         passenger: passenger.trim() || null, ticket_number: ticket.trim() || null,
         exchanged_ticket_number: previous.trim() || null, credit_reference: reference.trim() || null,
         credit_applied: applied ? Number(applied) : null, credit_issued: issued ? Number(issued) : null,
@@ -151,10 +168,11 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
       };
       const input: ExpenseInput = {
         ...details, amount: roundMoney(total), currency, reimbursement,
-        paid_by: external ? null : paidBy ?? null,
-        external_payer: external ? sponsor.trim() : null,
+        paid_by: payments.length === 1 ? payments[0].user_id ?? null : null,
+        external_payer: payments.length === 1 ? payments[0].external_payer ?? null : null,
+        payers: payments.length > 1 ? payments : undefined,
         split_with: ids,
-        split_mode: covered ? "equal" : splitMode,
+        split_mode: noSplit ? "equal" : splitMode,
         splits,
       };
       const created = expense
@@ -218,43 +236,17 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
             </select>
           </label>
           <label className="field">
-            <span className="field__label">Booking</span>
-            <select value={reservationId} onChange={e => link(e.target.value)}>
-              <option value="">None</option>
-              {bundle.reservations.map(r => <option key={r.id} value={r.id}>{r.title}{r.confirmation_code && ` · ${r.confirmation_code}`}</option>)}
-            </select>
-          </label>
-        </div>
-
-        {!expense && hasPayment(reservationId) && (
-          <p className="quiet-note">This booking already has a payment. Enter only the new charge.</p>
-        )}
-        <div className="field-row">
-          <label className="field">
-            <span className="field__label">Paid by</span>
-            <select disabled={historical} value={paidBy} onChange={(event) => setPaidBy(event.target.value)}>
-              {formerPayer && <option value={formerPayer}>{formerMemberName(formerPayer)}</option>}
-              {!paidBy && <option value="">Choose a payer</option>}
-              <option value="external">Someone else…</option>
-              {members.map((member) => (
-                <option value={member.user_id} key={member.user_id}>
-                  {member.user_id === currentUserId ? "You" : summaryName(member.display_name, member.email)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
             <span className="field__label">Date</span>
-            <input type="date" required value={spentAt} onChange={(event) => setSpentAt(event.target.value)} />
+            <input type="date" required value={spentAt} onChange={event => setSpentAt(event.target.value)} />
           </label>
         </div>
-
-        {external && (
-          <label className="field">
-            <span className="field__label">Who covered it?</span>
-            <input disabled={historical} list="trip-travelers" maxLength={100} value={sponsor} onChange={e => setSponsor(e.target.value)} placeholder="Work, Parents…" />
-          </label>
+        {bundle.reservations.length > 0 && <LinkPicker label="Bookings" ids={bookings} onChange={link}
+          options={bundle.reservations.map(r => ({ id: r.id, label: [r.title, r.confirmation_code].filter(Boolean).join(" · ") }))} />}
+        {!expense && bookings.some(hasPayment) && (
+          <p className="quiet-note">A linked booking already has a payment. Enter only the new charge.</p>
         )}
+        <PayerEditor rows={rows} onChange={setRows} members={members} currentUser={currentUserId}
+          disabled={historical} currency={currency} remainder={payments[0].amount} />
         <datalist id="trip-travelers">
           {[...new Set([...(bundle.trip.travelers ?? []), ...members.map(m => summaryName(m.display_name, m.email))])].map(name => <option key={name} value={name} />)}
         </datalist>
@@ -276,16 +268,19 @@ export function ExpenseDialog({ onClose, store, expense, booking }: Props) {
           <p className="field__hint">This payment includes a former member. Its amount, payer and split are preserved.</p>
         ) : covered ? <p className="field__hint">Covered outside the group. No split or settlement.</p> : members.length > 1 && (
         <fieldset className="field field--fieldset">
-          <legend className="field__label">Split</legend>
-          <div className="segmented segmented--compact">
+          <legend className="field__label">Split {money(Math.max(0, due), currency)} between members</legend>
+          <div className="segmented">
             <button type="button" className={splitMode === "equal" ? "is-active" : ""} onClick={() => setSplitMode("equal")}>
               Equally
             </button>
             <button type="button" className={splitMode === "exact" ? "is-active" : ""} onClick={() => setSplitMode("exact")}>
               Exact amounts
             </button>
+            <button type="button" className={splitMode === "as_paid" ? "is-active" : ""} onClick={() => setSplitMode("as_paid")}>
+              As paid
+            </button>
           </div>
-          {weighted ? <p className="field__hint">Keeping existing weighted shares.</p> : <div className="split-list">
+          {splitMode === "as_paid" ? <p className="field__hint">Each payer covers what they paid. Nobody owes a balance.</p> : weighted ? <p className="field__hint">Keeping existing weighted shares.</p> : <div className="split-list">
             {members.map((member) => {
               const chosen = participants.includes(member.user_id);
               const equalShare = shares.find((share) => share.user_id === member.user_id)?.amount ?? 0;

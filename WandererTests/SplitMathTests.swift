@@ -54,8 +54,7 @@ final class SplitMathTests: XCTestCase {
     func testBalancesAndSettlement() {
         let expenses = [
             SplitMathExpense(
-                payer: a,
-                amount: 90,
+                payments: [a: 90],
                 splits: [a: 30, b: 30, c: 30]
             )
         ]
@@ -75,9 +74,26 @@ final class SplitMathTests: XCTestCase {
         XCTAssertEqual(balances[c] ?? 0, -30, accuracy: 0.001)
     }
 
+    func testOnlyMemberPaymentsCreateDebts() throws {
+        let data = """
+        {"id":"\(UUID())","trip_id":"\(UUID())","title":"Flights","category":"transport","amount":306.60,
+         "currency":"USD","spent_at":"2026-09-30","split_mode":"equal","split_with":["\(a)","\(b)"],
+         "payers":[{"user_id":"\(a)","amount":80},{"user_id":"\(b)","amount":26.60},{"external_payer":"Club","amount":200}]}
+        """
+        var expense = try JSONDecoder().decode(ExpenseRecord.self, from: Data(data.utf8))
+        let item = try XCTUnwrap(SplitMathExpense(expense: expense, splits: []))
+        let balances = SplitMath.balances(members: [a, b], expenses: [item], settlements: [])
+        XCTAssertEqual(balances[a] ?? 0, 26.70, accuracy: 0.001)
+        XCTAssertEqual(balances[b] ?? 0, -26.70, accuracy: 0.001)
+        expense.splitWith = []
+        XCTAssertEqual(SplitMathExpense(expense: expense, splits: [])?.splits, item.payments)
+        expense.reimbursement = "pending"
+        XCTAssertNil(SplitMathExpense(expense: expense, splits: []))
+    }
+
     func testSettlementClearsBalance() {
         let expenses = [
-            SplitMathExpense(payer: a, amount: 60, splits: [a: 30, b: 30])
+            SplitMathExpense(payments: [a: 60], splits: [a: 30, b: 30])
         ]
         let settlements = [
             SplitMathSettlement(from: b, to: a, amount: 30)

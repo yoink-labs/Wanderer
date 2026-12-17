@@ -74,7 +74,8 @@ account.
   timezone.
 - **Money** — Splitwise-style balances with equal / exact / percentage / share
   splits, settle-up payments, fewest-payments suggestion, budget, per-trip and
-  per-person totals, category breakdown and currency conversion.
+  per-person totals, category breakdown and currency conversion. One expense
+  can cover several bookings and include payments by members and outside payers.
 - **Checklist** — packing/task list with progress and toggles.
 - **Share** — owners and editors can invite people by email as editors or
   viewers, withdraw pending invitations, or add travelers by name without
@@ -84,7 +85,7 @@ account.
   fallback when email is unconfigured.
 - **Nearby ideas** — MapKit local search around the selected day.
 - **Files** — private R2 attachments with short-lived signed links. A file
-  can be linked to a booking, an expense (receipts) or a stop, and has a kind
+  can be linked to a booking, multiple expenses (receipts) or a stop, and has a kind
   (receipt, confirmation, ticket, boarding pass, insurance, ID, document).
 - **CLI and MCP** — `cli/`: the `wanderer` command line and an MCP server
   (local `wanderer mcp`, remote `https://wanderer-api.yoinklabs.dev/mcp`) so a

@@ -3,7 +3,7 @@
  * lib/money.ts: equal shares to the cent, largest-remainder rounding for
  * weighted splits, net balances and the fewest payments that settle them.
  */
-import { participantsFor } from "../../shared/tripCosts";
+import { covered, memberAmount, participantsFor, payersFor } from "../../shared/tripCosts";
 import { ApiError } from "../http";
 import type { Bundle, Row } from "./shared";
 
@@ -18,17 +18,20 @@ function equalShares(amount: number, ids: string[]) {
 }
 
 export function sharesFor(expense: Row, splits: Row[]) {
-  if (expense.external_payer || (expense.reimbursement && expense.reimbursement !== "none")) return [];
+  if (covered(expense)) return [];
   const stored = splits.filter((s) => s.expense_id === expense.id);
   if (stored.length && stored.some((s) => s.amount > 0)) return stored.map((s) => ({ user_id: s.user_id, amount: s.amount }));
-  return equalShares(Number(expense.amount), participantsFor(expense));
+  if (!expense.split_with?.length && expense.payers) return payersFor(expense).flatMap(p => p.user_id ? [{ user_id: p.user_id, amount: p.amount }] : []);
+  return equalShares(memberAmount(expense), participantsFor(expense));
 }
 
 export function nets(b: Bundle) {
   const net = new Map<string, number>(b.members.map((m) => [m.user_id, 0]));
   for (const e of b.expenses) {
-    if (e.currency !== b.trip.currency || e.external_payer || (e.reimbursement && e.reimbursement !== "none")) continue;
-    if (e.paid_by) net.set(e.paid_by, (net.get(e.paid_by) ?? 0) + Number(e.amount));
+    if (e.currency !== b.trip.currency || covered(e)) continue;
+    for (const p of payersFor(e)) {
+      if (p.user_id) net.set(p.user_id, (net.get(p.user_id) ?? 0) + p.amount);
+    }
     for (const s of sharesFor(e, b.expense_splits)) net.set(s.user_id, (net.get(s.user_id) ?? 0) - s.amount);
   }
   for (const s of b.settlements) {

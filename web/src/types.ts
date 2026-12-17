@@ -1,3 +1,4 @@
+import type { Payer } from "../../worker/shared/tripCosts";
 export type PlaceCategory = "sight" | "food" | "lodging" | "activity" | "transport" | "shopping" | "note";
 export type ReservationType = "flight" | "lodging" | "car" | "restaurant" | "train" | "other";
 export type ExpenseCategory = "flights" | "food" | "lodging" | "transport" | "activities" | "shopping" | "other";
@@ -107,6 +108,8 @@ export interface Reservation {
 }
 
 export interface PaymentDetails {
+  payers?: Payer[] | null;
+  reservation_ids?: string[];
   external_payer?: string | null;
   card_label?: string | null;
   reimbursement?: "none" | "pending" | "reimbursed";
@@ -203,6 +206,7 @@ export interface Attachment {
   reservation_id: string | null;
   place_id: string | null;
   expense_id?: string | null;
+  expense_ids?: string[];
   kind?: AttachmentKind | string | null;
   note?: string | null;
   name: string;
@@ -216,6 +220,7 @@ export interface AttachmentLinks {
   reservation_id?: string | null;
   place_id?: string | null;
   expense_id?: string | null;
+  expense_ids?: string[];
   kind?: AttachmentKind;
   note?: string | null;
 }

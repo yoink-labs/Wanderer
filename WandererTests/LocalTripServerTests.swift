@@ -81,6 +81,20 @@ final class LocalTripServerTests: XCTestCase {
         XCTAssertTrue(remaining.isEmpty)
     }
 
+    func testReceiptSurvivesDeletingOneOfTwoExpenses() async throws {
+        let fare = try await api.addExpense(tripID: tripID, body: ["title": .string("Fare"), "amount": .number(306.60)])
+        let bag = try await api.addExpense(tripID: tripID, body: ["title": .string("Bag"), "amount": .number(25)])
+        let file = try await api.uploadAttachment(tripID: tripID, data: Data("receipt".utf8),
+                                                  fileName: "receipt.pdf", mimeType: "application/pdf", expenseID: fare.id)
+        let updated = try await api.updateAttachment(tripID: tripID, attachmentID: file.id,
+                                                     body: AttachmentRecord.expenseLinks([fare.id, bag.id]))
+        XCTAssertEqual(updated.linkedExpenseIds, [fare.id, bag.id])
+        try await api.deleteExpense(tripID: tripID, expenseID: fare.id)
+        let remaining = try await api.attachments(tripID: tripID)
+        XCTAssertEqual(remaining.first?.linkedExpenseIds, [bag.id])
+        XCTAssertEqual(remaining.first?.expenseId, bag.id)
+    }
+
     func testOversizedFilesAreRefused() async {
         do {
             _ = try await api.uploadAttachment(tripID: tripID, data: Data(count: LocalTripStore.uploadLimitBytes + 1), fileName: "big.mov", mimeType: "video/quicktime")
@@ -120,24 +134,39 @@ final class GuestTripImporterTests: XCTestCase {
         }
         let localDay2 = try await local.days(tripID: guestTrip)[1]
         let place = try await local.addPlace(tripID: guestTrip, body: ["name": .string("Ryoan-ji"), "day_id": .optional(localDay2.id)])
-        _ = try await local.addExpense(tripID: guestTrip, body: [
+        let entry = try await local.addExpense(tripID: guestTrip, body: [
             "title": .string("Entry"), "amount": .number(5), "place_id": .optional(place.id), "splits": .array([])
         ])
         _ = try await local.addChecklistItem(tripID: guestTrip, title: "Passport", position: 0)
 
-        _ = try await local.uploadAttachment(tripID: guestTrip, data: Data("pdf".utf8), fileName: "pass.pdf", mimeType: "application/pdf")
+        let leg = try await local.addReservation(tripID: guestTrip, body: ["title": .string("Return"), "type": .string("flight")])
+        let fare = try await local.addExpense(tripID: guestTrip, body: [
+            "title": .string("Fare"), "amount": .number(306.6), "paid_by": .null, "reservation_ids": .array([.optional(leg.id)]),
+            "category": .string("transport"), "subcategory": .string("flights"),
+            "payers": .array([ExpensePayer(userId: UUID(uuidString: LocalTripStore.localUserID), amount: 106.6).payment,
+                              ExpensePayer(externalPayer: "Club", amount: 200).payment])
+        ])
+        let file = try await local.uploadAttachment(tripID: guestTrip, data: Data("pdf".utf8), fileName: "pass.pdf", mimeType: "application/pdf")
+        _ = try await local.updateAttachment(tripID: guestTrip, attachmentID: file.id, body: AttachmentRecord.expenseLinks([entry.id, fare.id]))
 
         let summary = try await GuestTripImporter.copy(
             localTripID: guestTrip, into: accountTrip, from: local, to: remote, payer: payer, localStore: localStore
         )
-        XCTAssertEqual(summary, .init(places: 1, reservations: 0, expenses: 1, checklist: 1, files: 1))
+        XCTAssertEqual(summary, .init(places: 1, reservations: 1, expenses: 2, checklist: 1, files: 1))
         let copiedFiles = try await remote.attachments(tripID: accountTrip)
         XCTAssertEqual(copiedFiles.map(\.name), ["pass.pdf"])
 
         let remoteDay2 = try await remote.days(tripID: accountTrip)[1]
         let copied = try await remote.places(tripID: accountTrip)
         XCTAssertEqual(copied.first?.dayId, remoteDay2.id)
-        let expense = try await remote.expenses(tripID: accountTrip).first
+        let expenses = try await remote.expenses(tripID: accountTrip)
+        let booking = try await remote.reservations(tripID: accountTrip)[0]
+        let ticket = try XCTUnwrap(expenses.first { $0.title == "Fare" })
+        XCTAssertEqual(ticket.reservationIds, [booking.id])
+        XCTAssertEqual(ticket.subcategory, "flights")
+        XCTAssertEqual(ticket.payers, [ExpensePayer(userId: payer, amount: 106.6), ExpensePayer(externalPayer: "Club", amount: 200)])
+        XCTAssertEqual(Set(copiedFiles[0].linkedExpenseIds), Set(expenses.map(\.id)))
+        let expense = expenses.first { $0.title == "Entry" }
         XCTAssertEqual(expense?.paidBy, payer)
         XCTAssertEqual(expense?.placeId, copied.first?.id)
     }

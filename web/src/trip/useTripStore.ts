@@ -1,3 +1,4 @@
+import { reservationIds } from "../../../worker/shared/tripCosts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "../auth/session";
 import { isoFromZoned, isValidTimezone } from "../lib/dates";
@@ -738,7 +739,10 @@ export function useTripStore(tripId: string): TripStore {
       if (isGuest) {
         guestMutate((local) => {
           local.reservations = local.reservations.filter((item) => item.id !== reservation.id);
-          for (const e of local.expenses) if (e.reservation_id === reservation.id) e.reservation_id = null;
+          for (const e of local.expenses) {
+            e.reservation_ids = reservationIds(e).filter(id => id !== reservation.id);
+            e.reservation_id = e.reservation_ids[0] ?? null;
+          }
         });
         return;
       }
