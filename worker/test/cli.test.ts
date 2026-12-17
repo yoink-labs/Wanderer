@@ -611,9 +611,22 @@ it("separates multiple contributions from the shares members owe", async () => {
     expect((await tool(wnd, "expenses_update", { ...update, ...change })).status).toBe(400);
   }
   const foreign = await seedProfile("outside_team");
-  expect((await call("PATCH", `/v1/trips/${trip}/expenses/${fare.id}`, {
-    token: wnd, body: { payers: [{ user_id: foreign, amount: 306.6 }] },
-  })).status).toBe(400);
+  const edit = (body: object) => call("PATCH", '/v1/trips/' + trip + '/expenses/' + fare.id, { token: wnd, body });
+  for (const body of [
+    { payers: [{ user_id: foreign, amount: 306.6 }] },
+    { paid_by: null, amount: 307 },
+    { paid_by: "" },
+    { split_with: [mate, mate.toUpperCase()] },
+    { split_with: [], splits: [{ user_id: mate, amount: 106.6 }] },
+    { paid_by: mate, splits: [{ user_id: mate, amount: 106.6 }] },
+  ]) {
+    expect((await edit(body)).status, JSON.stringify(body)).toBe(400);
+  }
+  // Older clients echo the two empty single-payer fields on edits.
+  expect(await json(await edit({ paid_by: null, external_payer: null, notes: "Receipt attached" })))
+    .toMatchObject({ payers: fare.payers, notes: "Receipt attached" });
+  expect(await json(await edit({ splits: [{ user_id: mate, amount: 106.6 }] }))).toMatchObject({ split_with: [mate] });
+  expect((await run(wnd, "balances", { trip })).payments).toMatchObject([{ from: mate, amount: 80 }]);
   await run(wnd, "expenses_update", { ...update, notes: "Shared taxi", subcategory: "none" });
   expect(await run(wnd, "expenses_show", update)).toMatchObject({ category: "transport", amount: 306.6, payers: [
     { amount: 80 }, { amount: 26.6 }, { amount: 200 },

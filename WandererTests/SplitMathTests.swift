@@ -82,7 +82,15 @@ final class SplitMathTests: XCTestCase {
         """
         var expense = try JSONDecoder().decode(ExpenseRecord.self, from: Data(data.utf8))
         let item = try XCTUnwrap(SplitMathExpense(expense: expense, splits: []))
-        let balances = SplitMath.balances(members: [a, b], expenses: [item], settlements: [])
+        var other = expense
+        other.currency = "JPY"
+        let foreignSettlement = SettlementRecord(
+            id: UUID(), tripId: expense.tripId, fromUser: b, toUser: a,
+            amount: 1_000, currency: "JPY", settledAt: expense.spentAt, note: nil
+        )
+        let balances = SplitMath.balances(
+            in: "USD", members: [a, b], expenses: [expense, other], expenseSplits: [], settlements: [foreignSettlement]
+        )
         XCTAssertEqual(balances[a] ?? 0, 26.70, accuracy: 0.001)
         XCTAssertEqual(balances[b] ?? 0, -26.70, accuracy: 0.001)
         expense.splitWith = []
