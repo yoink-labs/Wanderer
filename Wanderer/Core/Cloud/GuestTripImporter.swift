@@ -51,7 +51,10 @@ enum GuestTripImporter {
 
         var placeMap: [UUID: UUID] = [:]
         for place in try await local.allPlaces(tripID: localTripID) {
-            let created = try await cloud.addPlace(tripID: tripID, body: [
+            // A promoted suggestion still owns its discussion. Replay it before scheduling.
+            let comments = await localStore.commentBodies(tripID: localTripID, placeID: place.id)
+            let promote = (place.status ?? "planned") == "planned" && (!comments.isEmpty || (place.myVote ?? 0) != 0)
+            var fields: [String: JSONValue] = [
                 "day_id": .optional(place.dayId.flatMap { dayMap[$0] }),
                 "list_id": .optional(place.listId.flatMap { listMap[$0] }),
                 "name": .string(place.name),
@@ -69,7 +72,24 @@ enum GuestTripImporter {
                 "start_time": .optional(place.startTime),
                 "end_time": .optional(place.endTime),
                 "position": .integer(place.position)
-            ])
+            ]
+            let schedule = fields.filter { ["status", "day_id", "start_time", "end_time"].contains($0.key) }
+            if promote {
+                fields["status"] = .string("suggested")
+                fields["day_id"] = .null
+                fields["start_time"] = .null
+                fields["end_time"] = .null
+            }
+            let created = try await cloud.addPlace(tripID: tripID, body: fields)
+            if let value = place.myVote, value != 0 {
+                _ = try await cloud.votePlace(tripID: tripID, placeID: created.id, value: value)
+            }
+            for body in comments {
+                _ = try await cloud.addPlaceComment(tripID: tripID, placeID: created.id, body: body)
+            }
+            if promote {
+                _ = try await cloud.updatePlace(tripID: tripID, placeID: created.id, body: schedule)
+            }
             if let visitedAt = place.visitedAt {
                 _ = try await cloud.setPlaceVisited(tripID: tripID, placeID: created.id, visitedAt: visitedAt)
             }

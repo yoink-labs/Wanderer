@@ -5,7 +5,7 @@ import { addGuest, tripGuests, transferEntries, claimInvites, revokeMembership, 
 
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
-import { memberColumns, voteColumns, placeFilter, placeSpec, scheduleGuard, withTags } from "./placeSuggestions";
+import { memberColumns, registerSuggestionDiscussion, placeFilter, placeSpec, scheduleGuard, withTags } from "./placeSuggestions";
 import { RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { publishCover, type CoverLoader } from "./covers";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
@@ -67,7 +67,7 @@ export interface User {
   device?: DeviceAuth;
 }
 
-interface Context {
+export interface Context {
   loadCover?: CoverLoader;
   env: Env;
   request: Request;
@@ -254,7 +254,7 @@ function checkAccess(access: TripAccess | null, mode: "read" | "write"): TripAcc
   return access;
 }
 
-async function requireTrip(
+export async function requireTrip(
   env: Env,
   userId: string,
   tripId: string,
@@ -378,7 +378,7 @@ async function insertRow(
   return result;
 }
 
-function listQuery(spec: ResourceSpec, url: URL): { sql: string; binds: unknown[] } {
+function listQuery(spec: ResourceSpec, url: URL, userId: string, tripId: string): { sql: string; binds: unknown[] } {
   const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, Number(url.searchParams.get("limit") ?? DEFAULT_PAGE_SIZE)));
   const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
   const order = url.searchParams.get("order") ?? spec.orderBy;
@@ -386,26 +386,26 @@ function listQuery(spec: ResourceSpec, url: URL): { sql: string; binds: unknown[
   const dir = (url.searchParams.get("dir") ?? spec.orderDir ?? "asc").toLowerCase() === "desc" ? "DESC" : "ASC";
   const filter = spec === placeSpec ? placeFilter(url.searchParams) : { sql: "", binds: [] };
   return {
-    sql: `SELECT ${spec === placeSpec ? memberColumns : spec.columns ?? "*"} FROM ${spec.table} WHERE trip_id = ?${filter.sql} ORDER BY ${safeOrder} ${dir}${spec === placeSpec ? ", id" : ""} LIMIT ? OFFSET ?`,
-    binds: [...filter.binds, limit, offset],
+    sql: `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE trip_id = ?${filter.sql} ORDER BY ${safeOrder} ${dir}${spec === placeSpec ? ", id" : ""} LIMIT ? OFFSET ?`,
+    binds: [...(spec === placeSpec ? [userId] : []), tripId, ...filter.binds, limit, offset],
   };
 }
 
 function registerTripResource(routes: Route[], name: string, spec: ResourceSpec): void {
   const base = `/v1/trips/:tripId/${name}`;
   const shape = (row: Record<string, unknown>) => (spec.transform ? spec.transform(row) : row);
-  const readRow = (env: Env, id: string, tripId: string) => env.DB.prepare(
+  const readRow = (env: Env, id: string, tripId: string, userId: string) => env.DB.prepare(
     `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE id = ? AND trip_id = ?`,
-  ).bind(id, tripId);
+  ).bind(...(spec === placeSpec ? [userId] : []), id, tripId);
   const hasSide = (body: Record<string, unknown>) => (spec.sideFields ?? []).some((field) => body[field] !== undefined);
   routes.push({
     method: "GET",
     pattern: base,
     handler: async ({ env, url, user, params }) => {
       await requireTrip(env, user.id, params.tripId, "read");
-      const query = listQuery(spec, url);
+      const query = listQuery(spec, url, user.id, params.tripId);
       const rows = await env.DB.prepare(query.sql)
-        .bind(...(spec === placeSpec ? [user.id] : []), params.tripId, ...query.binds)
+        .bind(...query.binds)
         .all<Record<string, unknown>>();
       return json((rows.results ?? []).map(shape));
     },
@@ -431,7 +431,7 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
         const side = spec.sideStatements
           ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members, links }, item, "create", row)
           : [];
-        if (spec.columns) side.push(readRow(env, String(row.id), params.tripId));
+        if (spec.columns) side.push(readRow(env, String(row.id), params.tripId, user.id));
         groups.push([insertStatement(env, spec.table, row), ...side]);
       }
       const results = await env.DB.batch<Record<string, unknown>>(groups.flat());
@@ -470,7 +470,7 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
             WHERE id = ? AND trip_id = ?${guard} RETURNING *`,
         ).bind(...keys.map((key) => values[key] ?? null), params.id, params.tripId));
       }
-      if (spec.columns || !keys.length) statements.push(readRow(env, params.id, params.tripId));
+      if (spec.columns || !keys.length) statements.push(readRow(env, params.id, params.tripId, user.id));
       const results = await env.DB.batch<Record<string, unknown>>(statements);
       const row = results[results.length - 1].results[0];
       if (guard && row && !results[0].results.length) throw new ApiError(409, "not_planned", "This place is no longer planned.");
@@ -505,7 +505,7 @@ interface Route {
 
 const routes: Route[] = [];
 
-function on(method: string, pattern: string, handler: Handler): void {
+export function on(method: string, pattern: string, handler: Handler): void {
   routes.push({ method, pattern, handler });
 }
 
@@ -1010,82 +1010,7 @@ on("GET", "/v1/trips/:tripId/tags", async ({ env, user, params }) => {
 
 registerTripResource(routes, "places", placeSpec);
 
-const suggestionPath = "/v1/trips/:tripId/places/:placeId";
-const suggestionWhere = "trip_id = ? AND id = ? AND status IN ('suggested','maybe','dismissed')";
-const suggestionMissing = () => new ApiError(404, "not_found", "Suggestion not found.");
-
-async function suggestionAccess({ env, user, params }: Context) {
-  const access = await requireTrip(env, user.id, params.tripId, "read");
-  const keys = [params.tripId, params.placeId];
-  if (!await env.DB.prepare(`SELECT id FROM places WHERE ${suggestionWhere}`).bind(...keys).first()) {
-    throw suggestionMissing();
-  }
-  return { keys, access };
-}
-
-on("PUT", suggestionPath + "/vote", async ctx => {
-  const { env, user, request } = ctx;
-  const { keys } = await suggestionAccess(ctx);
-  const value = (await readJson<{ value?: unknown }>(request))?.value;
-  if (value !== 0 && value !== 1 && value !== -1) {
-    throw new ApiError(400, "invalid_vote", "Vote must be -1, 0 or 1.");
-  }
-  const write = value === 0
-    ? env.DB.prepare(`DELETE FROM place_votes WHERE trip_id = ? AND place_id = ? AND user_id = ?
-        AND EXISTS (SELECT 1 FROM places WHERE ${suggestionWhere})`).bind(...keys, user.id, ...keys)
-    : env.DB.prepare(`INSERT INTO place_votes (trip_id, place_id, user_id, value)
-        SELECT trip_id, id, ?, ? FROM places WHERE ${suggestionWhere}
-        ON CONFLICT(place_id, user_id) DO UPDATE SET value = excluded.value,
-          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE trip_id = excluded.trip_id`)
-      .bind(user.id, value, ...keys);
-  const [, summary] = await env.DB.batch<{ upvotes: number; downvotes: number }>([
-    write, env.DB.prepare(`SELECT id AS place_id, ${voteColumns} FROM places WHERE ${suggestionWhere}`)
-      .bind(user.id, ...keys),
-  ]);
-  const row = summary.results[0];
-  if (!row) throw suggestionMissing();
-  return json({ ...row, score: row.upvotes - row.downvotes });
-});
-
-const commentQuery = `SELECT c.*, p.display_name AS author_name, p.email AS author_email, p.avatar_url AS author_avatar_url
-  FROM place_comments c JOIN profiles p ON p.id = c.user_id
-  WHERE c.trip_id = ? AND c.place_id = ?`;
-
-on("GET", suggestionPath + "/comments", async ctx => {
-  const { keys } = await suggestionAccess(ctx);
-  const rows = await ctx.env.DB.prepare(commentQuery + " ORDER BY c.created_at, c.id").bind(...keys).all();
-  return json(rows.results);
-});
-
-on("POST", suggestionPath + "/comments", async ctx => {
-  const { keys } = await suggestionAccess(ctx);
-  const raw = (await readJson<{ body?: unknown }>(ctx.request))?.body;
-  const body = typeof raw === "string" ? raw.trim() : "";
-  if (!body || body.length > 2000) throw new ApiError(400, "invalid_comment", "Enter 1 to 2000 characters.");
-  const id = crypto.randomUUID();
-  const [, rows] = await ctx.env.DB.batch([
-    ctx.env.DB.prepare(`INSERT INTO place_comments (id, trip_id, place_id, user_id, body)
-      SELECT ?, trip_id, id, ?, ? FROM places WHERE ${suggestionWhere}`).bind(id, ctx.user.id, body, ...keys),
-    ctx.env.DB.prepare(commentQuery + " AND c.id = ?").bind(...keys, id),
-  ]);
-  if (!rows.results[0]) throw suggestionMissing();
-  return json(rows.results[0], 201);
-});
-
-on("DELETE", suggestionPath + "/comments/:commentId", async ctx => {
-  const { keys, access } = await suggestionAccess(ctx);
-  const args = [...keys, ctx.params.commentId];
-  const where = "trip_id = ? AND place_id = ? AND id = ?";
-  const row = await ctx.env.DB.prepare(`SELECT user_id FROM place_comments WHERE ${where}`).bind(...args).first();
-  if (!row) throw new ApiError(404, "not_found", "Comment not found.");
-  if (row.user_id !== ctx.user.id && access.role !== "owner") {
-    throw new ApiError(403, "forbidden", "Only the author or trip owner can delete this comment.");
-  }
-  const deleted = await ctx.env.DB.prepare(`DELETE FROM place_comments WHERE ${where}
-    AND EXISTS (SELECT 1 FROM places WHERE ${suggestionWhere}) RETURNING id`).bind(...args, ...keys).first();
-  if (!deleted) throw suggestionMissing();
-  return json({ deleted: true });
-});
+registerSuggestionDiscussion(on, requireTrip);
 
 registerTripResource(routes, "lists", {
   table: "trip_lists",

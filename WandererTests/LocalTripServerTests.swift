@@ -182,7 +182,12 @@ final class GuestTripImporterTests: XCTestCase {
             _ = try await remote.addDay(tripID: accountTrip, index: index, date: "2026-12-0\(index + 1)")
         }
         let localDay2 = try await local.days(tripID: guestTrip)[1]
-        let place = try await local.addPlace(tripID: guestTrip, body: ["name": .string("Ryoan-ji"), "day_id": .optional(localDay2.id)])
+        let place = try await local.addPlace(tripID: guestTrip, body: ["name": .string("Ryoan-ji"), "status": .string("maybe")])
+        _ = try await local.votePlace(tripID: guestTrip, placeID: place.id, value: 1)
+        _ = try await local.addPlaceComment(tripID: guestTrip, placeID: place.id, body: "Go early")
+        _ = try await local.updatePlace(tripID: guestTrip, placeID: place.id, body: [
+            "status": .string("planned"), "day_id": .optional(localDay2.id)
+        ])
         let entry = try await local.addExpense(tripID: guestTrip, body: [
             "title": .string("Entry"), "amount": .number(5), "place_id": .optional(place.id), "splits": .array([])
         ])
@@ -208,6 +213,8 @@ final class GuestTripImporterTests: XCTestCase {
         let remoteDay2 = try await remote.days(tripID: accountTrip)[1]
         let copied = try await remote.places(tripID: accountTrip)
         XCTAssertEqual(copied.first?.dayId, remoteDay2.id)
+        XCTAssertEqual(copied.first?.myVote, 1)
+        XCTAssertEqual(copied.first?.commentCount, 1)
         let expenses = try await remote.expenses(tripID: accountTrip)
         let booking = try await remote.reservations(tripID: accountTrip)[0]
         let ticket = try XCTUnwrap(expenses.first { $0.title == "Fare" })

@@ -173,6 +173,13 @@ actor LocalTripStore {
         }
     }
 
+    func commentBodies(tripID: UUID, placeID: UUID) -> [String] {
+        rows(tripID.uuidString.lowercased(), "comments").compactMap { row in
+            guard row["place_id"] as? String == placeID.uuidString.lowercased() else { return nil }
+            return row["body"] as? String
+        }
+    }
+
     private func interact(_ trip: String, _ method: String, _ parts: [String], _ body: Row) -> (Int, Any) {
         let id = parts[4].lowercased()
         var doc = document(trip)

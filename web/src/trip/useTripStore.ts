@@ -9,6 +9,8 @@ import {
   guestSuggestion,
   guestVote,
   guestComment,
+  saveGuestComment,
+  deleteGuestComment,
   isGuestTripId,
   makeGuestChecklist,
   makeGuestExpense,
@@ -961,10 +963,7 @@ export function useTripStore(tripId: string): TripStore {
       if (!body || body.length > 2000) throw new Error("Enter 1 to 2000 characters.");
       if (isGuest) {
         const row = guestComment(tripId, id, body);
-        guestMutate(local => {
-          const p = guestSuggestion(local, id);
-          p.comment_count = (p.guestComments ??= []).push(row);
-        });
+        guestMutate(local => saveGuestComment(local, row));
         return row;
       }
       const row = await session.api.addPlaceComment(tripId, id, body);
@@ -973,11 +972,7 @@ export function useTripStore(tripId: string): TripStore {
     },
     async deleteComment(id, commentId) {
       checkInteraction();
-      if (isGuest) return guestMutate(local => {
-        const p = guestSuggestion(local, id);
-        p.guestComments = (p.guestComments ?? []).filter(row => row.id !== commentId);
-        p.comment_count = p.guestComments.length;
-      });
+      if (isGuest) return guestMutate(local => deleteGuestComment(local, id, commentId));
       await session.api.deletePlaceComment(tripId, id, commentId);
       updateSuggestion(id, p => ({ comment_count: Math.max(0, (p.comment_count ?? 0) - 1) }));
     },

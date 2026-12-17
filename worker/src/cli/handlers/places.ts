@@ -3,6 +3,7 @@ import { normalizeTags } from "../../placeSuggestions";
 import { ApiError } from "../../http";
 import { toLocal } from "../../time";
 import { lookupPlaces, search } from "../placeLookup";
+import type { Ctx } from "../operations";
 import { pick } from "../resolve";
 import {
   allPlaces,
@@ -35,7 +36,7 @@ function placeTime(b: Bundle, value: string | undefined, dayId: string | null | 
   return when(value, b, field);
 }
 
-async function suggestionPath(ctx: Parameters<Handler>[0], ref: string) {
+async function suggestionPath(ctx: Ctx, ref: string) {
   const b = await ctx.bundle();
   const place = pick(b.suggestions, ref, { what: "suggestion", names: r => [r.name] });
   return placePath(ctx, b, place);

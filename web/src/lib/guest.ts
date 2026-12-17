@@ -32,6 +32,17 @@ export function guestVote(place: Place, value: -1 | 0 | 1) {
   place.downvotes = Number(value === -1);
 }
 
+export function saveGuestComment(local: Bundle, row: PlaceComment) {
+  const place = guestSuggestion(local, row.place_id);
+  place.comment_count = (place.guestComments ??= []).push(row);
+}
+
+export function deleteGuestComment(local: Bundle, id: string, commentId: string) {
+  const place = guestSuggestion(local, id);
+  place.guestComments = (place.guestComments ?? []).filter(row => row.id !== commentId);
+  place.comment_count = place.guestComments.length;
+}
+
 export function guestComment(tripId: string, placeId: string, body: string): PlaceComment {
   const now = new Date().toISOString();
   return {
@@ -331,6 +342,8 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
         const places = [...bundle.places, ...bundle.suggestions]
           .sort((a, b) => a.position - b.position)
           .map((place) => ({
+            my_vote: place.my_vote,
+            guestComments: place.guestComments,
             name: place.name,
             status: place.status,
             list_id: place.list_id ? listIds.get(place.list_id) : null,
@@ -356,9 +369,17 @@ export async function migrateGuestTrips(api: WandererApi): Promise<{ imported: n
             day_id: place.day_id ? dayByIndex.get(localDayIndex.get(place.day_id) ?? -1) ?? null : null,
           }))
           .filter((place) => place.name.trim().length > 0);
-        if (places.length) {
-          await api.addPlace(created.id, places[0]);
-          for (const place of places.slice(1)) await api.addPlace(created.id, place);
+        for (const { my_vote, guestComments = [], ...place } of places) {
+          // Restore discussion before promoting so scheduled stops keep their history.
+          const promote = (place.status ?? "planned") === "planned" && (my_vote || guestComments.length);
+          const saved = await api.addPlace(created.id, promote ? {
+            ...place, status: "suggested", day_id: null, start_time: null, end_time: null,
+          } : place);
+          if (my_vote) await api.votePlace(created.id, saved.id, my_vote);
+          for (const comment of guestComments) await api.addPlaceComment(created.id, saved.id, comment.body);
+          if (promote) await api.updatePlace(created.id, saved.id, {
+            status: "planned", day_id: place.day_id, start_time: place.start_time, end_time: place.end_time,
+          });
         }
       }
 

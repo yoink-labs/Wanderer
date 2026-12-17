@@ -27,7 +27,7 @@ account.
 
 Trip members, including viewers, can vote and comment on suggestions, sort by
 top votes, and delete their own comments. Owners can moderate all comments.
-Guest discussions stay on the device. Adding a suggestion to the plan hides
+Guest discussions are stored locally and copied with the trip at import. Adding a suggestion to the plan hides
 its discussion and preserves it if the place returns to Suggestions.
 
 - **iPhone Duo / iPad** — the same SwiftUI app adapts by available width: the

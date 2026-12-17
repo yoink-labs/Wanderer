@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newSuggestions, normalizeTags, suggestionFilters, suggestionPhoto } from "../src/lib/suggestions.ts";
+import { newSuggestions, normalizeTags, suggestionFilters, suggestionPhoto, topVoted } from "../src/lib/suggestions.ts";
 
 test("category and tag filters stay within the selected status", () => {
   const cafe = { status: "suggested", category: "food", tags: normalizeTags([" Chess ", "Coffee", "COFFEE"]) };
@@ -9,6 +9,10 @@ test("category and tag filters stay within the selected status", () => {
   const places = [cafe, park, dismissed];
   const any = suggestionFilters(places, "suggested", null, ["chess", "coffee"], false);
   assert.deepEqual(any.matches, [cafe, park]);
+  const low = { ...park, score: -1, upvotes: 5, position: 0 };
+  const early = { ...cafe, score: 0, upvotes: 2, position: 1 };
+  const late = { ...early, position: 2 };
+  assert.deepEqual([low, cafe, late, early].sort(topVoted), [early, late, cafe, low]);
   assert.equal(any.counts.get("coffee"), 1);
   assert.equal(any.counts.get("chess"), 2);
   assert.deepEqual(suggestionFilters(places, "suggested", "activity", ["chess"], false).matches, [park]);
