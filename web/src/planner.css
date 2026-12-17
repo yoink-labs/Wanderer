@@ -1026,7 +1026,9 @@ button.expense-row__copy:hover strong { color: var(--sea); }
 }
 
 .suggestions { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
-.suggestions .tool-heading { width: 100%; flex-wrap: wrap; }
+.planner-scroll .suggestions .tool-heading { display: flex; gap: 8px; width: 100%; margin: 0; align-items: center; flex-direction: row; flex-wrap: wrap; }
+.suggestions .tool-heading .button { width: auto; margin: 0; }
+.suggestion-filters .dialog__body { display: grid; gap: 14px; }
 .suggestion-row, .suggestion-toggle {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 0; margin: 0; border: 0; min-width: 0;
@@ -1045,7 +1047,66 @@ button.expense-row__copy:hover strong { color: var(--sea); }
 .suggestion-card :is(h3, p) { margin: 0; }
 .suggestion-card small, .suggestion-card p { color: var(--muted); }
 .suggestion-card .suggestion-row { margin-top: 6px; }
-.suggestion-pin {
-  display: grid; place-items: center; background: #def1ed; color: #206557;
-  font-size: 18px; border: 1px dashed currentColor; border-radius: 50%;
+
+.suggestions > .segmented { width: 100%; }
+.suggestions > .segmented button { padding-inline: 5px; }
+.suggestion-tools, .suggestion-tools label, .suggestion-chip, .suggestion-address {
+  display: flex; align-items: center; gap: 8px;
+}
+.suggestion-tools { width: 100%; }
+.suggestion-tools label {
+  flex: 1; min-width: 0; padding: 0 12px; color: var(--muted);
+  background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px;
+}
+.suggestion-tools label:focus-within { outline: 2px solid var(--sea); }
+.suggestion-tools input {
+  min-width: 0; flex: 1; padding: 0; height: 42px; color: var(--ink);
+  border: 0; background: transparent; outline: 0; font: inherit; font-size: 14px;
+}
+.suggestion-tools svg, .suggestion-address svg { flex-shrink: 0; }
+.tag-options { max-height: 32vh; overflow: auto; }
+.tag-options label {
+  display: flex; align-items: center; gap: 10px; padding: 10px 4px;
+  border-bottom: 1px solid var(--line); cursor: pointer; overflow-wrap: anywhere;
+}
+.tag-options input { accent-color: var(--sea); width: 18px; height: 18px; }
+.tag-options small { margin-left: auto; color: var(--muted); }
+.suggestion-summary { display: grid; grid-template-columns: 30% minmax(0, 1fr); gap: 16px; align-items: center; }
+.suggestion-summary h3 { font-size: 20px; line-height: 1.2; margin-block: 4px; }
+.suggestion-image {
+  display: grid; place-items: center; position: relative; overflow: hidden;
+  height: 112px; border-radius: 13px; color: var(--sea);
+  background: radial-gradient(circle at 80% 8%, #fff6 0 24%, transparent 25%), var(--sea-soft);
+}
+.suggestion-image[data-category=food], .suggestion-image[data-category=shopping] { color: #8b4619; background-color: #fbe4c6; }
+.suggestion-image[data-category=transport], .suggestion-image[data-category=lodging] { color: #35558c; background-color: #dbe9fb; }
+.suggestion-image img { width: 100%; height: 100%; position: absolute; object-fit: cover; }
+.suggestion-image :is(a,span) {
+  position: absolute; bottom: 0; width: 100%; padding: 4px;
+  background: #0009; color: white; text-align: center; font-size: 11px;
+}
+.suggestion-address {
+  background: none; border: 0; color: var(--sea); padding: 4px 0; font-size: 14px;
+  align-items: flex-start; text-align: left; line-height: 1.4;
+}
+.suggestion-address:hover { text-decoration: underline; }
+.suggestion-address svg { margin-top: 2px; }
+.suggestion-address span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.suggestion-card:focus { outline: 2px solid var(--sea); }
+.suggestion-card fieldset { border-top: 1px solid var(--line); padding-top: 10px; }
+.suggestion-card .icon-button { margin-left: auto; }
+.card-tags .suggestion-chip { background: var(--paper); padding: 5px 9px; font-size: 12px; border-color: transparent; }
+.card-tags details { color: var(--muted); font-size: 13px; cursor: pointer; }
+.map-cluster, .suggestion-pin {
+  display: grid; place-items: center; border: 2px solid white; border-radius: 50%;
+  font: 750 15px var(--font); box-shadow: 0 2px 7px #0004;
+}
+.map-cluster { background: #103f35; color: white; box-shadow: 0 0 0 5px #12695e40; }
+.suggestion-pin { background: #ffba46; color: #103f35; font-size: 18px; }
+@container (max-width: 420px) {
+  .suggestions .tool-heading .button { padding-inline: 10px; font-size: 13px; }
+  .suggestion-card { padding: 12px; }
+  .suggestion-summary { gap: 12px; }
+  .suggestion-image { height: 98px; }
+  .suggestion-card .button--small { padding-inline: 9px; }
 }

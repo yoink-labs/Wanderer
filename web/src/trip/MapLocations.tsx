@@ -69,24 +69,20 @@ export function mapLocations(places: Place[], bookings: Reservation[], days: Tri
   return rows;
 }
 
-export function LocationList({ rows, days, onClose, show, update }: {
-  rows: MapLocation[]; days: TripDay[]; onClose: () => void;
-  show: (row: MapLocation) => void; update: (row: MapLocation, point: Point | null) => void;
+export function LocationSearch({ initial, onChoose, saving = false }: {
+  initial: string;
+  onChoose: (point: Point, address?: string, extra?: Record<string, string>) => void;
+  saving?: boolean;
 }) {
   const { api } = useSession();
-  const [editing, setEditing] = useState<MapLocation>();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initial);
   const [results, setResults] = useState<Awaited<ReturnType<typeof api.searchPlaces>>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  function choose(row: MapLocation, point: Point | null) {
-    if (point && !hasCoordinates(point)) return setError("Choose a valid location.");
-    try { update(row, point); } catch { setError("Enable session storage to keep pins in this tab."); }
-  }
   async function search() {
-    if (!editing || busy || !query.trim()) return;
+    if (saving || busy || !query.trim()) return;
     const point = locationPoint(query, []);
-    if (point) return choose(editing, point);
+    if (point) return onChoose(point);
     setBusy(true);
     setError("");
     setResults([]);
@@ -97,24 +93,43 @@ export function LocationList({ rows, days, onClose, show, update }: {
     } catch (e) { setError(e instanceof Error ? e.message : "Search unavailable."); }
     finally { setBusy(false); }
   }
+  return <>
+      <form className="location-search" onSubmit={e => { e.preventDefault(); void search(); }}>
+        <label className="field">Place or address
+          <input placeholder="Name, address or coordinates" disabled={busy || saving} value={query} maxLength={180} onChange={e => { setQuery(e.target.value); setResults([]); setError(""); }} />
+        </label>
+        <button className="button button--primary" disabled={busy || saving || !query.trim()}>Find on map</button>
+      </form>
+      {results.map(hit => <button className="location-row" key={hit.place_id} disabled={saving} onClick={() => {
+        const point = { lat: Number(hit.lat), lng: Number(hit.lon) };
+        if (!hasCoordinates(point)) return setError("Choose a valid location.");
+        onChoose(point, hit.display_name, hit.extratags);
+      }}>{hit.display_name}</button>)}
+      {error && <p role="alert" className="form-error">{error}</p>}
+  </>;
+}
+
+export function LocationList({ rows, days, onClose, show, update }: {
+  rows: MapLocation[]; days: TripDay[]; onClose: () => void;
+  show: (row: MapLocation) => void; update: (row: MapLocation, point: Point | null) => void;
+}) {
+  const [editing, setEditing] = useState<MapLocation>();
+  const [error, setError] = useState("");
+  function choose(row: MapLocation, point: Point | null) {
+    if (point && !hasCoordinates(point)) return setError("Choose a valid location.");
+    try { update(row, point); } catch { setError("Enable session storage to keep pins in this tab."); }
+  }
   return <Dialog open title={editing ? editing.title : "Stops and locations"} onClose={onClose}>
     {editing ? <>
-      <form className="location-search" onSubmit={e => { e.preventDefault(); void search(); }}>
-        <label className="field">Address or latitude, longitude
-          <input value={query} maxLength={180} onChange={e => { setQuery(e.target.value); setResults([]); setError(""); }} />
-        </label>
-        <button className="button button--primary" disabled={busy || !query.trim()}>Find on map</button>
-      </form>
+      <LocationSearch initial={editing.label} onChoose={point => choose(editing, point)} />
       <p className="quiet-note">Your pin stays in this tab. It won’t change the shared itinerary.</p>
-      {results.map(hit => <button className="location-row" key={hit.place_id} onClick={() =>
-        choose(editing, { lat: Number(hit.lat), lng: Number(hit.lon) })}>{hit.display_name}</button>)}
       {editing.custom && <button className="text-link" onClick={() => choose(editing, null)}>Clear my pin</button>}
-      <button className="button button--secondary" disabled={busy} onClick={() => {
-        setEditing(undefined); setResults([]); setError("");
+      <button className="button button--secondary" onClick={() => {
+        setEditing(undefined); setError("");
       }}>Back to locations</button>
     </> : rows.map(row => {
       const day = days.find(d => d.id === row.day);
-      const edit = () => { setEditing(row); setQuery(row.label); };
+      const edit = () => { setEditing(row); };
       return <div className="location-item" key={row.id}>
         <button className="location-row" onClick={() => row.point ? show(row) : edit()}>
           {row.number ? <span className="location-number">{row.number}</span> : row.point ? <MapPin size={18} /> : <Search size={18} />}

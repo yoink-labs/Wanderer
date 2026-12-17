@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newSuggestions, normalizeTags, suggestionFilters } from "../src/lib/suggestions.ts";
+import { newSuggestions, normalizeTags, suggestionFilters, suggestionPhoto } from "../src/lib/suggestions.ts";
 
 test("category and tag filters stay within the selected status", () => {
   const cafe = { status: "suggested", category: "food", tags: normalizeTags([" Chess ", "Coffee", "COFFEE"]) };
@@ -26,4 +26,21 @@ test("imports only new shared names and appends after sparse suggestion position
   assert.deepEqual(rows.map(p => [p.name, p.position, p.status, p.day_id]), [
     ["Park", 9, "suggested", null], ["Cafe", 10, "suggested", null],
   ]);
+});
+
+test("suggestion search narrows the same places as category and tag filters", () => {
+  const cafe = { status: "suggested", name: "Garden Café", address: "Temple Road", category: "food", tags: ["brunch"] };
+  const garden = { ...cafe, name: "Temple Garden", category: "sight" };
+  const places = [cafe, garden, { ...cafe, status: "dismissed" }];
+  for (const query of [" garden ", "TEMPLE", "brunch"]) {
+    assert.deepEqual(suggestionFilters(places, "suggested", "food", ["brunch"], true, query).matches, [cafe]);
+  }
+  assert.deepEqual(suggestionFilters(places, "suggested", null, [], false, "museum").matches, []);
+});
+
+test("only explicit Commons image files supply suggestion photos", () => {
+  assert.deepEqual(suggestionPhoto({ wikimedia_commons: "Category:Kyoto" }), {});
+  const photo = suggestionPhoto({ wikimedia_commons: "File:Kyoto #1.jpg" });
+  assert.equal(photo.photo_source_url, "https://commons.wikimedia.org/wiki/File:Kyoto%20%231.jpg");
+  assert.match(photo.photo_url, /Special:FilePath\/Kyoto%20%231.jpg/);
 });

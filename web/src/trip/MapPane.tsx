@@ -1,4 +1,6 @@
 import L from "leaflet";
+import "leaflet.markercluster";
+import "leaflet.markercluster/dist/MarkerCluster.css";
 import { Expand, List } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtDate } from "../lib/dates";
@@ -26,6 +28,9 @@ interface MapPaneProps {
   zone: string;
   places: Place[];
   suggestions?: Place[];
+  suggestionsOnly: boolean;
+  pinTarget: { id: string } | null;
+  onViewSuggestion: (id: string) => void;
   days: TripDay[];
   focusDayId: string | null;
   onFocusDay: (dayId: string | null) => void;
@@ -37,7 +42,7 @@ export function MapPane({
   bookings,
   zone,
   places: rawPlaces,
-  suggestions,
+  suggestions, suggestionsOnly, pinTarget, onViewSuggestion,
   days,
   focusDayId,
   onFocusDay,
@@ -47,12 +52,16 @@ export function MapPane({
   const theme = useTheme();
   const [showSuggestions, setShowSuggestions] = useState(false);
   const candidates = useMemo(() => (suggestions ?? []).filter(
-    (p): p is Place & { lat: number; lng: number } => p.status !== "dismissed" && hasCoordinates(p)
-  ), [suggestions]);
-  const pins = useMemo(() => showSuggestions ? candidates : [], [showSuggestions, candidates]);
+    (p): p is Place & { lat: number; lng: number } => (suggestionsOnly || p.status !== "dismissed") && hasCoordinates(p)
+  ), [suggestions, suggestionsOnly]);
+  const pins = useMemo(() => suggestionsOnly || showSuggestions ? candidates : [], [suggestionsOnly, showSuggestions, candidates]);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const clustersRef = useRef<L.MarkerClusterGroup | null>(null);
+  const suggestionMarkers = useRef(new Map<string, L.Marker>());
+  const viewRef = useRef(onViewSuggestion);
+  viewRef.current = onViewSuggestion;
   const fitRef = useRef<() => void>(() => undefined);
   const onSelectRef = useRef(onSelectPlace);
   onSelectRef.current = onSelectPlace;
@@ -133,10 +142,16 @@ export function MapPane({
     mapRef.current = map;
     layerRef.current = L.layerGroup().addTo(map);
 
+    // The initial observation follows card focus. Refitting then would close
+    // the popup and undo the zoom when opening the map on a phone.
+    let width = containerRef.current.clientWidth;
+    let height = containerRef.current.clientHeight;
     const resize = new ResizeObserver(() => {
       const container = containerRef.current;
       if (!container?.clientWidth || !container.clientHeight) return;
-      // Refit with the latest stops once the map becomes visible or resizes.
+      if (width === container.clientWidth && height === container.clientHeight) return;
+      width = container.clientWidth;
+      height = container.clientHeight;
       fitRef.current();
     });
     resize.observe(containerRef.current);
@@ -206,22 +221,46 @@ export function MapPane({
       }
     }
 
-    const markers: L.Marker[] = [];
+    // Cluster in screen space. Individual markers always use the route coordinates.
+    const clusters = L.markerClusterGroup({
+      maxClusterRadius: 42,
+      showCoverageOnHover: false,
+      animate: false,
+      iconCreateFunction: group => {
+        const count = group.getChildCount();
+        const badge = document.createElement("span");
+        badge.textContent = String(count);
+        badge.title = count + " locations · Zoom in";
+        return L.divIcon({ className: "map-cluster", html: badge, iconSize: [40, 40] });
+      },
+    });
+    clustersRef.current = clusters;
+    suggestionMarkers.current.clear();
     for (const p of pins) {
-      const label = document.createElement("span");
-      label.textContent = `Suggestion · ${p.name}`;
-      const icon = L.divIcon({ className: "suggestion-pin", html: "✧", iconSize: [26, 26] });
-      markers.push(L.marker([p.lat, longitude(p.lng)], { icon, title: label.textContent })
-        .bindPopup(label).addTo(layer));
+      const label = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = p.name;
+      label.append(title);
+      if (p.address) label.append(document.createElement("br"), p.address);
+      if (suggestionsOnly) {
+        const view = document.createElement("button");
+        view.className = "text-link";
+        view.textContent = "View suggestion";
+        view.onclick = () => viewRef.current(p.id);
+        label.append(document.createElement("br"), view);
+      }
+      const icon = L.divIcon({ className: "suggestion-pin", html: "✦", iconSize: [30, 30] });
+      const marker = L.marker([p.lat, longitude(p.lng)], { icon, title: "Suggestion · " + p.name })
+        .bindPopup(label, { offset: [0, -12] }).addTo(clusters);
+      suggestionMarkers.current.set(p.id, marker);
     }
     for (const row of bookingPins) {
       if (!row.point) continue;
       const text = document.createElement("span");
       text.textContent = row.title === row.label ? row.title : row.title + " · " + row.label;
       const icon = L.divIcon({ className: "booking-map-pin", html: "◆", iconSize: [28, 28] });
-      const marker = L.marker([row.point.lat, longitude(row.point.lng)], { icon }).bindPopup(text).addTo(layer);
-      marker.getElement()?.setAttribute("aria-label", text.textContent);
-      markers.push(marker);
+      L.marker([row.point.lat, longitude(row.point.lng)], { icon, title: text.textContent })
+        .bindPopup(text).addTo(clusters);
     }
     for (const { place, number } of allPins) {
       const selected = place.id === selectedRef.current;
@@ -245,36 +284,17 @@ export function MapPane({
       const marker = L.marker([place.lat, longitude(place.lng)], {
         icon,
         keyboard: true,
-        alt: label,
+        alt: label, title: label,
       });
       const tooltip = document.createElement("span");
       tooltip.textContent = label;
       marker.bindTooltip(tooltip, { direction: "top", offset: [0, -34] });
+      marker.on("add", () => marker.getElement()?.setAttribute("aria-label", label));
       marker.on("click", () => onSelectRef.current(place.id));
-      marker.addTo(layer);
-      markers.push(marker);
-      marker.getElement()?.setAttribute("aria-label", label);
+      marker.addTo(clusters);
     }
 
-    // Offset the artwork only. Keep routes, popups and saved coordinates exact.
-    function spread() {
-      const occupied: L.Point[] = [];
-      for (const marker of markers) {
-        const el = marker.getElement();
-        if (!el) continue;
-        const origin = map!.latLngToLayerPoint(marker.getLatLng());
-        if (el.querySelector(".wanderer-marker")) origin.y -= 19;
-        let point = origin;
-        for (let n = 1; n <= 100 && occupied.some(other => other.distanceTo(point) < 33); n++) {
-          const r = 34 * Math.ceil(n / 6);
-          point = origin.add([r * Math.cos(n * Math.PI / 3), r * Math.sin(n * Math.PI / 3)]);
-        }
-        occupied.push(point);
-        el.style.translate = `${point.x - origin.x}px ${point.y - origin.y}px`;
-      }
-    }
-    spread();
-    map.on("zoomend", spread);
+    clusters.addTo(layer);
 
     const planes = routes.map(route => {
       const shift = longitude(route.points[0][1]) - route.points[0][1];
@@ -292,7 +312,7 @@ export function MapPane({
       marker.getElement()?.setAttribute("aria-label", `Flight from ${route.from} to ${route.to}`);
       return { marker, glyph, path };
     });
-    if (!planes.length) return () => { map.off("zoomend", spread); };
+    if (!planes.length) return;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     function animate(time: number) {
@@ -309,18 +329,27 @@ export function MapPane({
     const restart = () => { cancelAnimationFrame(frame); animate(performance.now()); };
     restart();
     motion.addEventListener("change", restart);
-    return () => { map.off("zoomend", spread); cancelAnimationFrame(frame); motion.removeEventListener("change", restart); };
-  }, [days, filtered, fit, rows, routes, longitude, bookingPins, pins]);
+    return () => { cancelAnimationFrame(frame); motion.removeEventListener("change", restart); };
+  }, [days, filtered, fit, rows, routes, longitude, bookingPins, pins, suggestionsOnly]);
 
   useEffect(() => {
-    const layer = layerRef.current;
+    const map = mapRef.current;
+    const clusters = clustersRef.current;
+    const marker = pinTarget && suggestionMarkers.current.get(pinTarget.id);
+    if (!map || !clusters || !marker) return;
+    map.setView(marker.getLatLng(), 16, { animate: false });
+    clusters.zoomToShowLayer(marker, () => marker.openPopup());
+  }, [pinTarget, pins]);
+
+  useEffect(() => {
+    const layer = clustersRef.current;
     if (!layer) return;
     layer.eachLayer((entry) => {
       if (!(entry instanceof L.Marker)) return;
-      const el = entry
-        .getElement()
-        ?.querySelector<HTMLElement>(".wanderer-marker");
-      if (!el) return;
+      const icon = entry.options.icon;
+      if (!(icon instanceof L.DivIcon)) return;
+      const el = icon.options.html;
+      if (!(el instanceof HTMLElement)) return;
       const id = el.dataset.placeId;
       el.classList.toggle("is-selected", id === selectedPlaceId);
     });
@@ -340,7 +369,7 @@ export function MapPane({
   return (
     <aside className="map-pane" aria-label="Trip map">
       <div className="map-pane__header">
-        <select
+        {suggestionsOnly ? <strong>{pins.length} mapped</strong> : <select
           aria-label="Filter the map by day"
           value={dayFilter ?? ""}
           onChange={(e) => onFocusDay(e.target.value || null)}
@@ -357,14 +386,14 @@ export function MapPane({
           {pinnedDays.has("unscheduled") && (
             <option value="unscheduled">Ideas</option>
           )}
-        </select>
+        </select>}
         <button
           type="button"
           className="button button--secondary button--small"
           onClick={fit}
         >
           <Expand size={14} /> Fit{" "}
-          {dayFilter === null
+          {suggestionsOnly ? "pins" : dayFilter === null
             ? "all"
             : dayFilter === "unscheduled"
               ? "ideas"
@@ -372,7 +401,7 @@ export function MapPane({
         </button>
       </div>
 
-      {candidates.length > 0 && <label className="suggestion-toggle">
+      {!suggestionsOnly && candidates.length > 0 && <label className="suggestion-toggle">
         <input type="checkbox" checked={showSuggestions} onChange={e => setShowSuggestions(e.target.checked)} />
         Show suggestions
       </label>}
@@ -393,7 +422,9 @@ export function MapPane({
           setListOpen(false);
           if (point) requestAnimationFrame(() => showLocation({ ...row, point }));
         }} />}
-      {rows.length === 0 ? (
+      {suggestionsOnly ? (
+        !pins.length && <p className="map-pane__footer">No locations for these suggestions.</p>
+      ) : rows.length === 0 ? (
         <p className="map-pane__footer">Add a stop or booking to see your route.</p>
       ) : focusDayId && !dayFilter ? (
         <p className="map-pane__footer">No locations on this day. Showing the whole trip.</p>

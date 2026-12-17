@@ -1,4 +1,4 @@
-import { normalizeTags } from "../lib/suggestions";
+import { normalizeTags, suggestionPhoto } from "../lib/suggestions";
 import {
   ArrowLeft,
   Check,
@@ -175,6 +175,7 @@ export function PlaceDialog({
 
   function chooseResult(result: NominatimResult) {
     setSourceDetails({
+      ...(suggestion && suggestionPhoto(result.extratags)),
       opening_hours: result.extratags?.opening_hours || null,
     });
     setFields((current) => ({
