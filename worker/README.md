@@ -133,7 +133,7 @@ cannot break the cron's query.
 
 ## Shared booking costs
 
-Apply migrations through `0012_traveler_invites.sql` before deploying the API.
+Apply migrations through `0013_place_suggestions.sql` before deploying the API.
 
 A name-only traveler can be linked through the optional `traveler` field on
 an invitation or transferred to an existing member via
@@ -290,5 +290,8 @@ by status. Members can read, owners and editors can write.
 
 POST or PATCH accepts `status`, `source`, `recommended_by` and `tags` (up to
 20 strings of 1–64 characters, trimmed, lowercased and deduplicated). PATCH
-replaces the tag set. Only planned places may have a day. Dismiss or restore
-by changing status. Promote with `status: "planned"` and a day ID or null for Ideas.
+replaces the tag set. Source is limited to 2,000 characters and recommended_by
+to 200. Only planned places may have a day. Changing to a non-planned status
+clears the day and times. Dismiss or restore by changing status. DELETE
+permanently removes the place and tags. Promote with `status: "planned"` and
+a day ID or null for Ideas.

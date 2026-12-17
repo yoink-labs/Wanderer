@@ -949,7 +949,7 @@ final class TripDetailStore: ObservableObject {
             "name": .string(result.name), "category": .string(result.category.rawValue),
             "lat": .number(result.latitude), "lng": .number(result.longitude),
             "address": .optional(result.address), "website": .optional(result.website),
-            "phone": .optional(result.phone), "position": .integer(suggestions.count)
+            "phone": .optional(result.phone), "position": .integer((suggestions.map(\.position).max() ?? -1) + 1)
         ])
         suggestions.append(place)
         return true
@@ -962,16 +962,24 @@ final class TripDetailStore: ObservableObject {
         ])
     }
 
+    func setSuggestionTags(_ place: PlaceRecord, tags: [String]) async {
+        await changeSuggestion(place, fields: ["tags": .array(tags.map(JSONValue.string))])
+    }
+
     func saveToIdeas(_ place: PlaceRecord) async { await promote(place, to: nil) }
     func maybe(_ place: PlaceRecord) async { await changeSuggestion(place, status: "maybe") }
     func dismiss(_ place: PlaceRecord) async { await changeSuggestion(place, status: "dismissed") }
     func restore(_ place: PlaceRecord) async { await changeSuggestion(place, status: "suggested") }
 
-    private func changeSuggestion(_ place: PlaceRecord, status: String, fields: [String: JSONValue] = [:]) async {
+    private func changeSuggestion(_ place: PlaceRecord, status: String? = nil, fields: [String: JSONValue] = [:]) async {
         guard canEditSuggestions, let cloud else { return }
         do {
             var body = fields
-            body["status"] = .string(status)
+            if let status { body["status"] = .string(status) }
+            if status == "planned", case .null = body["day_id"] {
+                body["start_time"] = .null
+                body["end_time"] = .null
+            }
             _ = try await cloud.updatePlace(tripID: trip.id, placeID: place.id, body: body)
             await reloadPlaces()
         } catch {

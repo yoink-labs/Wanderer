@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { newSuggestions } from "../lib/suggestions";
 import { useSession } from "../auth/session";
 import { isoFromZoned, isValidTimezone } from "../lib/dates";
 import {
@@ -946,23 +947,26 @@ export function useTripStore(tripId: string): TripStore {
     addList,
     async addSuggestions(inputs) {
       ensureWritable();
+      if (!bundle) throw new Error("Trip still loading.");
+      const rows = newSuggestions(bundle, inputs);
+      if (!rows.length) throw new Error("Already on this trip. Check the itinerary, Ideas and dismissed suggestions.");
       if (isGuest) {
         guestMutate(local => {
-          for (const input of inputs) {
-            local.suggestions.push(makeGuestPlace(tripId, { ...input, status: "suggested", day_id: null }, local.suggestions.length));
+          for (const row of rows) {
+            local.suggestions.push(makeGuestPlace(tripId, row, local.suggestions.length));
           }
         });
       } else {
-        await session.api.addSuggestions(tripId, inputs);
+        await session.api.addSuggestions(tripId, rows);
         await afterMutation();
       }
     },
     promote(place, dayId) {
       const siblings = bundle?.places.filter(p => p.day_id === dayId) ?? [];
       const position = siblings.reduce((max, p) => Math.max(max, p.position), -1) + 1;
-      return updatePlace(place, { status: "planned", day_id: dayId, position });
+      return updatePlace(place, { status: "planned", day_id: dayId, position, start_time: null, end_time: null });
     },
-    setStatus: (place, status) => updatePlace(place, { status }),
+    setStatus: (place, status) => updatePlace(place, { status, day_id: null, start_time: null, end_time: null }),
     setTags: (place, tags) => updatePlace(place, { tags }),
     addPlace,
     updatePlace,

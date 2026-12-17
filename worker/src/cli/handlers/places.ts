@@ -34,13 +34,23 @@ function placeTime(b: Bundle, value: string | undefined, dayId: string | null | 
   return when(value, b, field);
 }
 
+function editablePlace(b: Bundle, ref: string) {
+  return pick([...allPlaces(b), ...b.suggestions], ref, { what: "place", names: r => [r.name] });
+}
+
 function placeBody(b: Bundle, a: Row, existing?: Row): Row {
   const dayId = a.day !== undefined ? (a.day === "none" ? null : day(b, a.day).id) : existing?.day_id;
   if ((existing?._private || a.private) && [a.status, a.tags, a.add_tags, a.remove_tags, a.source, a.recommended_by].some(x => x !== undefined)) {
     throw new ApiError(400, "private_place", "Suggestion fields require a shared place.");
   }
-  if (dayId && (a.status ?? existing?.status ?? "planned") !== "planned") {
+  const unplanned = (a.status ?? existing?.status ?? "planned") !== "planned";
+  if (unplanned && a.day !== undefined && dayId) {
     throw new ApiError(400, "invalid_day", "Only planned places can have a day.");
+  }
+  const clearSchedule = unplanned && a.status !== undefined;
+  const clearTimes = clearSchedule || (a.status === "planned" && existing && !dayId);
+  if (unplanned && !clearSchedule && (a.time || a.end_time)) {
+    throw new ApiError(400, "invalid_time", "Only planned places can have times.");
   }
   let tags: string[] | undefined;
   if (a.tags || a.add_tags || a.remove_tags) {
@@ -52,9 +62,9 @@ function placeBody(b: Bundle, a: Row, existing?: Row): Row {
   return defined({
     status: a.status, tags, source: clear(a.source), recommended_by: clear(a.recommended_by),
     name: a.name,
-    day_id: a.day !== undefined ? dayId : undefined,
-    start_time: placeTime(b, a.time, dayId, "time"),
-    end_time: placeTime(b, a.end_time, dayId, "end_time"),
+    day_id: clearSchedule ? null : a.day !== undefined ? dayId : undefined,
+    start_time: clearTimes ? null : placeTime(b, a.time, dayId, "time"),
+    end_time: clearTimes ? null : placeTime(b, a.end_time, dayId, "end_time"),
     category: a.category,
     notes: clear(a.notes),
     address: clear(a.address),
@@ -121,22 +131,23 @@ export const placeHandlers: Record<string, Handler> = {
   },
   async places_update(ctx, a) {
     const b = await ctx.bundle();
-    const p = pick([...allPlaces(b), ...b.suggestions], a.place, { what: "place", names: r => [r.name] });
+    const p = editablePlace(b, a.place);
     return ctx.write("PATCH", placePath(ctx, b, p), placeBody(b, a, p));
   },
   async suggestions_add(ctx, a) {
     const b = await ctx.bundle();
-    const names = new Set([...allPlaces(b), ...b.suggestions].map(p => p.name.trim().toLowerCase()));
+    const names = new Set([...b.places, ...b.suggestions].map(p => p.name.trim().toLowerCase()));
     const skipped: string[] = [];
     const unresolved: string[] = [];
     const rows: Row[] = [];
+    const start = b.suggestions.reduce((max, p) => Math.max(max, p.position), -1) + 1;
     for (const item of a.suggestions) {
       const name = item.name.trim();
       if (!name) throw new ApiError(400, "invalid_name", "A suggestion needs a name.");
       if (names.has(name.toLowerCase())) { skipped.push(name); continue; }
       names.add(name.toLowerCase());
       const body = placeBody(b, { list: a.list, ...item, name, status: "suggested" });
-      if (a.lookup && (!body.address || body.lat == null || body.lng == null)) {
+      if (a.lookup && !ctx.dry && (!body.address || body.lat == null || body.lng == null)) {
         const match = await lookup(ctx, a.trip, name);
         if (match) {
           body.address ??= match.address;
@@ -144,10 +155,13 @@ export const placeHandlers: Record<string, Handler> = {
           body.lng ??= match.lng;
         } else unresolved.push(name);
       }
-      rows.push({ ...body, position: b.suggestions.length + rows.length });
+      rows.push({ ...body, position: start + rows.length });
     }
     const added = rows.length ? await ctx.write("POST", `${ctx.base(b)}/places`, rows) : [];
-    return { added: rows.length, skipped, unresolved, suggestions: ctx.dry ? rows : added };
+    return defined({
+      added: rows.length, skipped, unresolved, suggestions: ctx.dry ? rows : added,
+      lookup_skipped: ctx.dry && a.lookup ? "Place searches are skipped during dry runs." : undefined,
+    });
   },
   async suggestions_promote(ctx, a) {
     const b = await ctx.bundle();
@@ -155,7 +169,8 @@ export const placeHandlers: Record<string, Handler> = {
     const day_id = a.day ? day(b, a.day).id : null;
     const position = b.places.filter(x => x.day_id === day_id).reduce((max, x) => Math.max(max, x.position), -1) + 1;
     return ctx.write("PATCH", placePath(ctx, b, p), defined({
-      status: "planned", day_id, position, start_time: placeTime(b, a.time, day_id, "time"),
+      status: "planned", day_id, position,
+      start_time: day_id ? placeTime(b, a.time, day_id, "time") : null, end_time: null,
     }));
   },
   async suggestions_dismiss(ctx, a) {
@@ -201,8 +216,8 @@ export const placeHandlers: Record<string, Handler> = {
   },
   async places_remove(ctx, a) {
     const b = await ctx.bundle();
-    const p = placeRef(b, a.place);
-    return destructive(ctx, `Delete the stop "${p.name}"`, placeView(b, p), () => ctx.write("DELETE", placePath(ctx, b, p)));
+    const p = editablePlace(b, a.place);
+    return destructive(ctx, `Delete the place "${p.name}"`, placeView(b, p), () => ctx.write("DELETE", placePath(ctx, b, p)));
   },
 
   // Guides

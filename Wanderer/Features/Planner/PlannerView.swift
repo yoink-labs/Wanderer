@@ -1680,7 +1680,7 @@ struct PlannerView: View {
     private func sheetContent(for sheet: PlannerSheet) -> some View {
         switch sheet {
         case .addPlace:
-            PlaceSearchView(trip: trip, store: store, dayID: currentDayID)
+            PlaceSearchView(trip: trip, store: store, dayID: currentDayID, asSuggestion: selection == .suggestions)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         case .reservations:

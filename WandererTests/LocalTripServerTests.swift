@@ -41,6 +41,28 @@ final class LocalTripServerTests: XCTestCase {
         XCTAssertNil(ideas.first?.dayId)
     }
 
+    func testMaybeClearsAnExistingScheduleAndRejectsAnExplicitDay() async throws {
+        let day = UUID()
+        let place = try await api.addPlace(tripID: tripID, body: [
+            "name": .string("Market"), "day_id": .optional(day),
+            "start_time": .string("2026-11-12T12:00:00Z"), "end_time": .string("2026-11-12T13:00:00Z")
+        ])
+        let maybe = try await api.updatePlace(tripID: tripID, placeID: place.id, body: ["status": .string("maybe")])
+        XCTAssertEqual(maybe.status, "maybe")
+        XCTAssertNil(maybe.dayId)
+        XCTAssertNil(maybe.startTime)
+        XCTAssertNil(maybe.endTime)
+        do {
+            _ = try await api.addPlace(tripID: tripID, body: [
+                "name": .string("Cafe"), "status": .string("maybe"), "day_id": .optional(day)
+            ])
+            XCTFail("A maybe cannot be scheduled")
+        } catch is APIError {}
+        try await api.deletePlace(tripID: tripID, placeID: place.id)
+        let remaining = try await api.allPlaces(tripID: tripID)
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
     func testUppercaseIdsStillMatch() async throws {
         let place = try await api.addPlace(tripID: tripID, body: ["name": .string("A")])
         // The client sends uppercase UUIDs in paths; rows are stored lowercased.

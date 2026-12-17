@@ -1,4 +1,4 @@
-import type { Place, PlaceCategory, PlaceStatus } from "../types";
+import type { Bundle, Place, PlaceCategory, PlaceInput, PlaceStatus } from "../types";
 
 export function normalizeTags(input: string[]) {
   const tags = [...new Set(input.map(tag => tag.trim().toLowerCase()).filter(Boolean))];
@@ -18,4 +18,21 @@ export function suggestionFilters(places: Place[], status: PlaceStatus, category
   const matches = pool.filter(p => (!category || category === p.category) &&
     (!tags.length || tags[all ? "every" : "some"](tag => p.tags?.includes(tag))));
   return { categories, counts, matches };
+}
+
+// Match shared recommendations only. Private stops belong to one member.
+export function newSuggestions(bundle: Bundle, inputs: PlaceInput[]): PlaceInput[] {
+  const suggestions = bundle.suggestions ?? [];
+  const names = new Set([...bundle.places, ...suggestions].map(p => p.name.trim().toLowerCase()));
+  let position = suggestions.reduce((max, p) => Math.max(max, p.position), -1) + 1;
+  const rows: PlaceInput[] = [];
+  for (const input of inputs) {
+    const name = input.name.trim();
+    const key = name.toLowerCase();
+    if (!name) throw new Error("A suggestion needs a name.");
+    if (names.has(key)) continue;
+    names.add(key);
+    rows.push({ ...input, name, position: position++, status: "suggested", day_id: null, start_time: null, end_time: null });
+  }
+  return rows;
 }

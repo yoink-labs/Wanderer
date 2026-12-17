@@ -227,7 +227,7 @@ export const tools = [
   op('places_visit', 'Mark a stop visited (or not). With cost, also records an expense linked to the stop.', {
     trip, place, visited: flag('Defaults to true. false clears it.'), cost: amount, currency, payer: member,
   }, ['trip', 'place']),
-  op('places_remove', 'Delete a stop (shared or private).', { trip, place }, ['trip', 'place'], D),
+  op('places_remove', 'Permanently delete a shared stop, private stop or suggestion. Use suggestions_dismiss to hide instead.', { trip, place }, ['trip', 'place'], D),
 
   // Lists
   op('lists_list', 'List the trip\'s named lists with planned stop and suggestion counts.', { trip }, ['trip'], R),

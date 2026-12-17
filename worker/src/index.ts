@@ -5,7 +5,7 @@ import { addGuest, tripGuests, transferEntries, claimInvites, revokeMembership, 
 
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
-import { placeColumns, placeFilter, placeSpec, withTags } from "./placeSuggestions";
+import { placeColumns, placeFilter, placeSpec, scheduleGuard, withTags } from "./placeSuggestions";
 import { RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { publishCover, type CoverLoader } from "./covers";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
@@ -463,15 +463,17 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
         : [];
       const keys = Object.keys(values);
       const statements = [...sideStatements];
+      const guard = spec === placeSpec ? scheduleGuard(values) : "";
       if (keys.length) {
         statements.unshift(env.DB.prepare(
           `UPDATE ${spec.table} SET ${keys.map((key) => `${key} = ?`).join(", ")}
-            WHERE id = ? AND trip_id = ? RETURNING *`,
+            WHERE id = ? AND trip_id = ?${guard} RETURNING *`,
         ).bind(...keys.map((key) => values[key] ?? null), params.id, params.tripId));
       }
       if (spec.columns || !keys.length) statements.push(readRow(env, params.id, params.tripId));
       const results = await env.DB.batch<Record<string, unknown>>(statements);
       const row = results[results.length - 1].results[0];
+      if (guard && row && !results[0].results.length) throw new ApiError(409, "not_planned", "This place is no longer planned.");
       if (!row) throw new ApiError(404, "not_found", "That record was not found.");
       return json(shape(row));
     },
@@ -482,8 +484,7 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
     pattern: `${base}/:id`,
     handler: async ({ env, user, params }) => {
       await requireTrip(env, user.id, params.tripId, "write");
-      const guard = spec === placeSpec ? " AND status = 'planned'" : "";
-      const result = await env.DB.prepare(`DELETE FROM ${spec.table} WHERE id = ? AND trip_id = ?${guard}`)
+      const result = await env.DB.prepare(`DELETE FROM ${spec.table} WHERE id = ? AND trip_id = ?`)
         .bind(params.id, params.tripId)
         .run();
       if (!result.meta.changes) throw new ApiError(404, "not_found", "That record was not found.");

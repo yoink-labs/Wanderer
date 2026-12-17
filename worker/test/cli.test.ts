@@ -757,6 +757,8 @@ it("previews, deduplicates and plans suggestions via the tool catalog", async ()
   const preview = await run(wnd, "suggestions_add", { ...batch, dry_run: true });
   expect(preview.requests).toHaveLength(1);
   expect(preview.requests[0].body).toMatchObject([{ status: "suggested", tags: ["chess"] }]);
+  expect(preview.requests[0].body[0].lat).toBeUndefined();
+  expect(preview.result.lookup_skipped).toBeTruthy();
   expect(await run(wnd, "places_list", { trip, status: "all" })).toEqual([]);
   expect(await run(wnd, "suggestions_add", batch)).toMatchObject({ added: 1, skipped: ["COURTYARD"] });
   expect(await run(wnd, "places_list", { trip })).toEqual([]);
@@ -767,10 +769,12 @@ it("previews, deduplicates and plans suggestions via the tool catalog", async ()
   await run(wnd, "places_update", { trip, place, add_tags: ["coffee"], remove_tags: ["Chess"] });
   expect(await run(wnd, "tags_list", { trip, status: "suggested" })).toEqual([{ tag: "coffee", count: 1 }]);
   await run(wnd, "suggestions_dismiss", { trip, place });
+  expect(await run(wnd, "lists_list", { trip })).toMatchObject([{ stops: 0, suggestions: 0 }]);
   expect(await run(wnd, "suggestions_add", batch)).toMatchObject({ added: 0 });
   await run(wnd, "suggestions_dismiss", { trip, place, restore: true });
   expect(await run(wnd, "places_list", { trip, status: "suggested", tags: ["coffee"] })).toHaveLength(1);
-  await run(wnd, "suggestions_promote", { trip, place });
+  expect(await run(wnd, "suggestions_promote", { trip, place, time: "2026-11-12T12:00:00Z" }))
+    .toMatchObject({ day_id: null, start_time: null, end_time: null });
   expect(await run(wnd, "places_list", { trip, unscheduled: true })).toMatchObject([{ name: place, status: "planned", day_id: null }]);
   expect(await run(wnd, "lists_list", { trip })).toMatchObject([{ stops: 1, suggestions: 0 }]);
   await run(wnd, "places_add", { trip, name: "Lunch", day: "1" });
@@ -779,4 +783,13 @@ it("previews, deduplicates and plans suggestions via the tool catalog", async ()
   expect(await run(wnd, "places_list", { trip, day: "1" })).toMatchObject([
     { name: "Lunch", position: 0 }, { name: "Bakery", position: 1, time_local: "2026-11-12T15:00" },
   ]);
+  expect(await run(wnd, "places_update", { trip, place: "Bakery", status: "dismissed" }))
+    .toMatchObject({ day_id: null, start_time: null, end_time: null });
+  const removal = await run(wnd, "places_remove", { trip, place: "Bakery" });
+  expect(removal).toMatchObject({ preview: true, before: { status: "dismissed" } });
+  expect(await run(wnd, "places_remove", { trip, place: "Bakery", yes: true, revision: removal.revision }))
+    .toMatchObject({ applied: true });
+  expect(await run(wnd, "places_list", { trip, status: "dismissed" })).toEqual([]);
+  await run(wnd, "places_add", { trip, name: "Garden", private: true });
+  expect(await run(wnd, "suggestions_add", { trip, suggestions: [{ name: "Garden" }] })).toMatchObject({ added: 1 });
 });

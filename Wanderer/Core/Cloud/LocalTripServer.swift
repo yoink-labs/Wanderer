@@ -109,9 +109,6 @@ actor LocalTripStore {
 
         var body = body
         if collection == "places" {
-            if method == "DELETE", parts.count == 5,
-               let row = rows(tripID, collection).first(where: { $0["id"] as? String == parts[4].lowercased() }),
-               (row["status"] as? String ?? "planned") != "planned" { return notFound() }
             if method == "GET" {
                 func param(_ key: String) -> String? { query.first { $0.name == key }?.value }
                 let status = param("status") ?? "planned"
@@ -129,9 +126,18 @@ actor LocalTripStore {
                 for var row in input {
                     let old = parts.count == 5 ? rows(tripID, collection).first { $0["id"] as? String == parts[4].lowercased() } : nil
                     let status = row["status"] ?? old?["status"] ?? "planned"
-                    let day = row["day_id"] ?? old?["day_id"] ?? NSNull()
-                    guard let value = status as? String, ["planned", "suggested", "maybe", "dismissed"].contains(value),
-                          value == "planned" || day is NSNull else { return invalid }
+                    guard let value = status as? String, ["planned", "suggested", "maybe", "dismissed"].contains(value)
+                    else { return invalid }
+                    if value != "planned" {
+                        // An explicit conflicting day is invalid. Drop the old schedule on demotion.
+                        if let day = row["day_id"], !(day is NSNull) { return invalid }
+                        row["day_id"] = NSNull()
+                        row["start_time"] = NSNull()
+                        row["end_time"] = NSNull()
+                    } else if row["status"] != nil, (row["day_id"] ?? old?["day_id"] ?? NSNull()) is NSNull {
+                        row["start_time"] = NSNull()
+                        row["end_time"] = NSNull()
+                    }
                     if let raw = row["tags"] {
                         guard let tags = raw as? [String], tags.count <= 20 else { return invalid }
                         let normalized = tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }

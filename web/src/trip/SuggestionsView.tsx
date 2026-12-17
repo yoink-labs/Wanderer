@@ -22,8 +22,9 @@ export function SuggestionsView({ store }: { store: TripStore }) {
   const [day, setDay] = useState("");
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
-  const days = store.bundle?.days ?? [];
-  const { categories, counts, matches } = suggestionFilters(store.bundle?.suggestions ?? [], status, category, tags, all);
+  if (!store.bundle) return <p className="tool-page" role="status">Loading suggestions…</p>;
+  const days = store.bundle.days;
+  const { categories, counts, matches } = suggestionFilters(store.bundle.suggestions ?? [], status, category, tags, all);
 
   function reset() {
     setTags([]);

@@ -3,6 +3,8 @@ import SwiftUI
 struct SuggestionsView: View {
     @ObservedObject var store: TripDetailStore
     @Binding var showSuggestions: Bool
+    @State private var editing: PlaceRecord?
+    @State private var tagText = ""
     @State private var adding = false
     @State private var status = "suggested"
     @State private var category: PlaceCategory?
@@ -69,6 +71,21 @@ struct SuggestionsView: View {
             }
             .padding(WandererTheme.screenPadding)
         }
+        .alert("Edit tags", isPresented: Binding(
+            get: { editing != nil },
+            set: { if !$0 { editing = nil } }
+        ), presenting: editing) { place in
+            TextField("Tags, separated by commas", text: $tagText)
+                .textInputAutocapitalization(.never)
+            Button("Save") {
+                let values = tagText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                let updated = Set(values.filter { !$0.isEmpty }).sorted()
+                Task { await store.setSuggestionTags(place, tags: updated) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { place in
+            Text("Separate tags for \(place.name) with commas.")
+        }
     }
 
     @ViewBuilder private var filters: some View {
@@ -117,6 +134,10 @@ struct SuggestionsView: View {
         if status == "dismissed" {
             Button("Restore") { Task { await store.restore(place) } }
         } else {
+            Button("Edit tags") {
+                tagText = (place.tags ?? []).joined(separator: ", ")
+                editing = place
+            }.font(.subheadline)
             Menu("Add to itinerary") {
                 ForEach(store.days) { day in
                     Button("Day \(day.dayIndex + 1) · \(day.fullDateLabel)") {

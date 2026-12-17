@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeTags, suggestionFilters } from "../src/lib/suggestions.ts";
+import { newSuggestions, normalizeTags, suggestionFilters } from "../src/lib/suggestions.ts";
 
 test("category and tag filters stay within the selected status", () => {
   const cafe = { status: "suggested", category: "food", tags: normalizeTags([" Chess ", "Coffee", "COFFEE"]) };
@@ -14,4 +14,16 @@ test("category and tag filters stay within the selected status", () => {
   assert.deepEqual(suggestionFilters(places, "suggested", "activity", ["chess"], false).matches, [park]);
   assert.deepEqual(suggestionFilters(places, "suggested", null, ["chess", "coffee"], true).matches, [cafe]);
   assert.deepEqual(suggestionFilters(places, "dismissed", null, [], true).matches, [dismissed]);
+});
+
+test("imports only new shared names and appends after sparse suggestion positions", () => {
+  const bundle = {
+    places: [{ name: "Hotel" }],
+    suggestions: [{ name: "Diner", status: "dismissed", position: 8 }],
+    personal: { private_places: [{ name: "Park" }] },
+  };
+  const rows = newSuggestions(bundle, ["hotel", " DINER ", "Park", "park", "Cafe"].map(name => ({ name })));
+  assert.deepEqual(rows.map(p => [p.name, p.position, p.status, p.day_id]), [
+    ["Park", 9, "suggested", null], ["Cafe", 10, "suggested", null],
+  ]);
 });
