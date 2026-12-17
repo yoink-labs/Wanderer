@@ -31,7 +31,11 @@ function paymentDay(value: string | undefined, zone: string) {
 }
 
 function payerLabel(ctx: Ctx, b: Bundle, e: Row) {
-  return payersFor(e).map(p => p.external_payer || memberName(b, p.user_id, ctx.user.id) || "Unknown").join(" + ");
+  const parts = payersFor(e);
+  return parts.map(p => {
+    const name = p.external_payer || memberName(b, p.user_id, ctx.user.id) || "Unknown";
+    return parts.length > 1 ? `${name} (${p.amount.toFixed(2)} ${e.currency ?? b.trip.currency})` : name;
+  }).join(" + ");
 }
 
 function payerFields(ctx: Ctx, b: Bundle, a: Row, amount: number, e?: Row): Row {
@@ -39,8 +43,10 @@ function payerFields(ctx: Ctx, b: Bundle, a: Row, amount: number, e?: Row): Row 
     if (a.payer || a.external_payer || a.external_payer_amount !== undefined) {
       throw new ApiError(400, "invalid_payer", "Use payers on its own for multiple payments.");
     }
-    return { payers: validatePayers(a.payers.map((p: Row) => p.payer
-      ? { user_id: memberRef(ctx, b, p.payer), amount: p.amount } : p), amount) };
+    const payers = a.payers.map((p: Row) => p.payer
+      ? { user_id: memberRef(ctx, b, p.payer), payment_method: p.payment_method, amount: p.amount } : p);
+    validatePayers(payers, amount);
+    return { payers }; // Forward explicit clears to REST.
   }
   const payer = a.payer ? memberRef(ctx, b, a.payer) : undefined;
   if (a.external_payer_amount !== undefined) {
@@ -90,7 +96,7 @@ function expenseBody(ctx: Ctx, b: Bundle, a: Row, e?: Row): Row {
   const mode = a.split ?? e?.split_mode ?? "equal";
   const previous = e && !covered(e) ? participantsFor(e, b.expense_splits) : [];
   const ids = a.with ? [...new Set((a.with as string[]).map(ref => memberRef(ctx, b, ref)))]
-    : previous.length ? previous : e && covered(e) ? participantsFor(next) : b.members.map(m => String(m.user_id));
+    : previous.length ? previous : e && covered(e) ? participantsFor(next) : [...b.members, ...b.guests].map(m => String(m.user_id));
   let values = a.values as number[] | undefined;
   if (e && !values && mode !== "equal" && !a.with && mode === e.split_mode) {
     if (mode === "exact" && due !== memberAmount(e)) throw new ApiError(400, "invalid_split", "Send values with the new exact amounts.");

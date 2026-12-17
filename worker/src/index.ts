@@ -304,12 +304,14 @@ export interface SideTarget {
   members: () => Promise<Set<string>>;
 }
 
-/** The trip's owner and members, loaded on first use and shared by every record in one request. */
+/** Expense and settlement participants only. Never use for access checks. */
 function memberLoader(env: Env, tripId: string): () => Promise<Set<string>> {
   let loaded: Promise<Set<string>> | null = null;
   return () => {
-    loaded ??= env.DB.prepare("SELECT user_id FROM trip_members WHERE trip_id = ? UNION SELECT owner_id FROM trips WHERE id = ?")
-      .bind(tripId, tripId)
+    loaded ??= env.DB.prepare(`SELECT user_id FROM trip_members WHERE trip_id = ?1
+      UNION SELECT owner_id FROM trips WHERE id = ?1
+      UNION SELECT id FROM profiles WHERE guest_trip_id = ?1`)
+      .bind(tripId)
       .all<{ user_id: string }>()
       .then((rows) => new Set((rows.results ?? []).map((row) => row.user_id)));
     return loaded;
@@ -1076,6 +1078,14 @@ registerTripResource(routes, "settlements", {
   table: "settlements",
   writable: ["from_user", "to_user", "amount", "currency", "settled_at", "note"],
   required: ["from_user", "to_user", "amount"],
+  sideStatements: async (_env, target, _body, _mode, values) => {
+    for (const key of ["from_user", "to_user"]) {
+      if (values[key] !== undefined && !(await target.members()).has(String(values[key]))) {
+        throw new ApiError(400, "invalid_settlement", "Choose members or guests on this trip.");
+      }
+    }
+    return [];
+  },
   orderBy: "settled_at",
   orderDir: "desc",
   createdBy: "created_by",
@@ -1460,11 +1470,12 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
     env.DB.prepare("SELECT * FROM checklist_items WHERE trip_id = ? ORDER BY position").bind(tripId),
     tripMembers(env, tripId),
     env.DB.prepare(`SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE trip_id = ? ORDER BY created_at DESC`).bind(tripId),
+    env.DB.prepare("SELECT id AS user_id, display_name FROM profiles WHERE guest_trip_id = ? ORDER BY created_at").bind(tripId),
     ...personalStatements(env, tripId, user.id),
   ]);
   checkAccess(accessFrom(access.results[0] as { owner_id: string; role: string | null } | undefined, user.id, tripId), "read");
-  const [trips, days, places, lists, reservations, expenses, splits, settlements, checklist, members, attachments] = results;
-  const personal = personalFrom(results.slice(11));
+  const [trips, days, places, lists, reservations, expenses, splits, settlements, checklist, members, attachments, guests] = results;
+  const personal = personalFrom(results.slice(12));
   const trip = trips.results[0];
   if (!trip) throw new ApiError(404, "not_found", "That trip was not found.");
   return json({
@@ -1481,12 +1492,27 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
       is_checked: row.is_checked === 1 || row.is_checked === true,
     })),
     members: members.results ?? [],
+    guests: guests.results ?? [],
     personal,
     attachments: (attachments.results ?? []).map(row => linkedRow(row, "expense_id")),
   });
 });
 
 // --- members ---------------------------------------------------------------
+
+on("POST", "/v1/trips/:tripId/guests", async ({ env, user, params, request }) => {
+  await requireTrip(env, user.id, params.tripId, "write");
+  const body = await readJson<Record<string, unknown>>(request);
+  const name = optionalText(body.name, "name", 100)?.trim();
+  if (!name || /^(me|you)$/i.test(name)) throw new ApiError(400, "invalid_guest", "Choose a guest name other than me or you.");
+  const guest = await env.DB.prepare(
+    `INSERT INTO profiles (id, guest_trip_id, display_name)
+     SELECT ?, ?2, ?3 WHERE (SELECT count(*) FROM profiles WHERE guest_trip_id = ?2) < 100
+     ON CONFLICT DO NOTHING RETURNING id AS user_id, display_name AS name`,
+  ).bind(crypto.randomUUID(), params.tripId, name).first();
+  if (!guest) throw new ApiError(409, "invalid_guest", "That guest already exists or the trip has 100 guests.");
+  return json({ ...guest, role: "guest" }, 201);
+});
 
 on("GET", "/v1/trips/:tripId/members", async ({ env, user, params }) => {
   await requireTrip(env, user.id, params.tripId, "read");

@@ -23,9 +23,15 @@ async function personalItem(ctx: Ctx, a: Row) {
 }
 
 export const peopleHandlers: Record<string, Handler> = {
+  async guests_add(ctx, a) {
+    return ctx.write("POST", `/v1/trips/${await ctx.tripId()}/guests`, { name: a.name });
+  },
   async members_list(ctx) {
     const b = await ctx.bundle();
-    return b.members.map((m) => ({ user_id: m.user_id, name: m.display_name, email: m.email, role: m.role, you: m.user_id === ctx.user.id || undefined }));
+    return [
+      ...b.members.map((m) => ({ user_id: m.user_id, name: m.display_name, email: m.email, role: m.role, you: m.user_id === ctx.user.id || undefined })),
+      ...b.guests.map(g => ({ user_id: g.user_id, name: g.display_name, role: "guest" })),
+    ];
   },
   async invites_list(ctx) {
     return ctx.get(`/v1/trips/${await ctx.tripId()}/invites`);

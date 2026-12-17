@@ -18,7 +18,7 @@ export function sharesFor(expense: Row, splits: Row[]) {
 }
 
 export function nets(b: Bundle) {
-  const net = new Map<string, number>(b.members.map((m) => [m.user_id, 0]));
+  const net = new Map<string, number>([...b.members, ...b.guests].map((m) => [m.user_id, 0]));
   for (const e of b.expenses) {
     if (e.currency !== b.trip.currency || covered(e)) continue;
     for (const p of payersFor(e)) {

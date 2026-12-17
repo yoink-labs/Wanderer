@@ -46,6 +46,7 @@ export const tripHandlers: Record<string, Handler> = {
     const b = await ctx.bundle();
     return {
       ...b.trip,
+      guests: b.guests,
       share_url: b.trip.share_token ? `${shareBase(ctx.env)}/s/${b.trip.share_token}` : null,
       role: b.members.find((m) => m.user_id === ctx.user.id)?.role ?? (b.trip.owner_id === ctx.user.id ? "owner" : null),
       days: b.days.map((d) => ({ day: dayNo(d), id: d.id, date: d.date, title: d.title, stops: b.places.filter((p) => p.day_id === d.id).length })),
@@ -60,6 +61,7 @@ export const tripHandlers: Record<string, Handler> = {
     return {
       trip: defined({ id: b.trip.id, ledgerly_id: b.trip.ledgerly_id ?? undefined, travelers: b.trip.travelers, title: b.trip.title, destination: b.trip.destination, start_date: b.trip.start_date, end_date: b.trip.end_date, timezone: tz(b), currency: b.trip.currency, budget: b.trip.budget ?? undefined, notes: b.trip.notes || undefined }),
       you: { user_id: ctx.user.id, role: b.members.find((m) => m.user_id === ctx.user.id)?.role ?? "owner" },
+      guests: b.guests,
       members: b.members.map((m) => ({ user_id: m.user_id, name: m.display_name ?? m.email, email: m.email, role: m.role })),
       days: b.days.map((d) => defined({
         day: dayNo(d), id: d.id, date: d.date, title: d.title ?? undefined, notes: d.notes || undefined,

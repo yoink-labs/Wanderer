@@ -691,3 +691,54 @@ it("keeps one fare on both legs and one receipt on multiple expenses, even after
   expect((await run(wnd, "reservations_show", { trip, reservation: back.id })).expense_ids).toEqual([fare.id]);
   expect((await run(wnd, "budget_show", { trip })).trip_total).toBe(606.6);
 });
+
+it("keeps payment methods with each contribution and shows the split without double counting", async () => {
+  const wnd = await login("paycheck");
+  const { id: trip, currency } = await createTrip("paycheck");
+  const payers = [
+    { payer: "me", amount: 56.6, payment_method: "Paycheck deduction" },
+    { external_payer: "Work", amount: 250, payment_method: "Corporate card" },
+  ];
+  const args = { trip, title: "Fare", amount: 306.6, payers };
+  const { id: expense } = await run(wnd, "expenses_add", args);
+  expect(await run(wnd, "expenses_list", { trip })).toMatchObject([{
+    payer: `you (56.60 ${currency}) + Work (250.00 ${currency})`,
+    payers: [{ payment_method: "Paycheck deduction" }, payers[1]],
+  }]);
+  expect(await run(wnd, "spend_summary", { trip, by: "payer" })).toMatchObject({
+    total: 306.6, groups: [{ key: "Work", amount: 250 }, { key: "you", amount: 56.6 }],
+  });
+  await run(wnd, "expenses_update", { trip, expense, external_payer_amount: 200 });
+  expect((await run(wnd, "expenses_show", { trip, expense })).payers).toMatchObject([
+    { amount: 106.6, payment_method: "Paycheck deduction" }, { amount: 200, payment_method: "Corporate card" },
+  ]);
+  const edited = await run(wnd, "expenses_update", { trip, expense, payers: [
+    { external_payer: "Work", amount: 250 }, { payer: "me", amount: 56.6, payment_method: "" },
+  ] });
+  expect(edited.payers[0].payment_method).toBe("Corporate card");
+  expect(edited.payers[1].payment_method).toBeUndefined();
+  expect((await tool(wnd, "expenses_add", {
+    ...args, payers: [{ ...payers[0], payment_method: "4111 1111 1111 1111" }, payers[1]],
+  })).status).toBe(400);
+});
+
+it("tracks guest debt and settlements without creating accounts or sharing guests across trips", async () => {
+  const wnd = await login("family");
+  const { id: trip, owner_id } = await createTrip("family");
+  await run(wnd, "trips_update", { trip, travelers: ["Mom", "Dad"] });
+  const guest = await run(wnd, "guests_add", { trip, name: "Mom" });
+  expect(await run(wnd, "members_list", { trip })).toContainEqual(guest);
+  expect((await tool(wnd, "guests_add", { trip, name: " mom " })).status).toBe(409);
+  expect(await env.DB.prepare("SELECT 1 FROM trip_members WHERE user_id = ?").bind(guest.user_id).first()).toBeNull();
+  const fare = await run(wnd, "expenses_add", { trip, title: "Taxi", amount: 40, payer: "Mom" });
+  expect(fare.shares).toHaveLength(2);
+  expect((await run(wnd, "balances", { trip })).payments).toMatchObject([{ from_name: "you", to_name: "Mom", amount: 20 }]);
+  await run(wnd, "settle_up", { trip, from: "me", to: guest.user_id, amount: 20 });
+  expect((await run(wnd, "balances", { trip })).payments).toEqual([]);
+  const other = await createTrip("family");
+  expect((await call("POST", `/v1/trips/${other.id}/settlements`, {
+    token: wnd, body: { from_user: owner_id, to_user: guest.user_id, amount: 10, settled_at: "2026-11-12" },
+  })).status).toBe(400);
+  await env.DB.prepare("DELETE FROM trips WHERE id = ?").bind(trip).run();
+  expect(await env.DB.prepare("SELECT 1 FROM profiles WHERE id = ?").bind(guest.user_id).first()).toBeNull();
+});

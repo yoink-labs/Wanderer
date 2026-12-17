@@ -15,7 +15,7 @@ const place = ref('Stop (place)');
 const reservation = ref('Booking (reservation)');
 const expense = ref('Expense');
 const expense_ids = { ...strings('Expense references. On update, replace this record’s expense links. Use [] to unlink all.', expense, 100), minItems: 0 };
-const member = ref('Trip member', ' Also "me", a display name or an email.');
+const member = ref('Trip member or expense guest', ' Also "me", a display name or an email.');
 const list = ref('List');
 const fileRef = ref('File (attachment)', ' Matches the file name.');
 const time = (description, zone = 'trip timezone') => text(description + ' "2026-12-20T14:30" uses the ' + zone + '. An ISO time with Z or an offset is used as is.', 40);
@@ -115,8 +115,8 @@ const expenseFields = {
   external_payer_amount: number('Part paid by external_payer. The member in payer (default me) pays the rest.', { exclusiveMinimum: 0 }),
   payers: {
     type: 'array', minItems: 1, maxItems: 50,
-    description: 'Replace payments with exact contributions totaling amount. Each entry has amount and either payer (member) or external_payer (name). Only the member-funded amount is shared using split, with and values.',
-    items: { type: 'object', properties: { payer: member, external_payer: text('Outside payer.', 100), amount },
+    description: 'Replace payments with exact contributions totaling amount. Each entry has amount and either payer (member or guest) or external_payer (name), plus optional payment_method. Only the member-funded amount is shared using split, with and values.',
+    items: { type: 'object', properties: { payer: member, external_payer: text('Outside payer.', 100), payment_method: clearable('How this contribution was paid, e.g. paycheck deduction or Visa 1234. Never enter a full card number.', 100), amount },
       required: ['amount'], oneOf: [{ required: ['payer'] }, { required: ['external_payer'] }], additionalProperties: false },
   },
   card_label: clearable('Card nickname or last four only. Shared with trip members.', 100),
@@ -131,7 +131,7 @@ const expenseFields = {
   credit_issued: number('Credit issued for later use. Does not change cash paid.', { minimum: 0 }),
   date: text('When: YYYY-MM-DD or a time (trip timezone).', 40),
   split: enumeration('Defaults to equal. With as_paid, each payer covers their own payment and nobody owes a balance.', [...SPLIT_MODES, 'as_paid']),
-  with: strings('Who shares it (member references). Defaults to every member.', member),
+  with: strings('Who shares it (member references). Defaults to every member and expense guest.', member),
   values: { type: 'array', description: 'One number per `with` member: amounts for exact, percentages for percent, weights for shares.', items: { type: 'number', minimum: 0 }, minItems: 1, maxItems: 50 },
   notes: clearable('Notes.'),
   place,
@@ -168,13 +168,13 @@ export const tools = [
   op('trips_create', 'Create a trip. Days are created from the start and end dates.', {
     title: text('Trip title.', 200), destination: text('Destination.', 200), start: date('First day.'), end: date('Last day.'),
     ledgerly_id: clearable('Ledgerly trip ID.', 120),
-    travelers: { type: 'array', description: 'Replace the list of non-account traveler names. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
+    travelers: { type: 'array', description: 'Replace the list of non-account traveler names. Use guests_add separately for balances. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
     currency, timezone: text('IANA timezone, e.g. Europe/Lisbon. Defaults to UTC.', 64), notes: text('Trip notes.', 20000), budget: number('Spending target in the trip currency.', { minimum: 0 }),
   }, ['title']),
   op('trips_update', 'Change a trip\'s title, destination, dates (days follow), currency, timezone, notes, budget or cover photo.', {
     trip, cover: coverInput, title: text('Trip title.', 200), destination: clearable('Destination.', 200), start: date('First day.'), end: date('Last day.'),
     ledgerly_id: clearable('Ledgerly trip ID.', 120),
-    travelers: { type: 'array', description: 'Replace the list of non-account traveler names. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
+    travelers: { type: 'array', description: 'Replace the list of non-account traveler names. Use guests_add separately for balances. No invitations or account access.', items: text('Traveler name.', 100), maxItems: 100 },
     currency, timezone: text('IANA timezone.', 64), notes: clearable('Trip notes.', 20000), budget: number('Spending target, 0 to clear.', { minimum: 0 }),
   }, ['trip'], { openWorld: true }),
   op('trips_delete', 'Delete a trip and everything in it (owner only). Returns a preview first.', { trip }, ['trip'], D),
@@ -296,7 +296,8 @@ export const tools = [
   }, ['trip', 'text']),
 
   // People
-  op('members_list', 'List trip members with role and email.', { trip }, ['trip'], R),
+  op('guests_add', 'Add a guest by name for expense splits and settlements. No account, invitation or trip access. Separate from travelers.', { trip, name: text('Guest name.', 100) }, ['trip', 'name']),
+  op('members_list', 'List trip members and expense guests with their roles.', { trip }, ['trip'], R),
   op('invites_list', 'List invitations sent for the trip.', { trip }, ['trip'], R),
   op('invites_create', 'Invite someone by email (editor or viewer). Sends an email when email is configured; returns the link either way.', {
     trip, email: text('Email.', 254), role: enumeration('Defaults to editor.', ['editor', 'viewer']),
