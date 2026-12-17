@@ -2,7 +2,7 @@
 import { normalizeTags } from "../../placeSuggestions";
 import { ApiError } from "../../http";
 import { toLocal } from "../../time";
-import { placeLookup, search } from "../placeLookup";
+import { lookupPlaces, search } from "../placeLookup";
 import { pick } from "../resolve";
 import {
   allPlaces,
@@ -97,7 +97,7 @@ export const placeHandlers: Record<string, Handler> = {
   async places_add(ctx, a) {
     const b = await ctx.bundle();
     const body = placeBody(b, a);
-    const unresolved = a.lookup && !await placeLookup(ctx, b)(body);
+    const unresolved = a.lookup && (await lookupPlaces(ctx, b, [{ body }])).length > 0;
     const siblings = allPlaces(b).filter((p) => (p.day_id ?? null) === (body.day_id ?? null));
     body.position = siblings.reduce((max, p) => Math.max(max, Number(p.position ?? 0)), -1) + 1;
     const row = await ctx.write("POST", `${ctx.base(b)}/${a.private ? "personal/places" : "places"}`, body);
@@ -107,17 +107,15 @@ export const placeHandlers: Record<string, Handler> = {
     const b = await ctx.bundle();
     const p = editablePlace(b, a.place);
     const body = placeBody(b, a, p);
-    const unresolved = a.lookup && !await placeLookup(ctx, b)(body, p);
+    const unresolved = a.lookup && (await lookupPlaces(ctx, b, [{ body, existing: p }])).length > 0;
     // A lookup-only miss or a complete place has no fields to PATCH.
     const row = a.lookup && !Object.keys(body).length ? placeView(b, p) : await ctx.write("PATCH", placePath(ctx, b, p), body);
     return { ...row, lookup_unresolved: unresolved || undefined, lookup_skipped: ctx.dry && a.lookup || undefined };
   },
   async suggestions_add(ctx, a) {
     const b = await ctx.bundle();
-    const fill = a.lookup && placeLookup(ctx, b);
     const names = new Set([...b.places, ...b.suggestions].map(p => p.name.trim().toLowerCase()));
     const skipped: string[] = [];
-    const unresolved: string[] = [];
     const rows: Row[] = [];
     const start = b.suggestions.reduce((max, p) => Math.max(max, p.position), -1) + 1;
     for (const item of a.suggestions) {
@@ -126,9 +124,9 @@ export const placeHandlers: Record<string, Handler> = {
       if (names.has(name.toLowerCase())) { skipped.push(name); continue; }
       names.add(name.toLowerCase());
       const body = placeBody(b, { list: a.list, ...item, name, status: "suggested" });
-      if (fill && !await fill(body)) unresolved.push(name);
       rows.push({ ...body, position: start + rows.length });
     }
+    const unresolved = a.lookup ? await lookupPlaces(ctx, b, rows.map(body => ({ body }))) : [];
     const added = rows.length ? await ctx.write("POST", `${ctx.base(b)}/places`, rows) : [];
     return defined({
       added: rows.length, skipped, unresolved, suggestions: ctx.dry ? rows : added,
