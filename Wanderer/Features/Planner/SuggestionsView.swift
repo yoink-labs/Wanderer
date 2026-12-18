@@ -32,7 +32,8 @@ struct SuggestionsView: View {
         return rows.sorted {
             if ($0.score ?? 0) != ($1.score ?? 0) { return ($0.score ?? 0) > ($1.score ?? 0) }
             if ($0.upvotes ?? 0) != ($1.upvotes ?? 0) { return ($0.upvotes ?? 0) > ($1.upvotes ?? 0) }
-            return $0.position < $1.position
+            if $0.position != $1.position { return $0.position < $1.position }
+            return $0.id.uuidString < $1.id.uuidString
         }
     }
 
@@ -78,15 +79,17 @@ struct SuggestionsView: View {
                         if !details.isEmpty {
                             Text(details.joined(separator: " · ")).font(.footnote).foregroundStyle(WandererTheme.muted)
                         }
-                        HStack {
-                            voteButton(place, 1)
-                            voteButton(place, -1)
-                            Text("Score \(place.score ?? 0)").font(.footnote)
-                            Spacer()
-                            Button("\(place.commentCount ?? 0)", systemImage: "bubble.left") {
-                                discussion = place
-                            }.accessibilityLabel("Comments, \(place.commentCount ?? 0)")
-                        }.buttonStyle(.bordered)
+                        if place.upvotes != nil && store.canInteract {
+                            HStack {
+                                voteButton(place, 1)
+                                voteButton(place, -1)
+                                Text("Score \(place.score ?? 0)").font(.footnote)
+                                Spacer()
+                                Button("\(place.commentCount ?? 0)", systemImage: "bubble.left") {
+                                    discussion = place
+                                }.accessibilityLabel("Comments, \(place.commentCount ?? 0)")
+                            }.buttonStyle(.bordered)
+                        }
                         if store.canEditSuggestions { actions(place) }
                     }
                 }
@@ -254,10 +257,10 @@ private struct SuggestionComments: View {
                             rows.append(row)
                             draft = ""
                         }
-                    }.disabled(!(1...2000).contains(text.utf16.count))
+                    }.disabled(!(1...2000).contains(text.unicodeScalars.count))
                 }
             }
-            .disabled(busy)
+            .disabled(busy || !store.canInteract)
             .navigationTitle("Comments")
             .toolbar { Button("Done") { dismiss() } }
             .onAppear { perform { rows = try await store.comments(for: place) } }

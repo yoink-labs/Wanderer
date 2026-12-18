@@ -787,14 +787,19 @@ it("previews, deduplicates and plans suggestions via the tool catalog", async ()
   expect(await discussion()).toEqual([]);
   const comment = await mcp("suggestions_comment_add", commentArgs);
   const deletion = { ...ref, comment: comment.id.slice(0, 8) };
-  await mcp("suggestions_comment_delete", { ...deletion, dry_run: true });
+  const deletePreview = await mcp("suggestions_comment_delete", deletion);
+  expect(deletePreview).toMatchObject({ preview: true, before: comment });
+  const confirm = { ...deletion, yes: true, revision: deletePreview.revision };
+  expect(await mcp("suggestions_comment_delete", { ...confirm, dry_run: true }))
+    .toMatchObject({ dry_run: true, requests: [], result: { preview: true } });
+  expect((await tool(wnd, "suggestions_comment_delete", { ...confirm, revision: "0".repeat(32) })).status).toBe(409);
   expect(await discussion()).toEqual([comment]);
   expect(await run(wnd, "places_list", { trip, status: "suggested" }))
     .toMatchObject([{ my_vote: 0, upvotes: 0, downvotes: 0, score: 0, comment_count: 1 }]);
   for (const [vote, value] of Object.entries({ up: 1, down: -1, clear: 0 })) {
     expect(await mcp("suggestions_vote", { ...ref, vote })).toMatchObject({ my_vote: value, score: value });
   }
-  expect(await mcp("suggestions_comment_delete", deletion)).toEqual({ deleted: true });
+  expect(await mcp("suggestions_comment_delete", confirm)).toMatchObject({ applied: true });
   expect(await discussion()).toEqual([]);
   expect(await run(wnd, "places_list", { trip })).toEqual([]);
   expect(await run(wnd, "lists_list", { trip })).toMatchObject([{ stops: 0, suggestions: 1 }]);

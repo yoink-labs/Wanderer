@@ -419,6 +419,41 @@ describe("trip suggestions", () => {
     expect(await get(path + "/comments")).toEqual([comments[0]]);
   });
 
+  it("removes votes on revocation, retains comments until place deletion and starts fresh on recreation", async () => {
+    const { id } = await createTrip("discussion_owner");
+    const owner = token("discussion_owner");
+    const viewer = token("discussion_viewer");
+    const userId = await seedProfile("discussion_viewer");
+    await addMember(id, userId, "viewer");
+    const base = `/v1/trips/${id}`;
+    const create = async () => json(await call("POST", base + "/places", {
+      token: owner, body: { name: "Garden", status: "suggested" },
+    }));
+    const place = await create();
+    const path = base + "/places/" + place.id;
+    const vote = (token: string) => call("PUT", path + "/vote", { token, body: { value: 1 } });
+    const post = (body: string) => call("POST", path + "/comments", { token: viewer, body: { body } });
+    expect((await vote(owner)).status).toBe(200);
+    expect(await json(await vote(viewer))).toMatchObject({ score: 2 });
+    const text = "🌿".repeat(2000);
+    expect((await post(text + "x")).status).toBe(400);
+    expect((await post(" " + text + " ")).status).toBe(201);
+    expect((await call("DELETE", base + "/members/" + userId, { token: owner })).status).toBe(200);
+    expect((await vote(viewer)).status).toBe(404);
+    expect((await post("Again")).status).toBe(404);
+    const bundle = await json(await call("GET", base + "/bundle", { token: owner }));
+    expect(bundle.suggestions).toMatchObject([{ upvotes: 1, score: 1, my_vote: 1, comment_count: 1 }]);
+    expect(await json(await call("GET", path + "/comments", { token: owner })))
+      .toMatchObject([{ user_id: userId, body: text }]);
+
+    expect((await call("DELETE", path, { token: owner })).status).toBe(200);
+    for (const table of ["place_votes", "place_comments"]) {
+      expect(await env.DB.prepare(`SELECT 1 FROM ${table} WHERE trip_id = ? AND place_id = ?`)
+        .bind(id, place.id).first()).toBeNull();
+    }
+    expect(await create()).toMatchObject({ score: 0, my_vote: 0, upvotes: 0, downvotes: 0, comment_count: 0 });
+  });
+
   it("keeps recommendations separate through filtering, dismissal, restoration and promotion", async () => {
     const owner = token("suggestion_owner");
     const { id } = await createTrip("suggestion_owner");

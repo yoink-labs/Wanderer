@@ -199,7 +199,7 @@ actor LocalTripStore {
             return (200, comments.filter { $0["place_id"] as? String == id })
         case ("POST", "comments", 6):
             guard let text = (body["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  (1...2000).contains(text.utf16.count) else { return invalid }
+                  (1...2000).contains(text.unicodeScalars.count) else { return invalid }
             let now = Self.now()
             result = ["id": UUID().uuidString.lowercased(), "trip_id": trip, "place_id": id,
                       "user_id": Self.localUserID, "author_name": "You", "body": text,
@@ -446,7 +446,8 @@ actor LocalTripStore {
     private func defaults(for collection: String) -> Row {
         switch collection {
         case "places":
-            return ["status": "planned", "tags": [String](), "day_id": NSNull(), "list_id": NSNull(), "category": "sight", "position": 0, "visited_at": NSNull()]
+            return ["upvotes": 0, "downvotes": 0, "score": 0, "my_vote": 0, "comment_count": 0,
+                    "status": "planned", "tags": [String](), "day_id": NSNull(), "list_id": NSNull(), "category": "sight", "position": 0, "visited_at": NSNull()]
         case "lists", "checklist":
             return ["position": 0, "is_checked": false]
         case "reservations":

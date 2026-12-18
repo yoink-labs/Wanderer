@@ -35,6 +35,8 @@ final class LocalTripServerTests: XCTestCase {
         XCTAssertTrue(planned.isEmpty)
         let all = try await api.allPlaces(tripID: tripID)
         XCTAssertEqual(all.first?.tags, ["tea"])
+        XCTAssertEqual(place.upvotes, 0)
+        XCTAssertEqual(all.first?.upvotes, 0)
         let vote = try await api.votePlace(tripID: tripID, placeID: place.id, value: -1)
         XCTAssertEqual(vote.score, -1)
         let comment = try await api.addPlaceComment(tripID: tripID, placeID: place.id, body: " Early ")

@@ -202,7 +202,8 @@ function Discussion({ store, place }: { store: TripStore; place: Place }) {
     }
   }
 
-  return <fieldset className="discussion" disabled={!store.canInteract || busy}>
+  const tooLong = [...draft.trim()].length > 2000;
+  return <fieldset className="discussion" disabled={!store.canInteract || busy || (!store.isGuest && place.upvotes == null)}>
     <div className="suggestion-row">
       {([1, -1] as const).map(value => {
         const active = place.my_vote === value;
@@ -239,9 +240,10 @@ function Discussion({ store, place }: { store: TripStore; place: Place }) {
         });
       }}>
         <label className="field">Add a comment
-          <textarea rows={2} maxLength={2000} value={draft} onChange={e => setDraft(e.target.value)} />
+          <textarea rows={2} aria-invalid={tooLong} value={draft} onChange={e => setDraft(e.target.value)} />
         </label>
-        <button className="button button--primary button--small" disabled={!draft.trim()}>Post comment</button>
+        {tooLong && <small role="alert">Keep your comment to 2000 characters or fewer.</small>}
+        <button className="button button--primary button--small" disabled={tooLong || !draft.trim()}>Post comment</button>
       </form>
     </>}
   </fieldset>;

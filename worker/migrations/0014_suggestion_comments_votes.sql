@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS place_votes (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (place_id, user_id)
 );
+CREATE INDEX IF NOT EXISTS place_votes_user_idx ON place_votes (user_id);
 CREATE INDEX IF NOT EXISTS place_votes_trip_idx ON place_votes (trip_id, place_id);
 
 CREATE TABLE IF NOT EXISTS place_comments (
@@ -18,4 +19,5 @@ CREATE TABLE IF NOT EXISTS place_comments (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+CREATE INDEX IF NOT EXISTS place_comments_user_idx ON place_comments (user_id);
 CREATE INDEX IF NOT EXISTS place_comments_trip_idx ON place_comments (trip_id, place_id, created_at);

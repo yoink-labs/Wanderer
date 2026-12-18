@@ -154,8 +154,13 @@ export const placeHandlers: Record<string, Handler> = {
   },
   async suggestions_comment_delete(ctx, a) {
     const path = await suggestionPath(ctx, a.place) + "/comments";
-    const comment = pick(await ctx.get<Row[]>(path), a.comment, { what: "comment", names: () => [] });
-    return ctx.write("DELETE", path + "/" + comment.id);
+    const comment = pick(await ctx.get<Row[]>(path), a.comment, {
+      what: "comment",
+      names: () => [],
+      label: row => (row.author_name || "Traveler") + ": " + [...String(row.body)].slice(0, 40).join(""),
+    });
+    return destructive(ctx, "Delete this suggestion comment", comment,
+      () => ctx.write("DELETE", path + "/" + comment.id));
   },
   async suggestions_promote(ctx, a) {
     const b = await ctx.bundle();

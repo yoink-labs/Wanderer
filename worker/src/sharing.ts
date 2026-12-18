@@ -53,6 +53,7 @@ export async function revokeMembership(env: Env, tripId: string, id: string, cha
          AND lower(email) = (SELECT lower(i.email) FROM identities i
            JOIN trip_members m ON m.user_id = i.profile_id WHERE m.trip_id = ?1 AND m.user_id = ?2)`,
     ).bind(tripId, id),
+    env.DB.prepare("DELETE FROM place_votes WHERE trip_id = ? AND user_id = ?").bind(tripId, id),
     env.DB.prepare("DELETE FROM trip_members WHERE trip_id = ? AND user_id = ?").bind(tripId, id),
   ]).catch(checkAttributionError);
   if (!results.at(-1)!.meta.changes) throw new ApiError(404, "member_not_found", "This person is no longer on the trip.");

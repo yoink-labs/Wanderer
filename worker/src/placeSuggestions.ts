@@ -142,6 +142,11 @@ export const placeSpec: ResourceSpec = {
 export function registerSuggestionDiscussion(on: typeof register, requireTrip: typeof checkTrip) {
   const suggestionPath = "/v1/trips/:tripId/places/:placeId";
   const suggestionWhere = "trip_id = ? AND id = ? AND status IN ('suggested','maybe','dismissed')";
+  // A member may be removed between the access check and the D1 write.
+  const memberSuggestion = `${suggestionWhere} AND EXISTS (
+    SELECT 1 FROM trips t LEFT JOIN trip_members m ON m.trip_id = t.id AND m.user_id = ?
+    WHERE t.id = places.trip_id AND (t.owner_id = ? OR m.user_id IS NOT NULL)
+  )`;
   const suggestionMissing = () => new ApiError(404, "not_found", "Suggestion not found.");
 
   async function suggestionAccess({ env, user, params }: Context) {
@@ -164,13 +169,13 @@ export function registerSuggestionDiscussion(on: typeof register, requireTrip: t
       ? env.DB.prepare(`DELETE FROM place_votes WHERE trip_id = ? AND place_id = ? AND user_id = ?
           AND EXISTS (SELECT 1 FROM places WHERE ${suggestionWhere})`).bind(...keys, user.id, ...keys)
       : env.DB.prepare(`INSERT INTO place_votes (trip_id, place_id, user_id, value)
-          SELECT trip_id, id, ?, ? FROM places WHERE ${suggestionWhere}
+          SELECT trip_id, id, ?, ? FROM places WHERE ${memberSuggestion}
           ON CONFLICT(place_id, user_id) DO UPDATE SET value = excluded.value,
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE trip_id = excluded.trip_id`)
-        .bind(user.id, value, ...keys);
+        .bind(user.id, value, ...keys, user.id, user.id);
     const [, summary] = await env.DB.batch<{ upvotes: number; downvotes: number }>([
-      write, env.DB.prepare(`SELECT id AS place_id, ${voteColumns} FROM places WHERE ${suggestionWhere}`)
-        .bind(user.id, ...keys),
+      write, env.DB.prepare(`SELECT id AS place_id, ${voteColumns} FROM places WHERE ${memberSuggestion}`)
+        .bind(user.id, ...keys, user.id, user.id),
     ]);
     const row = summary.results[0];
     if (!row) throw suggestionMissing();
@@ -191,11 +196,12 @@ export function registerSuggestionDiscussion(on: typeof register, requireTrip: t
     const { keys } = await suggestionAccess(ctx);
     const raw = (await readJson<{ body?: unknown }>(ctx.request))?.body;
     const body = typeof raw === "string" ? raw.trim() : "";
-    if (!body || body.length > 2000) throw new ApiError(400, "invalid_comment", "Enter 1 to 2000 characters.");
+    if (!body || [...body].length > 2000) throw new ApiError(400, "invalid_comment", "Enter 1 to 2000 characters.");
     const id = crypto.randomUUID();
     const [, rows] = await ctx.env.DB.batch([
       ctx.env.DB.prepare(`INSERT INTO place_comments (id, trip_id, place_id, user_id, body)
-        SELECT ?, trip_id, id, ?, ? FROM places WHERE ${suggestionWhere}`).bind(id, ctx.user.id, body, ...keys),
+        SELECT ?, trip_id, id, ?, ? FROM places WHERE ${memberSuggestion}`)
+        .bind(id, ctx.user.id, body, ...keys, ctx.user.id, ctx.user.id),
       ctx.env.DB.prepare(commentQuery + " AND c.id = ?").bind(...keys, id),
     ]);
     if (!rows.results[0]) throw suggestionMissing();

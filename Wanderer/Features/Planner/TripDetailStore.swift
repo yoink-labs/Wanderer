@@ -1,6 +1,7 @@
 import Combine
 import CoreLocation
 import Foundation
+import Network
 
 /// What the trip's server can do beyond the original API. Installed builds
 /// can meet an older server, so newer features stay hidden until the server
@@ -50,6 +51,8 @@ final class TripDetailStore: ObservableObject {
 
     /// Set only by tests, to run the store against an isolated local server.
     private let apiOverride: WandererAPI?
+    private var pathMonitor: NWPathMonitor?
+    @Published private var connected = false
     private var attachmentsChange: AnyCancellable?
     /// Remembered for the app session so a server without the feed is not
     /// asked again on every refresh.
@@ -66,11 +69,21 @@ final class TripDetailStore: ObservableObject {
             linkedFiles: onDevice,
             updatesFeed: !onDevice && !Self.updatesFeedMissing
         )
+        if !onDevice {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                Task { @MainActor in self?.connected = path.status == .satisfied }
+            }
+            monitor.start(queue: .main)
+            pathMonitor = monitor
+        }
         // Expense and booking rows show file counts: re-render with the files.
         attachmentsChange = attachments.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }
+
+    deinit { pathMonitor?.cancel() }
 
     // MARK: - Undo / redo
 
@@ -978,6 +991,11 @@ final class TripDetailStore: ObservableObject {
         if let i = suggestions.firstIndex(where: { $0.id == place.id }) {
             suggestions[i].commentCount = max(0, (suggestions[i].commentCount ?? 0) + delta)
         }
+    }
+
+    var canInteract: Bool {
+        if LocalTrips.isActive || apiOverride?.session is LocalTripServer { return true }
+        return connected && cloud != nil && members.contains { $0.userId == currentUserId }
     }
 
     var canEditSuggestions: Bool {

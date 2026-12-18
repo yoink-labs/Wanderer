@@ -960,7 +960,7 @@ export function useTripStore(tripId: string): TripStore {
     async addComment(id, input) {
       checkInteraction();
       const body = input.trim();
-      if (!body || body.length > 2000) throw new Error("Enter 1 to 2000 characters.");
+      if (!body || [...body].length > 2000) throw new Error("Enter 1 to 2000 characters.");
       if (isGuest) {
         const row = guestComment(tripId, id, body);
         guestMutate(local => saveGuestComment(local, row));

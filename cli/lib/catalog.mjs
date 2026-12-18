@@ -224,7 +224,7 @@ export const tools = [
   }, ['trip', 'place', 'body']),
   op('suggestions_comment_delete', 'Delete your comment, or any comment as trip owner.', {
     trip, place, comment: text('Comment id or unique prefix (6+ characters).'),
-  }, ['trip', 'place', 'comment']),
+  }, ['trip', 'place', 'comment'], D),
   op('suggestions_promote', 'Add a suggestion to a day or omit day to save to Ideas.', {
     trip, place, day, time: placeFields.time,
   }, ['trip', 'place']),
