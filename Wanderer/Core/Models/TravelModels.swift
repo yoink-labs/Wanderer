@@ -87,6 +87,19 @@ enum PlaceCategory: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct PlaceCommentRecord: Codable, Identifiable, Hashable {
+    let id, tripId, placeId, userId: UUID
+    let authorName, authorEmail, authorAvatarUrl: String?
+    let body, createdAt, updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, body
+        case tripId = "trip_id", placeId = "place_id", userId = "user_id"
+        case authorName = "author_name", authorEmail = "author_email", authorAvatarUrl = "author_avatar_url"
+        case createdAt = "created_at", updatedAt = "updated_at"
+    }
+}
+
 struct PlaceRecord: Codable, Identifiable, Hashable {
     let id: UUID
     let tripId: UUID
@@ -113,9 +126,11 @@ struct PlaceRecord: Codable, Identifiable, Hashable {
     var tags: [String]?
     var source: String?
     var recommendedBy: String?
+    var upvotes, downvotes, score, myVote, commentCount: Int?
 
     enum CodingKeys: String, CodingKey {
-        case status, tags, source
+        case status, tags, source, upvotes, downvotes, score
+        case myVote = "my_vote", commentCount = "comment_count"
         case recommendedBy = "recommended_by"
         case id
         case tripId = "trip_id"

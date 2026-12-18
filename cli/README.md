@@ -376,10 +376,21 @@ Retry an existing suggestion or stop with `wanderer places update --trip Lisbon
 wanderer suggestions add --trip Lisbon --suggestions '[{"name":"Garden cafe","category":"food","tags":["coffee","chess"]}]' --dry_run
 wanderer places list --trip Lisbon --status suggested --tags coffee --tags chess --tags_mode all
 wanderer tags list --trip Lisbon --status suggested
+wanderer suggestions vote --trip Lisbon --place "Garden cafe" --vote up
+wanderer suggestions comment add --trip Lisbon --place "Garden cafe" --body "Open late"
+wanderer suggestions comments list --trip Lisbon --place "Garden cafe"
+wanderer suggestions comment delete --trip Lisbon --place "Garden cafe" --comment abc123 --dry_run
 wanderer suggestions promote --trip Lisbon --place "Garden cafe" --day 2 --time 10:00
 ```
 
 Remove `--dry_run` to save. Omit the day and time to save to Ideas.
+All members including viewers can vote (`up`, `down`, `clear`) and comment on suggestions.
+Writes require a write token and support `--dry_run`. Only the author or trip owner
+can delete a comment by id or unique prefix. Preview the deletion first, then
+repeat with `--yes` instead of `--dry_run` to confirm. MCP callers send `yes: true`
+and the preview's `revision`. List suggestions to see vote totals,
+score, your vote and the comment count.
+
 Use `places update --status maybe`, `suggestions dismiss` or
 `suggestions dismiss --restore` with a trip and place. The default places
 list and exports include only planned stops and Ideas.

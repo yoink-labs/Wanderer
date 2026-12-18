@@ -95,6 +95,15 @@ describe("device login and tokens", () => {
     expect((await call("GET", `/v1/trips/${trip.id}`, { token: read })).status).toBe(200);
     expect((await call("PATCH", `/v1/trips/${trip.id}`, { token: read, body: { title: "x" } })).status).toBe(403);
     expect((await tool(read, "trips_show", { trip: trip.id })).status).toBe(200);
+    const place = await json(await call("POST", `/v1/trips/${trip.id}/places`, {
+      token: token("scoped_owner"), body: { name: "Park", status: "maybe" },
+    }));
+    const ref = { trip: trip.id, place: place.id };
+    expect(await run(read, "suggestions_comments_list", ref)).toEqual([]);
+    expect((await tool(read, "suggestions_vote", { ...ref, vote: "up" })).status).toBe(403);
+    expect((await call("POST", `/v1/trips/${trip.id}/places/${place.id}/comments`, {
+      token: read, body: { body: "No" },
+    })).status).toBe(403);
     const write = await tool(read, "checklist_add", { trip: trip.id, titles: ["Passport"] });
     expect(write.status).toBe(403);
     expect((await json(write)).error.code).toBe("read_only_token");
@@ -117,9 +126,9 @@ describe("tools", () => {
       const args: Record<string, unknown> = { trip: trip.id };
       for (const key of t.inputSchema.required) {
         if (key === "trip") continue;
-        const spec = (t.inputSchema.properties as Record<string, { type: string; pattern?: string }>)[key];
+        const spec = (t.inputSchema.properties as Record<string, { type: string; pattern?: string; enum?: string[] }>)[key];
         args[key] = spec.type === "number" ? 1 : spec.type === "array" ? (key === "suggestions" ? [{ name: "x" }] : key === "items" ? [{ title: "x" }] : key === "files" ? [{ attachment_id: "x" }] : ["x"])
-          : spec.type === "object" ? (key === "file" ? { attachment_id: "x" } : { notes: "x" }) : key === "date" ? "2026-11-12" : key === "number" ? "BA123" : key === "email" ? "a@example.test" : "x";
+          : spec.type === "object" ? (key === "file" ? { attachment_id: "x" } : { notes: "x" }) : key === "date" ? "2026-11-12" : key === "number" ? "BA123" : key === "email" ? "a@example.test" : spec.enum?.[0] ?? "x";
       }
       const response = await tool(outsider, t.name, args);
       expect([403, 404], `${t.name} -> ${response.status}`).toContain(response.status);
@@ -761,6 +770,37 @@ it("previews, deduplicates and plans suggestions via the tool catalog", async ()
   expect(preview.result.lookup_skipped).toBeTruthy();
   expect(await run(wnd, "places_list", { trip, status: "all" })).toEqual([]);
   expect(await run(wnd, "suggestions_add", batch)).toMatchObject({ added: 1, skipped: ["COURTYARD"] });
+  async function mcp(name: string, args: object) {
+    const reply = await json(await call("POST", "/mcp", {
+      token: wnd, headers: { accept: "application/json, text/event-stream" },
+      body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+    }));
+    expect(reply.result.isError).not.toBe(true);
+    return JSON.parse(reply.result.content[0].text);
+  }
+  const ref = { trip, place };
+  const discussion = () => mcp("suggestions_comments_list", ref);
+  const commentArgs = { ...ref, body: "Open late" };
+  expect(await mcp("suggestions_vote", { ...ref, vote: "down", dry_run: true }))
+    .toMatchObject({ requests: [{ method: "PUT", body: { value: -1 } }] });
+  await mcp("suggestions_comment_add", { ...commentArgs, dry_run: true });
+  expect(await discussion()).toEqual([]);
+  const comment = await mcp("suggestions_comment_add", commentArgs);
+  const deletion = { ...ref, comment: comment.id.slice(0, 8) };
+  const deletePreview = await mcp("suggestions_comment_delete", deletion);
+  expect(deletePreview).toMatchObject({ preview: true, before: comment });
+  const confirm = { ...deletion, yes: true, revision: deletePreview.revision };
+  expect(await mcp("suggestions_comment_delete", { ...confirm, dry_run: true }))
+    .toMatchObject({ dry_run: true, requests: [], result: { preview: true } });
+  expect((await tool(wnd, "suggestions_comment_delete", { ...confirm, revision: "0".repeat(32) })).status).toBe(409);
+  expect(await discussion()).toEqual([comment]);
+  expect(await run(wnd, "places_list", { trip, status: "suggested" }))
+    .toMatchObject([{ my_vote: 0, upvotes: 0, downvotes: 0, score: 0, comment_count: 1 }]);
+  for (const [vote, value] of Object.entries({ up: 1, down: -1, clear: 0 })) {
+    expect(await mcp("suggestions_vote", { ...ref, vote })).toMatchObject({ my_vote: value, score: value });
+  }
+  expect(await mcp("suggestions_comment_delete", confirm)).toMatchObject({ applied: true });
+  expect(await discussion()).toEqual([]);
   expect(await run(wnd, "places_list", { trip })).toEqual([]);
   expect(await run(wnd, "lists_list", { trip })).toMatchObject([{ stops: 0, suggestions: 1 }]);
   expect(await run(wnd, "places_list", { trip, status: "suggested", list: "Games" }))
@@ -775,6 +815,8 @@ it("previews, deduplicates and plans suggestions via the tool catalog", async ()
   expect(await run(wnd, "places_list", { trip, status: "suggested", tags: ["coffee"] })).toHaveLength(1);
   expect(await run(wnd, "suggestions_promote", { trip, place, time: "2026-11-12T12:00:00Z" }))
     .toMatchObject({ day_id: null, start_time: null, end_time: null });
+  const exported = JSON.parse((await run(wnd, "trips_export", { trip, format: "json" })).content);
+  expect(exported.places[0]).not.toHaveProperty("my_vote");
   expect(await run(wnd, "places_list", { trip, unscheduled: true })).toMatchObject([{ name: place, status: "planned", day_id: null }]);
   expect(await run(wnd, "lists_list", { trip })).toMatchObject([{ stops: 1, suggestions: 0 }]);
   await run(wnd, "places_add", { trip, name: "Lunch", day: "1" });

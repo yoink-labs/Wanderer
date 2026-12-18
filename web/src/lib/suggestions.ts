@@ -1,5 +1,9 @@
 import type { Bundle, Place, PlaceCategory, PlaceInput, PlaceStatus } from "../types";
 
+export function topVoted(a: Place, b: Place) {
+  return (b.score ?? 0) - (a.score ?? 0) || (b.upvotes ?? 0) - (a.upvotes ?? 0) || a.position - b.position;
+}
+
 export function normalizeTags(input: string[]) {
   const tags = [...new Set(input.map(tag => tag.trim().toLowerCase()).filter(Boolean))];
   if (tags.length > 20 || tags.some(tag => tag.length > 64)) {

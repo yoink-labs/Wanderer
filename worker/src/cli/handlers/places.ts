@@ -3,6 +3,7 @@ import { normalizeTags } from "../../placeSuggestions";
 import { ApiError } from "../../http";
 import { toLocal } from "../../time";
 import { lookupPlaces, search } from "../placeLookup";
+import type { Ctx } from "../operations";
 import { pick } from "../resolve";
 import {
   allPlaces,
@@ -33,6 +34,12 @@ function placeTime(b: Bundle, value: string | undefined, dayId: string | null | 
     return when(`${date}T${value.padStart(5, "0")}`, b, field);
   }
   return when(value, b, field);
+}
+
+async function suggestionPath(ctx: Ctx, ref: string) {
+  const b = await ctx.bundle();
+  const place = pick(b.suggestions, ref, { what: "suggestion", names: r => [r.name] });
+  return placePath(ctx, b, place);
 }
 
 function editablePlace(b: Bundle, ref: string) {
@@ -132,6 +139,28 @@ export const placeHandlers: Record<string, Handler> = {
       added: rows.length, skipped, unresolved, suggestions: ctx.dry ? rows : added,
       lookup_skipped: ctx.dry && a.lookup ? "Place searches are skipped during dry runs." : undefined,
     });
+  },
+  async suggestions_vote(ctx, a) {
+    const value = a.vote === "up" ? 1 : a.vote === "down" ? -1 : 0;
+    return ctx.write("PUT", await suggestionPath(ctx, a.place) + "/vote", { value });
+  },
+  async suggestions_comments_list(ctx, a) {
+    return ctx.get(await suggestionPath(ctx, a.place) + "/comments");
+  },
+  async suggestions_comment_add(ctx, a) {
+    const body = a.body.trim();
+    if (!body) throw new ApiError(400, "invalid_comment", "Enter a comment.");
+    return ctx.write("POST", await suggestionPath(ctx, a.place) + "/comments", { body });
+  },
+  async suggestions_comment_delete(ctx, a) {
+    const path = await suggestionPath(ctx, a.place) + "/comments";
+    const comment = pick(await ctx.get<Row[]>(path), a.comment, {
+      what: "comment",
+      names: () => [],
+      label: row => (row.author_name || "Traveler") + ": " + [...String(row.body)].slice(0, 40).join(""),
+    });
+    return destructive(ctx, "Delete this suggestion comment", comment,
+      () => ctx.write("DELETE", path + "/" + comment.id));
   },
   async suggestions_promote(ctx, a) {
     const b = await ctx.bundle();

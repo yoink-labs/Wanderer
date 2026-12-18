@@ -188,6 +188,11 @@ test('--yes on a destructive tool confirms against the preview revision; ambigui
   assert.deepEqual(JSON.parse(done.stdout), { applied: true });
   assert.equal(requests[0].json.arguments.yes, false);
   assert.equal(requests[1].json.arguments.revision, 'rev-123');
+  const deletion = await run(['suggestions', 'comment', 'delete', '--trip', 'Porto', '--place', 'Lello', '--comment', 'abc123', '--yes', '--json'], { env });
+  assert.equal(deletion.status, 0, deletion.stderr);
+  assert.equal(requests[2].json.name, 'suggestions_comment_delete');
+  assert.equal(requests[2].json.arguments.yes, false);
+  assert.equal(requests[3].json.arguments.revision, 'rev-123');
   const ambiguous = await run(['places', 'remove', '--trip', 'Porto', '--place', 'senso'], { env });
   assert.equal(ambiguous.status, 1);
   assert.deepEqual(JSON.parse(ambiguous.stderr).error.candidates.map(c => c.id), ['p1', 'p2']);

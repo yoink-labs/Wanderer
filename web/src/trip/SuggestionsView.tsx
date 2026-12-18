@@ -1,4 +1,4 @@
-import { MapPin, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { ThumbsUp, ThumbsDown, MessageCircle, MapPin, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { Menu } from "../components/Menu";
 import { PlaceCategoryIcon } from "../components/TripBits";
 import { hasCoordinates } from "../lib/route";
@@ -8,8 +8,8 @@ import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { fmtDate } from "../lib/dates";
 import { categoryLabels, safeUrl } from "../lib/format";
-import { initialFilters, normalizeTags, suggestionPhoto, type SuggestionFilters, type suggestionFilters } from "../lib/suggestions";
-import type { Place } from "../types";
+import { topVoted, initialFilters, normalizeTags, suggestionPhoto, type SuggestionFilters, type suggestionFilters } from "../lib/suggestions";
+import type { Place, PlaceComment } from "../types";
 import { PlaceDialog } from "./PlaceDialog";
 import type { TripStore } from "./useTripStore";
 
@@ -37,6 +37,7 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
 }) {
   const { status, category, tags, all, query } = filters;
   const { categories, counts, matches } = results;
+  const [top, setTop] = useState(false);
   const [filtering, setFiltering] = useState(false);
   const [tagQuery, setTagQuery] = useState("");
   const [locating, setLocating] = useState<Place | null>(null);
@@ -91,6 +92,10 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
         <SlidersHorizontal size={16} /> Filters{active ? " · " + active : ""}
       </button>
     </div>
+    <div className="segmented segmented--compact" aria-label="Sort suggestions">
+      {["Default", "Top voted"].map((label, i) => <button key={label} aria-pressed={top === Boolean(i)}
+        className={top === Boolean(i) ? "is-active" : ""} onClick={() => setTop(Boolean(i))}>{label}</button>)}
+    </div>
     {!!active && <div className="suggestion-row">
       {category && <button className="suggestion-chip" onClick={() => setFilters({ ...filters, category: null })}>{categoryLabels[category]} <X size={13} /></button>}
       {tags.slice(0, 2).map(tag => <button className="suggestion-chip" key={tag} onClick={() => toggle(tag)}>{tag} <X size={13} /></button>)}
@@ -120,7 +125,7 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
       </>}
     </Dialog>}
     {!matches.length && <p>{active || query ? "No places match these filters." : `No ${status} places yet.`}</p>}
-    {matches.map(place => <article key={place.id} id={"suggestion-" + place.id} tabIndex={-1} className="suggestion-card">
+    {(top ? [...matches].sort(topVoted) : matches).map(place => <article key={place.id} id={"suggestion-" + place.id} tabIndex={-1} className="suggestion-card">
       <div className="suggestion-summary">
         <Thumbnail key={place.photo_url} place={place} />
         <div>
@@ -141,6 +146,7 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
         {place.tags.slice(0, 3).map(tag => <button key={tag} className="suggestion-chip" aria-pressed={tags.includes(tag)} onClick={() => toggle(tag)}>{tag}</button>)}
         {place.tags.length > 3 && <details><summary>+{place.tags.length - 3} more</summary>{place.tags.slice(3).join(" · ")}</details>}
       </div>}
+      <Discussion store={store} place={place} />
       {store.canWrite && <fieldset disabled={busy} className="suggestion-row">
         {status === "dismissed" ?
           <button className="button button--secondary" onClick={() => run(() => store.setStatus(place, "suggested"), "Suggestion restored")}>Restore</button> :
@@ -177,4 +183,68 @@ export function SuggestionsView({ store, filters, results, setFilters, onLocate 
       </Dialog>
     </>}
   </section>;
+}
+
+function Discussion({ store, place }: { store: TripStore; place: Place }) {
+  const [comments, setComments] = useState<PlaceComment[] | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't update discussion.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tooLong = [...draft.trim()].length > 2000;
+  return <fieldset className="discussion" disabled={!store.canInteract || busy || (!store.isGuest && place.upvotes == null)}>
+    <div className="suggestion-row">
+      {([1, -1] as const).map(value => {
+        const active = place.my_vote === value;
+        const Icon = value === 1 ? ThumbsUp : ThumbsDown;
+        return <button key={value} className="suggestion-chip" aria-pressed={active}
+          aria-label={value === 1 ? "Upvote" : "Downvote"}
+          onClick={() => run(() => store.voteSuggestion(place, active ? 0 : value))}>
+          <Icon size={16} />{(value === 1 ? place.upvotes : place.downvotes) ?? 0}
+        </button>;
+      })}
+      <small>Score {place.score ?? 0}</small>
+      <button className="suggestion-chip" aria-expanded={!!comments}
+        onClick={() => run(async () => setComments(comments ? null : await store.loadComments(place.id)))}>
+        <MessageCircle size={16} /> Comments <strong>{place.comment_count ?? 0}</strong>
+      </button>
+    </div>
+    {comments && <>
+      {comments.map(row => <div className="discussion-comment" key={row.id}>
+        <strong>{row.author_name || row.author_email || "Traveler"}</strong>{" "}
+        <small><time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString()}</time></small>
+        <p>{row.body}</p>
+        {(store.isOwner || store.currentUserId === row.user_id) &&
+          <button className="text-link" onClick={() => run(async () => {
+            await store.deleteComment(place.id, row.id);
+            setComments(comments.filter(c => c.id !== row.id));
+          })}>Delete</button>}
+      </div>)}
+      <form onSubmit={event => {
+        event.preventDefault();
+        void run(async () => {
+          const row = await store.addComment(place.id, draft);
+          setComments([...comments, row]);
+          setDraft("");
+        });
+      }}>
+        <label className="field">Add a comment
+          <textarea rows={2} aria-invalid={tooLong} value={draft} onChange={e => setDraft(e.target.value)} />
+        </label>
+        {tooLong && <small role="alert">Keep your comment to 2000 characters or fewer.</small>}
+        <button className="button button--primary button--small" disabled={tooLong || !draft.trim()}>Post comment</button>
+      </form>
+    </>}
+  </fieldset>;
 }

@@ -1,6 +1,7 @@
 import Combine
 import CoreLocation
 import Foundation
+import Network
 
 /// What the trip's server can do beyond the original API. Installed builds
 /// can meet an older server, so newer features stay hidden until the server
@@ -50,6 +51,8 @@ final class TripDetailStore: ObservableObject {
 
     /// Set only by tests, to run the store against an isolated local server.
     private let apiOverride: WandererAPI?
+    private var pathMonitor: NWPathMonitor?
+    @Published private var connected = false
     private var attachmentsChange: AnyCancellable?
     /// Remembered for the app session so a server without the feed is not
     /// asked again on every refresh.
@@ -66,11 +69,21 @@ final class TripDetailStore: ObservableObject {
             linkedFiles: onDevice,
             updatesFeed: !onDevice && !Self.updatesFeedMissing
         )
+        if !onDevice {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                Task { @MainActor in self?.connected = path.status == .satisfied }
+            }
+            monitor.start(queue: .main)
+            pathMonitor = monitor
+        }
         // Expense and booking rows show file counts: re-render with the files.
         attachmentsChange = attachments.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }
+
+    deinit { pathMonitor?.cancel() }
 
     // MARK: - Undo / redo
 
@@ -933,6 +946,56 @@ final class TripDetailStore: ObservableObject {
     private func splitPlaces(_ rows: [PlaceRecord]) {
         places = rows.filter { ($0.status ?? "planned") == "planned" }
         suggestions = rows.filter { ($0.status ?? "planned") != "planned" }
+    }
+
+    func canDelete(_ comment: PlaceCommentRecord) -> Bool {
+        LocalTrips.isActive || comment.userId == currentUserId ||
+            members.contains { $0.userId == currentUserId && $0.role == .owner }
+    }
+
+    func vote(on place: PlaceRecord, value: Int) async throws {
+        guard let cloud else { throw APIError.notConfigured }
+        let summary = try await cloud.votePlace(tripID: trip.id, placeID: place.id, value: value)
+        guard let i = suggestions.firstIndex(where: { $0.id == place.id }) else { return }
+        var updated = suggestions[i]
+        updated.upvotes = summary.upvotes
+        updated.downvotes = summary.downvotes
+        updated.myVote = summary.myVote
+        updated.score = summary.score
+        suggestions[i] = updated
+    }
+
+    func comments(for place: PlaceRecord) async throws -> [PlaceCommentRecord] {
+        guard let cloud else { throw APIError.notConfigured }
+        let rows = try await cloud.placeComments(tripID: trip.id, placeID: place.id)
+        if let i = suggestions.firstIndex(where: { $0.id == place.id }) {
+            suggestions[i].commentCount = rows.count
+        }
+        return rows
+    }
+
+    func addComment(to place: PlaceRecord, body: String) async throws -> PlaceCommentRecord {
+        guard let cloud else { throw APIError.notConfigured }
+        let row = try await cloud.addPlaceComment(tripID: trip.id, placeID: place.id, body: body)
+        adjustCount(place, by: 1)
+        return row
+    }
+
+    func deleteComment(_ comment: PlaceCommentRecord, on place: PlaceRecord) async throws {
+        guard let cloud else { throw APIError.notConfigured }
+        try await cloud.deletePlaceComment(tripID: trip.id, placeID: place.id, commentID: comment.id)
+        adjustCount(place, by: -1)
+    }
+
+    private func adjustCount(_ place: PlaceRecord, by delta: Int) {
+        if let i = suggestions.firstIndex(where: { $0.id == place.id }) {
+            suggestions[i].commentCount = max(0, (suggestions[i].commentCount ?? 0) + delta)
+        }
+    }
+
+    var canInteract: Bool {
+        if LocalTrips.isActive || apiOverride?.session is LocalTripServer { return true }
+        return connected && cloud != nil && members.contains { $0.userId == currentUserId }
     }
 
     var canEditSuggestions: Bool {

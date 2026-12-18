@@ -6,6 +6,11 @@ import {
   deleteGuestReservation,
   deleteGuestTrip,
   guestBundle,
+  guestSuggestion,
+  guestVote,
+  guestComment,
+  saveGuestComment,
+  deleteGuestComment,
   isGuestTripId,
   makeGuestChecklist,
   makeGuestExpense,
@@ -25,6 +30,7 @@ import type {
   Member,
   PersonalOverride,
   Place,
+  PlaceComment,
   PlaceInput,
   Profile,
   Reservation,
@@ -174,6 +180,12 @@ export interface TripStore extends TripFiles {
   offline: boolean;
   savedOfflineAt: string | null;
   canWrite: boolean;
+  canInteract: boolean;
+  isOwner: boolean;
+  voteSuggestion(place: Place, value: -1 | 0 | 1): Promise<void>;
+  loadComments(placeId: string): Promise<PlaceComment[]>;
+  addComment(placeId: string, body: string): Promise<PlaceComment>;
+  deleteComment(placeId: string, commentId: string): Promise<void>;
   role: TripRole | null;
   profile: Profile | null;
   currentUserId: string | null;
@@ -380,6 +392,7 @@ export function useTripStore(tripId: string): TripStore {
 
   const role: TripRole | null = isGuest ? "owner" : currentMember?.role ?? null;
   const canWrite = Boolean(bundle) && !offline && role !== "viewer" && (isGuest || role !== null);
+  const canInteract = Boolean(bundle) && !offline && (isGuest || (session.isSignedIn && role !== null));
   const currentUserId = isGuest ? (bundle?.members[0]?.user_id ?? null) : (profile?.id ?? currentMember?.user_id ?? null);
 
   const merged = useMemo(() => {
@@ -605,6 +618,7 @@ export function useTripStore(tripId: string): TripStore {
       if (isGuest) {
         guestMutate((local) => {
           local.places = local.places.filter((item) => item.id !== place.id);
+          local.suggestions = local.suggestions.filter(item => item.id !== place.id);
         });
         return;
       }
@@ -913,10 +927,55 @@ export function useTripStore(tripId: string): TripStore {
     afterMutation,
   });
 
+  function checkInteraction() {
+    if (!canInteract || !bundle) throw new Error("Open this trip online to participate.");
+    return bundle;
+  }
+
+  function updateSuggestion(id: string, patch: (place: Place) => Partial<Place>) {
+    setBundle(prev => prev?.trip.id === tripId ? {
+      ...prev, suggestions: prev.suggestions.map(p => p.id === id ? { ...p, ...patch(p) } : p),
+    } : prev);
+  }
+
   return {
     tripId,
     isGuest,
     bundle,
+    canInteract,
+    isOwner: role === "owner",
+    async voteSuggestion(place, value) {
+      checkInteraction();
+      if (isGuest) return guestMutate(local => guestVote(guestSuggestion(local, place.id), value));
+      const { upvotes, downvotes, score, my_vote } = await session.api.votePlace(tripId, place.id, value);
+      updateSuggestion(place.id, () => ({ upvotes, downvotes, score, my_vote }));
+    },
+    async loadComments(id) {
+      const current = checkInteraction();
+      if (isGuest) return guestSuggestion(current, id).guestComments ?? [];
+      const rows = await session.api.listPlaceComments(tripId, id);
+      updateSuggestion(id, () => ({ comment_count: rows.length }));
+      return rows;
+    },
+    async addComment(id, input) {
+      checkInteraction();
+      const body = input.trim();
+      if (!body || [...body].length > 2000) throw new Error("Enter 1 to 2000 characters.");
+      if (isGuest) {
+        const row = guestComment(tripId, id, body);
+        guestMutate(local => saveGuestComment(local, row));
+        return row;
+      }
+      const row = await session.api.addPlaceComment(tripId, id, body);
+      updateSuggestion(id, p => ({ comment_count: (p.comment_count ?? 0) + 1 }));
+      return row;
+    },
+    async deleteComment(id, commentId) {
+      checkInteraction();
+      if (isGuest) return guestMutate(local => deleteGuestComment(local, id, commentId));
+      await session.api.deletePlaceComment(tripId, id, commentId);
+      updateSuggestion(id, p => ({ comment_count: Math.max(0, (p.comment_count ?? 0) - 1) }));
+    },
     loading,
     error,
     offline,

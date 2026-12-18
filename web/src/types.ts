@@ -56,7 +56,26 @@ interface Recommendation {
   recommended_by?: string | null;
 }
 
+export interface PlaceComment {
+  id: string;
+  place_id: string;
+  trip_id: string;
+  user_id: string;
+  author_name: string | null;
+  author_email: string | null;
+  author_avatar_url: string | null;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Place extends Recommendation {
+  upvotes?: number;
+  downvotes?: number;
+  score?: number;
+  my_vote?: -1 | 0 | 1;
+  comment_count?: number;
+  guestComments?: PlaceComment[];
   id: string;
   trip_id: string;
   day_id: string | null;

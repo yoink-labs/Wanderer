@@ -5,7 +5,7 @@ import { addGuest, tripGuests, transferEntries, claimInvites, revokeMembership, 
 
 import { expenseSpec } from "./expenses";
 import { bookingPayments, extraLinks, linkedRow, RESERVATION_COLUMNS } from "./paymentLinks";
-import { placeColumns, placeFilter, placeSpec, scheduleGuard, withTags } from "./placeSuggestions";
+import { memberColumns, registerSuggestionDiscussion, placeFilter, placeSpec, scheduleGuard, withTags } from "./placeSuggestions";
 import { RESERVATION_TYPES } from "../../cli/lib/catalog.mjs";
 import { publishCover, type CoverLoader } from "./covers";
 import { fetchFlightStatus, flightsForReservations } from "./flights";
@@ -67,7 +67,7 @@ export interface User {
   device?: DeviceAuth;
 }
 
-interface Context {
+export interface Context {
   loadCover?: CoverLoader;
   env: Env;
   request: Request;
@@ -254,7 +254,7 @@ function checkAccess(access: TripAccess | null, mode: "read" | "write"): TripAcc
   return access;
 }
 
-async function requireTrip(
+export async function requireTrip(
   env: Env,
   userId: string,
   tripId: string,
@@ -378,7 +378,7 @@ async function insertRow(
   return result;
 }
 
-function listQuery(spec: ResourceSpec, url: URL): { sql: string; binds: unknown[] } {
+function listQuery(spec: ResourceSpec, url: URL, userId: string, tripId: string): { sql: string; binds: unknown[] } {
   const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, Number(url.searchParams.get("limit") ?? DEFAULT_PAGE_SIZE)));
   const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
   const order = url.searchParams.get("order") ?? spec.orderBy;
@@ -387,25 +387,25 @@ function listQuery(spec: ResourceSpec, url: URL): { sql: string; binds: unknown[
   const filter = spec === placeSpec ? placeFilter(url.searchParams) : { sql: "", binds: [] };
   return {
     sql: `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE trip_id = ?${filter.sql} ORDER BY ${safeOrder} ${dir}${spec === placeSpec ? ", id" : ""} LIMIT ? OFFSET ?`,
-    binds: [...filter.binds, limit, offset],
+    binds: [...(spec === placeSpec ? [userId] : []), tripId, ...filter.binds, limit, offset],
   };
 }
 
 function registerTripResource(routes: Route[], name: string, spec: ResourceSpec): void {
   const base = `/v1/trips/:tripId/${name}`;
   const shape = (row: Record<string, unknown>) => (spec.transform ? spec.transform(row) : row);
-  const readRow = (env: Env, id: string, tripId: string) => env.DB.prepare(
+  const readRow = (env: Env, id: string, tripId: string, userId: string) => env.DB.prepare(
     `SELECT ${spec.columns ?? "*"} FROM ${spec.table} WHERE id = ? AND trip_id = ?`,
-  ).bind(id, tripId);
+  ).bind(...(spec === placeSpec ? [userId] : []), id, tripId);
   const hasSide = (body: Record<string, unknown>) => (spec.sideFields ?? []).some((field) => body[field] !== undefined);
   routes.push({
     method: "GET",
     pattern: base,
     handler: async ({ env, url, user, params }) => {
       await requireTrip(env, user.id, params.tripId, "read");
-      const query = listQuery(spec, url);
+      const query = listQuery(spec, url, user.id, params.tripId);
       const rows = await env.DB.prepare(query.sql)
-        .bind(params.tripId, ...query.binds)
+        .bind(...query.binds)
         .all<Record<string, unknown>>();
       return json((rows.results ?? []).map(shape));
     },
@@ -431,7 +431,7 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
         const side = spec.sideStatements
           ? await spec.sideStatements(env, { id: String(row.id), tripId: params.tripId, members, links }, item, "create", row)
           : [];
-        if (spec.columns) side.push(readRow(env, String(row.id), params.tripId));
+        if (spec.columns) side.push(readRow(env, String(row.id), params.tripId, user.id));
         groups.push([insertStatement(env, spec.table, row), ...side]);
       }
       const results = await env.DB.batch<Record<string, unknown>>(groups.flat());
@@ -470,7 +470,7 @@ function registerTripResource(routes: Route[], name: string, spec: ResourceSpec)
             WHERE id = ? AND trip_id = ?${guard} RETURNING *`,
         ).bind(...keys.map((key) => values[key] ?? null), params.id, params.tripId));
       }
-      if (spec.columns || !keys.length) statements.push(readRow(env, params.id, params.tripId));
+      if (spec.columns || !keys.length) statements.push(readRow(env, params.id, params.tripId, user.id));
       const results = await env.DB.batch<Record<string, unknown>>(statements);
       const row = results[results.length - 1].results[0];
       if (guard && row && !results[0].results.length) throw new ApiError(409, "not_planned", "This place is no longer planned.");
@@ -505,7 +505,7 @@ interface Route {
 
 const routes: Route[] = [];
 
-function on(method: string, pattern: string, handler: Handler): void {
+export function on(method: string, pattern: string, handler: Handler): void {
   routes.push({ method, pattern, handler });
 }
 
@@ -1010,6 +1010,8 @@ on("GET", "/v1/trips/:tripId/tags", async ({ env, user, params }) => {
 
 registerTripResource(routes, "places", placeSpec);
 
+registerSuggestionDiscussion(on, requireTrip);
+
 registerTripResource(routes, "lists", {
   table: "trip_lists",
   writable: ["title", "position"],
@@ -1464,7 +1466,7 @@ on("GET", "/v1/trips/:tripId/bundle", async ({ env, user, params }) => {
          FROM trips t WHERE t.id = ?`,
     ).bind(tripId),
     env.DB.prepare("SELECT * FROM trip_days WHERE trip_id = ? ORDER BY day_index").bind(tripId),
-    env.DB.prepare(`SELECT ${placeColumns} FROM places WHERE trip_id = ? ORDER BY position`).bind(tripId),
+    env.DB.prepare(`SELECT ${memberColumns} FROM places WHERE trip_id = ? ORDER BY position`).bind(user.id, tripId),
     env.DB.prepare("SELECT * FROM trip_lists WHERE trip_id = ? ORDER BY position").bind(tripId),
     env.DB.prepare(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE trip_id = ? ORDER BY start_at`).bind(tripId),
     env.DB.prepare(`SELECT ${expenseSpec.columns} FROM expenses WHERE trip_id = ? ORDER BY spent_at DESC`).bind(tripId),

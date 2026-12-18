@@ -133,7 +133,7 @@ cannot break the cron's query.
 
 ## Shared booking costs
 
-Apply migrations through `0013_place_suggestions.sql` before deploying the API.
+Apply migrations through `0014_suggestion_comments_votes.sql` before deploying the API.
 
 A name-only traveler can be linked through the optional `traveler` field on
 an invitation or transferred to an existing member via
