@@ -140,5 +140,5 @@ processing (waived for invoiced billing) and a 3% service fee
 
 - **Which email** goes on the Sponsors contact and the Stripe account.
 
-`LICENSE` now names Undrift LLC as the copyright holder, the same entity as
-the Stripe account and the W-9.
+`LICENSE` names Yoink Labs (a subsidiary of Undrift) as the copyright holder.
+The Stripe account and the W-9 stay in the name of Undrift LLC.
